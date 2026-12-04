@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "revision": "2026-11-23.arbol-ppp.2",
-  "checked_at": "2026-11-23",
+  "revision": "2026-12-04.emd-reconciliacion.1",
+  "checked_at": "2026-12-04",
   "priorities": [
     "vender_mas",
     "margen_y_control",
@@ -2233,22 +2233,50 @@
         {
           "claim": "Integración pendiente de verificar",
           "status": "pendiente"
+        },
+        {
+          "repo": "yodesarrollomx/EMDevaluacion360",
+          "path": "apps-script/OfficeAccess.gs",
+          "claim": "OfficeAccess incorpora administración de acceso, recuperación y avisos por MailApp. Fuente del editor leída el 4-dic-2026; detalle y recibo conservados en el expediente privado. Acredita código presente, no versión publicada ni activación.",
+          "status": "codigo"
+        },
+        {
+          "repo": "yodesarrollomx/EMDevaluacion360",
+          "path": "apps-script/OfficePilot.gs",
+          "claim": "OfficePilot contiene vinculación de piloto, participante y convocatoria. Fuente del editor leída el 4-dic-2026; detalle y recibo conservados en el expediente privado. Acredita código presente, no versión publicada ni activación.",
+          "status": "codigo"
+        },
+        {
+          "repo": "yodesarrollomx/EMDevaluacion360",
+          "path": "apps-script/RosterInvitations.gs",
+          "claim": "RosterInvitations contiene revisión, lotes, recibos y adaptadores de correo Google y Microsoft opcional. Fuente del editor leída el 4-dic-2026; detalle y recibo conservados en el expediente privado. Acredita código presente, no versión publicada ni activación.",
+          "status": "codigo"
+        },
+        {
+          "repo": "yodesarrollomx/EMDevaluacion360",
+          "path": "apps-script/appsscript.json",
+          "claim": "Manifest observado declara script.send_mail y script.external_request además de scopes previos; no se verificó su consentimiento efectivo.",
+          "status": "codigo"
         }
       ],
       "data_entities": [
         "evaluacion",
         "revision",
-        "contacto_preparado"
+        "contacto_preparado",
+        "miembro_oficina",
+        "lote_invitaciones",
+        "recibo_correo"
       ],
       "risks_sanitized": [
-        "Código desplegado y permisos reales no contrastados"
+        "Fuente del editor y manifest no acreditan versión publicada, consentimiento, remitente habilitado ni entrega de correo",
+        "OfficeAccess, OfficePilot y RosterInvitations son módulos del backend existente; no constituyen otro despliegue"
       ],
-      "backend_source_status": "fuente_repositorio_despliegue_no_verificado",
+      "backend_source_status": "editor_leido_version_publicada_pendiente",
       "source_of_truth": "Sistema privado; detalle técnico restringido",
       "restricted_evidence_omitted": true,
       "visibility": "restricted_summary",
-      "status": "pendiente",
-      "runtime_status": "No verificado en despliegue"
+      "status": "codigo",
+      "runtime_status": "Código del editor conciliado; versión publicada, propiedades y activación de cada ruta pendientes de recibo independiente"
     },
     {
       "id": "SHEET-EMD",
@@ -2262,12 +2290,22 @@
         {
           "claim": "Integración pendiente de verificar",
           "status": "pendiente"
+        },
+        {
+          "repo": "yodesarrollomx/EMDevaluacion360",
+          "path": "apps-script/RosterInvitations.gs",
+          "claim": "La fuente contempla registros privados de directorio, lotes, recibos y aperturas; no se inspeccionaron contenidos personales para este atlas. Fuente del editor leída el 4-dic-2026; detalle y recibo conservados en el expediente privado. Acredita código presente, no versión publicada ni activación.",
+          "status": "codigo"
         }
       ],
       "data_entities": [
         "evaluacion",
         "revision",
-        "contacto_preparado"
+        "contacto_preparado",
+        "miembro_oficina",
+        "lote_invitaciones",
+        "recibo_correo",
+        "apertura_invitacion"
       ],
       "risks_sanitized": [
         "Esquema y calidad de datos vivos no inspeccionados"
@@ -3953,6 +3991,62 @@
         "Quedan 16 columnas libres para planes; al agotarse el guardado responde «sin_columnas» y no inserta."
       ],
       "physical_mapping_status": "libro_unico_privado"
+    },
+    {
+      "id": "EXT-GOOGLE-MAIL",
+      "nombre": "Correo de Google mediante MailApp",
+      "tipo": "servicio_externo",
+      "repo": "",
+      "proposito": "Ruta de correo del servicio integrado de Apps Script",
+      "dominio": "Infraestructura",
+      "owner_role": "Responsable autorizado de la configuración de correo",
+      "status": "codigo",
+      "runtime_status": "Ruta presente en fuente; consentimiento, configuración y uso en producción no verificados",
+      "evidence": [
+        {
+          "repo": "yodesarrollomx/EMDevaluacion360",
+          "path": "apps-script/OfficeAccess.gs",
+          "claim": "Fuente del editor leída el 4-dic-2026; detalle y recibo conservados en el expediente privado. Acredita código presente, no versión publicada ni activación.",
+          "status": "codigo"
+        }
+      ],
+      "data_entities": [
+        "solicitud_correo",
+        "acuse_proveedor"
+      ],
+      "risks_sanitized": [
+        "No inferir conexión, entrega, recepción o aceptación humana desde la presencia del adaptador"
+      ],
+      "source_of_truth": "Proveedor y recibos privados; este atlas no contiene destinatarios ni credenciales",
+      "restricted_evidence_omitted": true
+    },
+    {
+      "id": "EXT-MICROSOFT-GRAPH",
+      "nombre": "Microsoft Graph · correo opcional",
+      "tipo": "servicio_externo",
+      "repo": "",
+      "proposito": "Adaptador opcional de identidad de remitente y envío de correo",
+      "dominio": "Infraestructura",
+      "owner_role": "Responsable autorizado de la configuración de correo",
+      "status": "codigo",
+      "runtime_status": "Ruta presente en fuente; consentimiento, configuración y uso en producción no verificados",
+      "evidence": [
+        {
+          "repo": "yodesarrollomx/EMDevaluacion360",
+          "path": "apps-script/RosterInvitations.gs",
+          "claim": "Fuente del editor leída el 4-dic-2026; detalle y recibo conservados en el expediente privado. Acredita código presente, no versión publicada ni activación.",
+          "status": "codigo"
+        }
+      ],
+      "data_entities": [
+        "solicitud_correo",
+        "acuse_proveedor"
+      ],
+      "risks_sanitized": [
+        "No inferir conexión, entrega, recepción o aceptación humana desde la presencia del adaptador"
+      ],
+      "source_of_truth": "Proveedor y recibos privados; este atlas no contiene destinatarios ni credenciales",
+      "restricted_evidence_omitted": true
     }
   ],
   "connections": [
@@ -4260,17 +4354,26 @@
         {
           "claim": "Integración pendiente de verificar",
           "status": "pendiente"
+        },
+        {
+          "repo": "yodesarrollomx/EMDevaluacion360",
+          "path": "apps-script/RosterInvitations.gs",
+          "claim": "Fuente del editor leída el 4-dic-2026; detalle y recibo conservados en el expediente privado. Acredita código presente, no versión publicada ni activación.",
+          "status": "codigo"
         }
       ],
       "status": "pendiente",
       "runtime_verified": false,
       "restricted_evidence_omitted": true,
-      "contract": "Ver contrato en las fuentes citadas; versión desplegada, frecuencia, errores y recuperación pendientes de verificar. Propuesta CHG-EMD-CONTRATOS-20261102: CTR-EMD-WRITE-RECEIPT y CTR-EMD-INSTRUMENT-VERSION; sin migración ni reinterpretación de datos históricos. Propuesta CHG-EMD-MEJORA-CONTINUA-20261103: dashboard operativo, administración con capacidades explícitas, acciones persistentes y política de resultados versionada; sin activación implícita ni cálculo sin política.",
+      "contract": "Ver contrato en las fuentes citadas; versión desplegada, frecuencia, errores y recuperación pendientes de verificar. Propuesta CHG-EMD-CONTRATOS-20261102: CTR-EMD-WRITE-RECEIPT y CTR-EMD-INSTRUMENT-VERSION; sin migración ni reinterpretación de datos históricos. Propuesta CHG-EMD-MEJORA-CONTINUA-20261103: dashboard operativo, administración con capacidades explícitas, acciones persistentes y política de resultados versionada; sin activación implícita ni cálculo sin política. CHG-EMD-RECONCILIACION-20261204: módulos de oficina y correo observados en fuente; no atribuir a la propuesta histórica su activación o consentimiento.",
       "contract_ids": [
         "CTR-EMD-CONTINUOUS-DASHBOARD",
         "CTR-EMD-CONTINUOUS-ADMIN",
         "CTR-EMD-IMPROVEMENT-ACTIONS",
-        "CTR-EMD-VERSIONED-RESULTS-POLICY"
+        "CTR-EMD-VERSIONED-RESULTS-POLICY",
+        "CTR-EMD-OFFICE-ACCESS",
+        "CTR-EMD-ROSTER-MAIL",
+        "CTR-EMD-RECONCILIATION-RECEIPT"
       ]
     },
     {
@@ -4636,17 +4739,26 @@
         {
           "claim": "Integración pendiente de verificar",
           "status": "pendiente"
+        },
+        {
+          "repo": "yodesarrollomx/EMDevaluacion360",
+          "path": "apps-script/RosterInvitations.gs",
+          "claim": "Fuente del editor leída el 4-dic-2026; detalle y recibo conservados en el expediente privado. Acredita código presente, no versión publicada ni activación.",
+          "status": "codigo"
         }
       ],
       "status": "pendiente",
       "runtime_verified": false,
       "restricted_evidence_omitted": true,
-      "contract": "Ver contrato en las fuentes citadas; versión desplegada, frecuencia, errores y recuperación pendientes de verificar. Propuesta CHG-EMD-CONTRATOS-20261102: CTR-EMD-WRITE-RECEIPT, CTR-EMD-INSTRUMENT-VERSION, CTR-EMD-RUNTIME-MODE y CTR-EMD-INTERACTION-RECOVERY; implementación y despliegue se acreditan por separado. Propuesta CHG-EMD-MEJORA-CONTINUA-20261103: dashboard operativo, administración con capacidades explícitas, acciones persistentes y política de resultados versionada; sin activación implícita ni cálculo sin política.",
+      "contract": "Ver contrato en las fuentes citadas; versión desplegada, frecuencia, errores y recuperación pendientes de verificar. Propuesta CHG-EMD-CONTRATOS-20261102: CTR-EMD-WRITE-RECEIPT, CTR-EMD-INSTRUMENT-VERSION, CTR-EMD-RUNTIME-MODE y CTR-EMD-INTERACTION-RECOVERY; implementación y despliegue se acreditan por separado. Propuesta CHG-EMD-MEJORA-CONTINUA-20261103: dashboard operativo, administración con capacidades explícitas, acciones persistentes y política de resultados versionada; sin activación implícita ni cálculo sin política. CHG-EMD-RECONCILIACION-20261204: módulos de oficina y correo observados en fuente; no atribuir a la propuesta histórica su activación o consentimiento.",
       "contract_ids": [
         "CTR-EMD-CONTINUOUS-DASHBOARD",
         "CTR-EMD-CONTINUOUS-ADMIN",
         "CTR-EMD-IMPROVEMENT-ACTIONS",
-        "CTR-EMD-VERSIONED-RESULTS-POLICY"
+        "CTR-EMD-VERSIONED-RESULTS-POLICY",
+        "CTR-EMD-OFFICE-ACCESS",
+        "CTR-EMD-ROSTER-MAIL",
+        "CTR-EMD-RECONCILIATION-RECEIPT"
       ]
     },
     {
@@ -7776,6 +7888,75 @@
       ],
       "contract": "Navegación interna del PPP único; el acceso lo valida el Portero con los códigos existentes.",
       "contract_ids": []
+    },
+    {
+      "id": "CON-EMD-MAILAPP",
+      "from": "GAS-EMD",
+      "to": "EXT-GOOGLE-MAIL",
+      "label": "Código: avisos y recuperación por MailApp",
+      "kind": "correo",
+      "status": "codigo",
+      "evidence": [
+        {
+          "repo": "yodesarrollomx/EMDevaluacion360",
+          "path": "apps-script/OfficeAccess.gs",
+          "claim": "Fuente del editor leída el 4-dic-2026; detalle y recibo conservados en el expediente privado. Acredita código presente, no versión publicada ni activación.",
+          "status": "codigo"
+        }
+      ],
+      "contract": "CTR-EMD-OFFICE-ACCESS: código presente; consentimiento, configuración, habilitación y uso requieren recibos independientes. Sin envíos desde esta conciliación.",
+      "contract_ids": [
+        "CTR-EMD-OFFICE-ACCESS",
+        "CTR-EMD-RECONCILIATION-RECEIPT"
+      ],
+      "runtime_verified": false,
+      "restricted_evidence_omitted": true
+    },
+    {
+      "id": "CON-EMD-GMAIL-OAUTH",
+      "from": "GAS-EMD",
+      "to": "EXT-GMAIL",
+      "label": "Código: adaptador de envío Gmail OAuth",
+      "kind": "correo",
+      "status": "codigo",
+      "evidence": [
+        {
+          "repo": "yodesarrollomx/EMDevaluacion360",
+          "path": "apps-script/RosterInvitations.gs",
+          "claim": "Fuente del editor leída el 4-dic-2026; detalle y recibo conservados en el expediente privado. Acredita código presente, no versión publicada ni activación.",
+          "status": "codigo"
+        }
+      ],
+      "contract": "CTR-EMD-ROSTER-MAIL: código presente; consentimiento, configuración, habilitación y uso requieren recibos independientes. Sin envíos desde esta conciliación.",
+      "contract_ids": [
+        "CTR-EMD-ROSTER-MAIL",
+        "CTR-EMD-RECONCILIATION-RECEIPT"
+      ],
+      "runtime_verified": false,
+      "restricted_evidence_omitted": true
+    },
+    {
+      "id": "CON-EMD-GRAPH-OPTIONAL",
+      "from": "GAS-EMD",
+      "to": "EXT-MICROSOFT-GRAPH",
+      "label": "Código: adaptador opcional Microsoft Graph",
+      "kind": "correo",
+      "status": "codigo",
+      "evidence": [
+        {
+          "repo": "yodesarrollomx/EMDevaluacion360",
+          "path": "apps-script/RosterInvitations.gs",
+          "claim": "Fuente del editor leída el 4-dic-2026; detalle y recibo conservados en el expediente privado. Acredita código presente, no versión publicada ni activación.",
+          "status": "codigo"
+        }
+      ],
+      "contract": "CTR-EMD-ROSTER-MAIL: código presente; consentimiento, configuración, habilitación y uso requieren recibos independientes. Sin envíos desde esta conciliación.",
+      "contract_ids": [
+        "CTR-EMD-ROSTER-MAIL",
+        "CTR-EMD-RECONCILIATION-RECEIPT"
+      ],
+      "runtime_verified": false,
+      "restricted_evidence_omitted": true
     }
   ],
   "processes": [
@@ -17225,6 +17406,29 @@
         "Portero, códigos, roles, precios y menú de YOD OS sin cambios.",
         "Datos reales de proyectos y llaves fuera de repositorios públicos."
       ]
+    },
+    {
+      "id": "CHG-EMD-RECONCILIACION-20261204",
+      "components": [
+        "SYS-EMD",
+        "GAS-EMD",
+        "SHEET-EMD",
+        "STORE-EMD-DRAFTS",
+        "EXT-DRIVE",
+        "EXT-GMAIL",
+        "EXT-GOOGLE-MAIL",
+        "EXT-MICROSOFT-GRAPH",
+        "SYS-YOD-OS",
+        "SYS-CONTROL"
+      ],
+      "proposal": "Conciliar el atlas con OfficeAccess, OfficePilot, RosterInvitations, MailApp, Gmail OAuth y Microsoft Graph opcional observados en la fuente privada del editor. Registrar scopes declarados, fronteras de acceso/envío y recibos. Conservar los contratos y propuestas históricas con su alcance original. Cambio documental: no publica backend, activa proveedores, amplía permisos, envía invitaciones ni toca respuestas. SYS-CONTROL solo recibe la proyección documental del catálogo; no se añaden sondas o automatizaciones.",
+      "status": "implementado_local",
+      "tests": [
+        "Validación del modelo y regeneración determinista de vistas del atlas.",
+        "Checks locales obligatorios del portal y revisión de diff sin identificadores físicos, contactos, secretos ni contenido privado.",
+        "Inspección focal de manifest y módulos del editor; evidencia solo de código. Runtime, propiedades, consentimiento y aceptación humana se verifican por separado en expediente privado."
+      ],
+      "deployment": "Preparado en rama; pendiente de revisión e integración del atlas por PR. La integración documental y el pin de su commit no acreditan Apps Script publicado ni M5 completo. El cierre operativo exige el recibo privado descrito en CTR-EMD-RECONCILIATION-RECEIPT. Rollback por commit del atlas; no toca datos ni permisos."
     }
   ],
   "data_contracts": [
@@ -19474,7 +19678,7 @@
         "SYS-EMD",
         "GAS-EMD"
       ],
-      "source": "Propuesta autorizada CHG-EMD-CONTRATOS-20261102; conserva CTR-EMD-GITHUB-EMBED.",
+      "source": "Propuesta autorizada CHG-EMD-CONTRATOS-20261102; conserva CTR-EMD-GITHUB-EMBED. La conciliación posterior CHG-EMD-RECONCILIACION-20261204 registra rutas y scopes observados fuera del alcance de aquella propuesta, sin acreditar activación ni cambiar sus límites.",
       "input": [
         "Artefacto con modo demo u operativo declarado y build/contrato identificables",
         "Transporte autorizado y handshake vigente cuando corresponda"
@@ -19556,7 +19760,7 @@
         "STORE-EMD-DRAFTS",
         "EXT-DRIVE"
       ],
-      "source": "Propuesta autorizada CHG-EMD-MEJORA-CONTINUA-20261103; sin nuevos roles o servicios.",
+      "source": "Propuesta autorizada CHG-EMD-MEJORA-CONTINUA-20261103; sin nuevos roles o servicios. La conciliación posterior CHG-EMD-RECONCILIACION-20261204 registra rutas y scopes observados fuera del alcance de aquella propuesta, sin acreditar activación ni cambiar sus límites.",
       "input": [
         "Sesión reviewer y capacidades explícitas por actor canónico: managePeople y manageCampaigns",
         "Comando revisado, revisión esperada, identidad de mutación y contexto de campaña/instrumento"
@@ -19819,6 +20023,92 @@
         "El editor cambia solo datos (textos, opciones, valores, rangos, referencias, umbrales, componentes); la estructura no se edita desde la pantalla. El umbral de cada una de las nueve pruebas de riesgo es un dato del plan: vale el del libro por omisión y se marca «umbral propio» cuando difiere; el libro y su generador no cambian. Publica solo admin.",
         "Un dato ausente permanece vacío; nunca se convierte en cero.",
         "Sin códigos de permiso nuevos, sin entrada nueva de menú y sin datos reales de proyectos, ligas ni llaves en repositorios públicos."
+      ]
+    },
+    {
+      "id": "CTR-EMD-OFFICE-ACCESS",
+      "components": [
+        "SYS-EMD",
+        "GAS-EMD",
+        "SHEET-EMD",
+        "EXT-GOOGLE-MAIL"
+      ],
+      "source": "CHG-EMD-RECONCILIACION-20261204; módulos OfficeAccess y OfficePilot observados en fuente del editor el 4-dic-2026. Verificación de despliegue separada.",
+      "input": [
+        "Sesión y autorización vigentes, miembro y ámbito de campaña/instrumento",
+        "Petición explícita de acceso, recuperación o aviso, según función autorizada"
+      ],
+      "output": [
+        "Acceso ligado al ámbito autorizado, estado de operación o recibo privado disponible",
+        "Solicitud de correo mediante MailApp cuando la ruta y sus precondiciones estén habilitadas"
+      ],
+      "invariants": [
+        "OfficeAccess y OfficePilot pertenecen a GAS-EMD; no implican un backend, identidad o despliegue nuevo.",
+        "Acceso, evaluación, recuperación e invitación son operaciones distintas; no regenerar ni reiniciar respuestas como prueba de funcionamiento.",
+        "Leer fuente y publicar este atlas no concede scopes ni activa avisos, recuperación, piloto o convocatoria.",
+        "Conservar segregación de identidades y campañas; cualquier comprobación funcional usa datos sintéticos y almacén aislado.",
+        "Un acuse del proveedor no acredita entrega, lectura, respuesta ni aceptación humana.",
+        "La revisión de este contrato no publica los identificadores físicos, enlaces personales, propiedades ni datos del almacén."
+      ]
+    },
+    {
+      "id": "CTR-EMD-ROSTER-MAIL",
+      "components": [
+        "SYS-EMD",
+        "GAS-EMD",
+        "SHEET-EMD",
+        "EXT-GMAIL",
+        "EXT-MICROSOFT-GRAPH",
+        "EXT-GOOGLE-MAIL"
+      ],
+      "source": "CHG-EMD-RECONCILIACION-20261204; RosterInvitations observado en fuente del editor el 4-dic-2026. Complementa CTR-EMD-INVITES sin reinterpretar envíos históricos.",
+      "input": [
+        "Coordinación autorizada, ámbito de campaña/instrumento, directorio y destinatarios revisados",
+        "Lote, vista previa y autorización específica de envío; selección/configuración de remitente y consentimiento del proveedor por separado"
+      ],
+      "output": [
+        "Vista previa, estado del lote y recibos privados consultables por ámbito",
+        "Solicitud al proveedor configurado y acuse o estado incierto; apertura y progreso registrados como hechos separados"
+      ],
+      "invariants": [
+        "La fuente contiene Gmail OAuth con gmail.send, MailApp y Microsoft Graph opcional con lectura de identidad y sendMail; presencia de código no acredita ruta activa ni permisos concedidos.",
+        "Manifest declara script.send_mail y script.external_request; estos scopes de Apps Script son distintos de permisos OAuth del proveedor. Este cambio documental no los amplía ni solicita consentimiento.",
+        "Conservar IDs de lote y recibos, ámbito y vínculo al contenido; antes de reintentar un resultado incierto consultar y conciliar el recibo, sin reenviar automáticamente.",
+        "Cambiar remitente, conectar proveedor, habilitar envío y enviar un lote son decisiones distintas. Ninguna se deriva de actualizar el atlas o integrar código.",
+        "No usar envío de correo, emisión de enlaces o escritura sobre respuestas reales como prueba de cierre.",
+        "Solicitud aceptada por proveedor, entrega, apertura, respuesta y aceptación de una persona son evidencias distintas; no sustituir unas por otras.",
+        "Los recibos y secretos permanecen privados; el atlas solo conserva contratos y metadatos técnicos. La cobertura histórica de cada canal debe acreditarse en el expediente privado."
+      ]
+    },
+    {
+      "id": "CTR-EMD-RECONCILIATION-RECEIPT",
+      "components": [
+        "SYS-EMD",
+        "GAS-EMD",
+        "SHEET-EMD",
+        "STORE-EMD-DRAFTS",
+        "EXT-DRIVE",
+        "EXT-GMAIL",
+        "EXT-GOOGLE-MAIL",
+        "EXT-MICROSOFT-GRAPH",
+        "SYS-YOD-OS"
+      ],
+      "source": "CHG-EMD-RECONCILIACION-20261204; criterio de conciliación entre repositorio, fuente del editor y publicación, con expediente privado.",
+      "input": [
+        "Revisión de código y pruebas, lectura de fuente y respaldo privado íntegro",
+        "Recibo del deployment original con versión, build del frontend y getAccess.release, y comprobación de configuración/almacén sin secretos"
+      ],
+      "output": [
+        "Alcance probado y pendientes explícitos, distinguiendo código integrado, fuente del editor y runtime publicado",
+        "Cierre solo para los criterios acreditados; aceptación humana registrada únicamente por quien corresponde"
+      ],
+      "invariants": [
+        "No usar HEAD histórico ni propuesta antigua como prueba de correspondencia con módulos añadidos posteriormente.",
+        "La equivalencia del HTML o la respuesta HTTP exitosa no acreditan por sí solas versión backend, propiedades, permisos, almacén o canales de correo.",
+        "Preservar fuente previa, recibos, historia y permisos; rollback de código compatible sin restaurar datos encima de cambios posteriores.",
+        "Un pendiente humano se asigna y resuelve explícitamente; no se inventa aceptación a partir de actividad técnica o respuestas disponibles.",
+        "Recuperación e idempotencia se validan con fixtures sintéticos y readback; un reintento no puede confirmar persistencia que no ocurrió.",
+        "No publicar detalles de incidencias operativas pendientes ni materiales privados en este atlas."
       ]
     }
   ],
@@ -23020,7 +23310,9 @@
           "SYS-EMD",
           "GAS-EMD",
           "SHEET-EMD",
-          "STORE-EMD-DRAFTS"
+          "STORE-EMD-DRAFTS",
+          "EXT-GOOGLE-MAIL",
+          "EXT-MICROSOFT-GRAPH"
         ]
       },
       {

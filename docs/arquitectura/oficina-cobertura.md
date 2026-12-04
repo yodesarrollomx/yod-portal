@@ -1,6 +1,6 @@
 # YOD OS · Cobertura de la oficina
 
-**Observación:** 2026-10-07T05:34:28Z · **Revisión:** 2026-11-23.arbol-ppp.2
+**Observación:** 2026-10-07T05:34:28Z · **Revisión:** 2026-12-04.emd-reconciliacion.1
 
 **Encargado de verificación:** Coordinación técnica YOD
 
@@ -8,8 +8,8 @@ Inventario conciliado y asignación funcional propuesta. No concede permisos, no
 
 La ubicación es propuesta. Este documento no concede permisos, no activa herramientas y no certifica integración operativa.
 
-- 30 sistemas y 99 componentes distribuidos exactamente una vez.
-- 10 áreas; 168 conexiones registradas, 21 marcadas como verificadas en el atlas.
+- 30 sistemas y 101 componentes distribuidos exactamente una vez.
+- 10 áreas; 171 conexiones registradas, 21 marcadas como verificadas en el atlas.
 
 ## Conciliación del catálogo
 
@@ -1038,6 +1038,7 @@ Los IDs originales se conservan; resolver un alias no modifica permisos.
 - CON-061 · SYS-DESPACHO → EXT-GMAIL · accion\_humana\_y\_rutina · Aprobación de borradores por protocolo BANDEJA · Estado: declarado · Ejecución no verificada en el atlas.
 - CON-SALA-CORREO-ONLINE · GAS-SALA → EXT-GMAIL · correo · Correo diario y entrada al destinatario existente · Estado: ejecucion · Ejecución no verificada en el atlas.
 - CON-BANDEJA-GMAIL · GAS-BANDEJA-NUBE → EXT-GMAIL · api · Borradores y envíos aprobados por API · Estado: codigo · Ejecución no verificada en el atlas.
+- CON-EMD-GMAIL-OAUTH · GAS-EMD → EXT-GMAIL · correo · Código: adaptador de envío Gmail OAuth · Estado: codigo · Ejecución no verificada en el atlas.
 
 **Evidencia de la ficha:**
 
@@ -1049,11 +1050,12 @@ Los IDs originales se conservan; resolver un alias no modifica permisos.
 - [CON-SALA-CORREO-ONLINE · Bitácora del backend registra correo diario tres días a07:13Hermosillo; solicitud de entrada38166137118 aceptada y acuse privado byte-verificado. Recepción en Gmail y fuente/inventario completo de disparadores siguen sin verificar. · Estado: ejecucion · yodesarrollomx/sala-edicion · nube/correo\_estado.py · Revisión: 4582fc3c42a2ac8459dea7d553c42f9719f07962](https://github.com/yodesarrollomx/sala-edicion/blob/4582fc3c42a2ac8459dea7d553c42f9719f07962/nube/correo_estado.py)
 - CON-BANDEJA-GMAIL · CTR-BANDEJA-NUBE: propuesta y contratos registrados antes de implementar. Instalación y ejecución reales pendientes. · Estado: propuesto · Sin revisión inmutable en esta referencia
 - CON-BANDEJA-GMAIL · Código publicado; su compuerta o consentimiento reales todavía no se acreditan. · Estado: codigo · alexpueblag/yod-agent-cloud · server/bandeja/README.md · Sin revisión inmutable en esta referencia
+- CON-EMD-GMAIL-OAUTH · Fuente del editor leída el 4-dic-2026; detalle y recibo conservados en el expediente privado. Acredita código presente, no versión publicada ni activación. · Estado: codigo · yodesarrollomx/EMDevaluacion360 · apps-script/RosterInvitations.gs · Sin revisión inmutable en esta referencia
 
 **Pendientes y límites:**
 
 - Responsable operativo pendiente de confirmación; el encargado de verificación no sustituye esa asignación.
-- 3 conexiones sin verificación de ejecución registrada.
+- 4 conexiones sin verificación de ejecución registrada.
 - Estado y permisos no comprobados
 
 ### Google Calendar · EXT-CALENDAR
@@ -2781,7 +2783,7 @@ Los IDs originales se conservan; resolver un alias no modifica permisos.
 
 ## Personas
 
-**Ubicación propuesta:** lounge · 4 componentes.
+**Ubicación propuesta:** lounge · 6 componentes.
 
 ### Evaluación de personas · SYS-EMD
 
@@ -2806,6 +2808,7 @@ Los IDs originales se conservan; resolver un alias no modifica permisos.
 **Evidencia de conexiones:**
 
 - CON-032 · Integración pendiente de verificar · Estado: pendiente · Sin revisión inmutable en esta referencia
+- CON-032 · Fuente del editor leída el 4-dic-2026; detalle y recibo conservados en el expediente privado. Acredita código presente, no versión publicada ni activación. · Estado: codigo · yodesarrollomx/EMDevaluacion360 · apps-script/RosterInvitations.gs · Sin revisión inmutable en esta referencia
 - CON-EMD-DRAFTS-LOCAL · Diseño propuesto de persistencia local; sin evidencia de publicación · Estado: propuesto · Sin revisión inmutable en esta referencia
 - CON-EMD-GITHUB-EMBED · Propietario confirma Pages main/raíz y ruta canónica /yod-portal/emd/; wrapper pendiente en PR separado, no evidencia de despliegue. · Estado: declarado · Sin revisión inmutable en esta referencia
 
@@ -2823,7 +2826,7 @@ Los IDs originales se conservan; resolver un alias no modifica permisos.
 
 **Responsable operativo:** Responsable técnico del backend
 
-**Estado registrado:** pendiente. No verificado en despliegue
+**Estado registrado:** codigo. Código del editor conciliado; versión publicada, propiedades y activación de cada ruta pendientes de recibo independiente
 
 **Conexiones registradas; no habilitan operaciones:**
 
@@ -2831,22 +2834,35 @@ Los IDs originales se conservan; resolver un alias no modifica permisos.
 - CON-032 · SYS-EMD → GAS-EMD · api · Consume contrato del backend · Estado: pendiente · Ejecución no verificada en el atlas.
 - CON-EMD-PROFILES-DRIVE · GAS-EMD → EXT-DRIVE · persistencia · Propuesta: fotos privadas de perfil · Estado: propuesto · Ejecución no verificada en el atlas.
 - CON-EMD-CONTINUOUS-BACKUP · GAS-EMD → EXT-DRIVE · respaldo · Propuesta: respaldo privado de administración · Estado: propuesto · Ejecución no verificada en el atlas.
+- CON-EMD-MAILAPP · GAS-EMD → EXT-GOOGLE-MAIL · correo · Código: avisos y recuperación por MailApp · Estado: codigo · Ejecución no verificada en el atlas.
+- CON-EMD-GMAIL-OAUTH · GAS-EMD → EXT-GMAIL · correo · Código: adaptador de envío Gmail OAuth · Estado: codigo · Ejecución no verificada en el atlas.
+- CON-EMD-GRAPH-OPTIONAL · GAS-EMD → EXT-MICROSOFT-GRAPH · correo · Código: adaptador opcional Microsoft Graph · Estado: codigo · Ejecución no verificada en el atlas.
 
 **Evidencia de la ficha:**
 
 - Integración pendiente de verificar · Estado: pendiente · Sin revisión inmutable en esta referencia
+- OfficeAccess incorpora administración de acceso, recuperación y avisos por MailApp. Fuente del editor leída el 4-dic-2026; detalle y recibo conservados en el expediente privado. Acredita código presente, no versión publicada ni activación. · Estado: codigo · yodesarrollomx/EMDevaluacion360 · apps-script/OfficeAccess.gs · Sin revisión inmutable en esta referencia
+- OfficePilot contiene vinculación de piloto, participante y convocatoria. Fuente del editor leída el 4-dic-2026; detalle y recibo conservados en el expediente privado. Acredita código presente, no versión publicada ni activación. · Estado: codigo · yodesarrollomx/EMDevaluacion360 · apps-script/OfficePilot.gs · Sin revisión inmutable en esta referencia
+- RosterInvitations contiene revisión, lotes, recibos y adaptadores de correo Google y Microsoft opcional. Fuente del editor leída el 4-dic-2026; detalle y recibo conservados en el expediente privado. Acredita código presente, no versión publicada ni activación. · Estado: codigo · yodesarrollomx/EMDevaluacion360 · apps-script/RosterInvitations.gs · Sin revisión inmutable en esta referencia
+- Manifest observado declara script.send\_mail y script.external\_request además de scopes previos; no se verificó su consentimiento efectivo. · Estado: codigo · yodesarrollomx/EMDevaluacion360 · apps-script/appsscript.json · Sin revisión inmutable en esta referencia
 
 **Evidencia de conexiones:**
 
 - CON-015 · Integración pendiente de verificar · Estado: pendiente · Sin revisión inmutable en esta referencia
+- CON-015 · Fuente del editor leída el 4-dic-2026; detalle y recibo conservados en el expediente privado. Acredita código presente, no versión publicada ni activación. · Estado: codigo · yodesarrollomx/EMDevaluacion360 · apps-script/RosterInvitations.gs · Sin revisión inmutable en esta referencia
 - CON-032 · Integración pendiente de verificar · Estado: pendiente · Sin revisión inmutable en esta referencia
+- CON-032 · Fuente del editor leída el 4-dic-2026; detalle y recibo conservados en el expediente privado. Acredita código presente, no versión publicada ni activación. · Estado: codigo · yodesarrollomx/EMDevaluacion360 · apps-script/RosterInvitations.gs · Sin revisión inmutable en esta referencia
 - CON-EMD-PROFILES-DRIVE · Propuesta registrada; implementación y despliegue privados pendientes de pruebas · Estado: propuesto · Sin revisión inmutable en esta referencia
 - CON-EMD-CONTINUOUS-BACKUP · Extensión administrativa propuesta sobre los servicios privados existentes; ejecución no acreditada. · Estado: propuesto · Sin revisión inmutable en esta referencia
+- CON-EMD-MAILAPP · Fuente del editor leída el 4-dic-2026; detalle y recibo conservados en el expediente privado. Acredita código presente, no versión publicada ni activación. · Estado: codigo · yodesarrollomx/EMDevaluacion360 · apps-script/OfficeAccess.gs · Sin revisión inmutable en esta referencia
+- CON-EMD-GMAIL-OAUTH · Fuente del editor leída el 4-dic-2026; detalle y recibo conservados en el expediente privado. Acredita código presente, no versión publicada ni activación. · Estado: codigo · yodesarrollomx/EMDevaluacion360 · apps-script/RosterInvitations.gs · Sin revisión inmutable en esta referencia
+- CON-EMD-GRAPH-OPTIONAL · Fuente del editor leída el 4-dic-2026; detalle y recibo conservados en el expediente privado. Acredita código presente, no versión publicada ni activación. · Estado: codigo · yodesarrollomx/EMDevaluacion360 · apps-script/RosterInvitations.gs · Sin revisión inmutable en esta referencia
 
 **Pendientes y límites:**
 
-- 4 conexiones sin verificación de ejecución registrada.
-- Código desplegado y permisos reales no contrastados
+- 7 conexiones sin verificación de ejecución registrada.
+- Fuente del editor y manifest no acreditan versión publicada, consentimiento, remitente habilitado ni entrega de correo
+- OfficeAccess, OfficePilot y RosterInvitations son módulos del backend existente; no constituyen otro despliegue
 
 ### Datos de Evaluación privada · SHEET-EMD
 
@@ -2865,10 +2881,12 @@ Los IDs originales se conservan; resolver un alias no modifica permisos.
 **Evidencia de la ficha:**
 
 - Integración pendiente de verificar · Estado: pendiente · Sin revisión inmutable en esta referencia
+- La fuente contempla registros privados de directorio, lotes, recibos y aperturas; no se inspeccionaron contenidos personales para este atlas. Fuente del editor leída el 4-dic-2026; detalle y recibo conservados en el expediente privado. Acredita código presente, no versión publicada ni activación. · Estado: codigo · yodesarrollomx/EMDevaluacion360 · apps-script/RosterInvitations.gs · Sin revisión inmutable en esta referencia
 
 **Evidencia de conexiones:**
 
 - CON-015 · Integración pendiente de verificar · Estado: pendiente · Sin revisión inmutable en esta referencia
+- CON-015 · Fuente del editor leída el 4-dic-2026; detalle y recibo conservados en el expediente privado. Acredita código presente, no versión publicada ni activación. · Estado: codigo · yodesarrollomx/EMDevaluacion360 · apps-script/RosterInvitations.gs · Sin revisión inmutable en esta referencia
 
 **Pendientes y límites:**
 
@@ -2904,6 +2922,60 @@ Los IDs originales se conservan; resolver un alias no modifica permisos.
 - Copia limitada al navegador y enlace vigentes; borrar datos del navegador o cambiar enlace puede impedir recuperación
 - Almacenamiento o criptografía pueden fallar; el servidor sigue siendo fuente de verdad
 - Concurrencia entre pestañas y confirmaciones tardías exige aislamiento y revisión explícita
+
+### Correo de Google mediante MailApp · EXT-GOOGLE-MAIL
+
+**Función:** Ruta de correo del servicio integrado de Apps Script
+
+**Fuente oficial:** Proveedor y recibos privados; este atlas no contiene destinatarios ni credenciales
+
+**Responsable operativo:** Responsable autorizado de la configuración de correo
+
+**Estado registrado:** codigo. Ruta presente en fuente; consentimiento, configuración y uso en producción no verificados
+
+**Conexiones registradas; no habilitan operaciones:**
+
+- CON-EMD-MAILAPP · GAS-EMD → EXT-GOOGLE-MAIL · correo · Código: avisos y recuperación por MailApp · Estado: codigo · Ejecución no verificada en el atlas.
+
+**Evidencia de la ficha:**
+
+- Fuente del editor leída el 4-dic-2026; detalle y recibo conservados en el expediente privado. Acredita código presente, no versión publicada ni activación. · Estado: codigo · yodesarrollomx/EMDevaluacion360 · apps-script/OfficeAccess.gs · Sin revisión inmutable en esta referencia
+
+**Evidencia de conexiones:**
+
+- CON-EMD-MAILAPP · Fuente del editor leída el 4-dic-2026; detalle y recibo conservados en el expediente privado. Acredita código presente, no versión publicada ni activación. · Estado: codigo · yodesarrollomx/EMDevaluacion360 · apps-script/OfficeAccess.gs · Sin revisión inmutable en esta referencia
+
+**Pendientes y límites:**
+
+- 1 conexiones sin verificación de ejecución registrada.
+- No inferir conexión, entrega, recepción o aceptación humana desde la presencia del adaptador
+
+### Microsoft Graph · correo opcional · EXT-MICROSOFT-GRAPH
+
+**Función:** Adaptador opcional de identidad de remitente y envío de correo
+
+**Fuente oficial:** Proveedor y recibos privados; este atlas no contiene destinatarios ni credenciales
+
+**Responsable operativo:** Responsable autorizado de la configuración de correo
+
+**Estado registrado:** codigo. Ruta presente en fuente; consentimiento, configuración y uso en producción no verificados
+
+**Conexiones registradas; no habilitan operaciones:**
+
+- CON-EMD-GRAPH-OPTIONAL · GAS-EMD → EXT-MICROSOFT-GRAPH · correo · Código: adaptador opcional Microsoft Graph · Estado: codigo · Ejecución no verificada en el atlas.
+
+**Evidencia de la ficha:**
+
+- Fuente del editor leída el 4-dic-2026; detalle y recibo conservados en el expediente privado. Acredita código presente, no versión publicada ni activación. · Estado: codigo · yodesarrollomx/EMDevaluacion360 · apps-script/RosterInvitations.gs · Sin revisión inmutable en esta referencia
+
+**Evidencia de conexiones:**
+
+- CON-EMD-GRAPH-OPTIONAL · Fuente del editor leída el 4-dic-2026; detalle y recibo conservados en el expediente privado. Acredita código presente, no versión publicada ni activación. · Estado: codigo · yodesarrollomx/EMDevaluacion360 · apps-script/RosterInvitations.gs · Sin revisión inmutable en esta referencia
+
+**Pendientes y límites:**
+
+- 1 conexiones sin verificación de ejecución registrada.
+- No inferir conexión, entrega, recepción o aceptación humana desde la presencia del adaptador
 
 ## Biblioteca y conocimiento
 

@@ -1,6 +1,6 @@
 # Procesos y decisiones
 
-> Generado desde modelo.json. No editar a mano. Revisión 2026-11-23.arbol-ppp.2 · 2026-11-23.
+> Generado desde modelo.json. No editar a mano. Revisión 2026-12-04.emd-reconciliacion.1 · 2026-12-04.
 
 ## PROC-VENTA-PPP · Captación y venta de Plan de Potencial
 

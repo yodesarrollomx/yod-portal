@@ -1,6 +1,6 @@
 # Conexiones de YOD OS
 
-> Generado desde modelo.json. No editar a mano. Revisión 2026-11-23.arbol-ppp.2 · 2026-11-23.
+> Generado desde modelo.json. No editar a mano. Revisión 2026-12-04.emd-reconciliacion.1 · 2026-12-04.
 
 Línea continua: conexión observada en código o ejecución. Discontinua: manual, declarada, propuesta o pendiente. Una conexión observada en código no acredita el despliegue.
 
@@ -396,19 +396,25 @@ flowchart LR
   n_GAS_EMD["Evaluación privada"]
   n_SHEET_EMD["Datos de Evaluación privada"]
   n_EXT_DRIVE["Google Drive"]
+  n_EXT_GMAIL["Gmail"]
   n_STORE_EMD_DRAFTS["Borradores locales cifrados de evaluación"]
+  n_EXT_GOOGLE_MAIL["Correo de Google mediante MailApp"]
+  n_EXT_MICROSOFT_GRAPH["Microsoft Graph · correo opcional"]
   n_GAS_EMD -.->|Lee/escribe registros del dominio| n_SHEET_EMD
   n_SYS_EMD -.->|Consume contrato del backend| n_GAS_EMD
   n_GAS_EMD -.->|Propuesta: fotos privadas de perfil| n_EXT_DRIVE
   n_SYS_EMD -.->|Propuesta: copia cifrada local| n_STORE_EMD_DRAFTS
   n_SYS_YOD_OS -.->|Wrapper EMD en dominio GitHub propio; legado compatible| n_SYS_EMD
   n_GAS_EMD -.->|Propuesta: respaldo privado de administración| n_EXT_DRIVE
+  n_GAS_EMD -->|Código: avisos y recuperación por MailApp| n_EXT_GOOGLE_MAIL
+  n_GAS_EMD -->|Código: adaptador de envío Gmail OAuth| n_EXT_GMAIL
+  n_GAS_EMD -->|Código: adaptador opcional Microsoft Graph| n_EXT_MICROSOFT_GRAPH
   classDef pendiente fill:#fff5da,stroke:#996d16,stroke-dasharray:5 3;
   class n_SYS_YOD_OS pendiente;
   class n_SYS_EMD pendiente;
-  class n_GAS_EMD pendiente;
   class n_SHEET_EMD pendiente;
   class n_EXT_DRIVE pendiente;
+  class n_EXT_GMAIL pendiente;
 ```
 
 ## Infraestructura
@@ -443,6 +449,8 @@ flowchart LR
   n_GAS_PPP2["PPP 2 · servidor"]
   n_EXT_ANTHROPIC["Claude · API de Anthropic"]
   n_EXT_GRAFO_APP["GitHub App · YOD Grafo borrador"]
+  n_EXT_GOOGLE_MAIL["Correo de Google mediante MailApp"]
+  n_EXT_MICROSOFT_GRAPH["Microsoft Graph · correo opcional"]
   n_GAS_PLAN_POTENCIAL -.->|Confirma cita agendada| n_EXT_CALENDAR
   n_EXT_META -.->|Obtiene métricas mediante Actions| n_SYS_MARKETING
   n_SYS_DESPACHO -.->|Aprobación de borradores por protocolo BANDEJA| n_EXT_GMAIL
@@ -480,9 +488,11 @@ flowchart LR
   n_EXT_ACTIONS -->|El flujo «Grafo · rehacer» abre el PR del borrador con el token de la App del grafo| n_EXT_GRAFO_APP
   n_GAS_PPP2 -->|El consejo de planes (siete jueces por separado, con el expediente que arma el libro) y la investigación con búsqueda en la web| n_EXT_ANTHROPIC
   n_GAS_PPP2 -->|Respaldo del consejo de planes con salida estructurada, si Config lo pide o sólo hay su clave; la investigación va sólo por Anthropic| n_EXT_OPENAI
+  n_GAS_EMD -->|Código: avisos y recuperación por MailApp| n_EXT_GOOGLE_MAIL
+  n_GAS_EMD -->|Código: adaptador de envío Gmail OAuth| n_EXT_GMAIL
+  n_GAS_EMD -->|Código: adaptador opcional Microsoft Graph| n_EXT_MICROSOFT_GRAPH
   classDef pendiente fill:#fff5da,stroke:#996d16,stroke-dasharray:5 3;
   class n_SYS_SITIO_ORG pendiente;
-  class n_GAS_EMD pendiente;
   class n_EXT_DRIVE pendiente;
   class n_EXT_CALENDAR pendiente;
   class n_EXT_META pendiente;
@@ -648,7 +658,7 @@ flowchart LR
 | CON-012 | GAS-OBRA → SHEET-OBRA | persistencia: Lee/escribe registros del dominio. Ver contrato en las fuentes citadas; versión desplegada, frecuencia, errores y recuperación pendientes de verificar. | codigo | [yod-portal/obra.html](https://github.com/yodesarrollomx/yod-portal/blob/82f597bee316c942e4f631a507c7f8277178fcd3/obra.html#L259) — Backend asociado al almacén de su dominio |
 | CON-013 | GAS-OBRA-CLIENTE → SHEET-OBRA-CLIENTE | persistencia: Lee/escribe registros del dominio. Ver contrato en las fuentes citadas; versión desplegada, frecuencia, errores y recuperación pendientes de verificar. | codigo | [yod-portal/obra-app/motor/ObraCliente.gs](https://github.com/yodesarrollomx/yod-portal/blob/82f597bee316c942e4f631a507c7f8277178fcd3/obra-app/motor/ObraCliente.gs#L175) — Backend asociado al almacén de su dominio |
 | CON-014 | GAS-SALA → SHEET-SALA | persistencia: Lee/escribe registros del dominio. Ver contrato en las fuentes citadas; versión desplegada, frecuencia, errores y recuperación pendientes de verificar. | codigo | [sala-edicion/gas/Code.gs](https://github.com/yodesarrollomx/sala-edicion/blob/dd62430eda613b73b703a3b9052214cbdd432ea7/gas/Code.gs#L713) — Backend asociado al almacén de su dominio |
-| CON-015 | GAS-EMD → SHEET-EMD | persistencia: Lee/escribe registros del dominio. Ver contrato en las fuentes citadas; versión desplegada, frecuencia, errores y recuperación pendientes de verificar. Propuesta CHG-EMD-CONTRATOS-20261102: CTR-EMD-WRITE-RECEIPT y CTR-EMD-INSTRUMENT-VERSION; sin migración ni reinterpretación de datos históricos. Propuesta CHG-EMD-MEJORA-CONTINUA-20261103: dashboard operativo, administración con capacidades explícitas, acciones persistentes y política de resultados versionada; sin activación implícita ni cálculo sin política. | pendiente | Integración pendiente de verificar |
+| CON-015 | GAS-EMD → SHEET-EMD | persistencia: Lee/escribe registros del dominio. Ver contrato en las fuentes citadas; versión desplegada, frecuencia, errores y recuperación pendientes de verificar. Propuesta CHG-EMD-CONTRATOS-20261102: CTR-EMD-WRITE-RECEIPT y CTR-EMD-INSTRUMENT-VERSION; sin migración ni reinterpretación de datos históricos. Propuesta CHG-EMD-MEJORA-CONTINUA-20261103: dashboard operativo, administración con capacidades explícitas, acciones persistentes y política de resultados versionada; sin activación implícita ni cálculo sin política. CHG-EMD-RECONCILIACION-20261204: módulos de oficina y correo observados en fuente; no atribuir a la propuesta histórica su activación o consentimiento. | pendiente | Integración pendiente de verificar; Fuente del editor leída el 4-dic-2026; detalle y recibo conservados en el expediente privado. Acredita código presente, no versión publicada ni activación. |
 | CON-016 | SYS-DESPACHO → GAS-OPERACION | api: Tareas ordinarias getAll/update en Operación. getAll/update siguen en GAS-OPERACION, con contrato y autorización existentes. CHG-DESPACHO-CORCHO-PROVISIONAL-035 propone separar exclusivamente corchoGet/corchoSave hacia GAS-PORTERO; ninguna otra acción cambia de endpoint. | declarado | [yod-despacho/README.md](https://github.com/yodesarrollomx/yod-despacho/blob/5ad406a6b8584ee49466b15e03a9a3bf8a9ca4b9/README.md#L13) — Conexión cliente/backend; [yod-despacho/app.js](https://github.com/yodesarrollomx/yod-despacho/blob/32330badba66dd9b23a7413498f421aeb628c9cb/app.js) — Cliente existente de tareas; separación de Corcho preparada por coordinador, todavía no integrada en el frontend publicado. |
 | CON-017 | SYS-TAREAS → GAS-OPERACION | api: Consume contrato del backend. Ver contrato en las fuentes citadas; versión desplegada, frecuencia, errores y recuperación pendientes de verificar. | declarado | [board-aurum/README.md](https://github.com/yodesarrollomx/board-aurum/blob/096550e5647a63048450b9be848be71901a32a3a/README.md#L11) — Conexión cliente/backend |
 | CON-018 | SYS-FLUJO → GAS-FLUJO | api: Consume contrato del backend. Ver contrato en las fuentes citadas; versión desplegada, frecuencia, errores y recuperación pendientes de verificar. | codigo | [board-flujo-yod/index.html](https://github.com/yodesarrollomx/board-flujo-yod/blob/ef2e6e1fade1b515d10af239bc60519417d906c4/index.html#L379) — Conexión cliente/backend |
@@ -665,7 +675,7 @@ flowchart LR
 | CON-029 | SYS-OBRA → GAS-OBRA | api: Consume contrato del backend. Ver contrato en las fuentes citadas; versión desplegada, frecuencia, errores y recuperación pendientes de verificar. | codigo | [yod-portal/obra.html](https://github.com/yodesarrollomx/yod-portal/blob/82f597bee316c942e4f631a507c7f8277178fcd3/obra.html#L259) — Conexión cliente/backend |
 | CON-030 | SYS-OBRA-CLIENTE → GAS-OBRA-CLIENTE | api: Consume contrato del backend. Ver contrato en las fuentes citadas; versión desplegada, frecuencia, errores y recuperación pendientes de verificar. | codigo | [yod-portal/obra-app/obras.js](https://github.com/yodesarrollomx/yod-portal/blob/82f597bee316c942e4f631a507c7f8277178fcd3/obra-app/obras.js#L13) — Conexión cliente/backend |
 | CON-031 | SYS-SALA → GAS-SALA | api: Consume contrato del backend. Ver contrato en las fuentes citadas; versión desplegada, frecuencia, errores y recuperación pendientes de verificar. Ampliación propuesta: CTR-SALA-TRANSPORTE-NUBE; reintentos sólo de lecturas declaradas y conciliación de mutaciones inciertas. CTR-SALA-PRODUCCION-HISTORICA propone GET produccion de historial completo con rol agente existente; backend no publicado y SALA_PRODUCCION_HISTORICA=0 hasta verificación por propietario. | declarado | [sala-edicion/CLAUDE.md](https://github.com/yodesarrollomx/sala-edicion/blob/dd62430eda613b73b703a3b9052214cbdd432ea7/CLAUDE.md#L24) — Conexión cliente/backend; Diseño local del contrato produccion-historica-v1 para corregir exclusión técnica por ventana14d. Aún sin despliegue Apps Script ni GET completo verificado; no cambia ACL/scopes ni habilita flag. |
-| CON-032 | SYS-EMD → GAS-EMD | api: Consume contrato del backend. Ver contrato en las fuentes citadas; versión desplegada, frecuencia, errores y recuperación pendientes de verificar. Propuesta CHG-EMD-CONTRATOS-20261102: CTR-EMD-WRITE-RECEIPT, CTR-EMD-INSTRUMENT-VERSION, CTR-EMD-RUNTIME-MODE y CTR-EMD-INTERACTION-RECOVERY; implementación y despliegue se acreditan por separado. Propuesta CHG-EMD-MEJORA-CONTINUA-20261103: dashboard operativo, administración con capacidades explícitas, acciones persistentes y política de resultados versionada; sin activación implícita ni cálculo sin política. | pendiente | Integración pendiente de verificar |
+| CON-032 | SYS-EMD → GAS-EMD | api: Consume contrato del backend. Ver contrato en las fuentes citadas; versión desplegada, frecuencia, errores y recuperación pendientes de verificar. Propuesta CHG-EMD-CONTRATOS-20261102: CTR-EMD-WRITE-RECEIPT, CTR-EMD-INSTRUMENT-VERSION, CTR-EMD-RUNTIME-MODE y CTR-EMD-INTERACTION-RECOVERY; implementación y despliegue se acreditan por separado. Propuesta CHG-EMD-MEJORA-CONTINUA-20261103: dashboard operativo, administración con capacidades explícitas, acciones persistentes y política de resultados versionada; sin activación implícita ni cálculo sin política. CHG-EMD-RECONCILIACION-20261204: módulos de oficina y correo observados en fuente; no atribuir a la propuesta histórica su activación o consentimiento. | pendiente | Integración pendiente de verificar; Fuente del editor leída el 4-dic-2026; detalle y recibo conservados en el expediente privado. Acredita código presente, no versión publicada ni activación. |
 | CON-033 | SYS-YOD-OS → SYS-DESPACHO | navegacion: Navega al sistema autorizado. Navegación existente al Despacho autorizado. CTR-DESPACHO-3D-SECTION: sección inmersiva bajo sesión confirmada y DP; frontend neutro alojado en GitHub, sin autenticación ChatGPT. Chinches geométricas por origen/ventana exactos. Datos operativos y motor autónomo requieren transportes autorizados comprobados. | codigo | [yod-portal/os/catalogo.js](https://github.com/yodesarrollomx/yod-portal/blob/82f597bee316c942e4f631a507c7f8277178fcd3/os/catalogo.js#L16) — Destino del catálogo |
 | CON-034 | SYS-YOD-OS → SYS-POTENCIALES | navegacion: Navega al sistema autorizado. Ver contrato en las fuentes citadas; versión desplegada, frecuencia, errores y recuperación pendientes de verificar. | codigo | [yod-portal/os/catalogo.js](https://github.com/yodesarrollomx/yod-portal/blob/82f597bee316c942e4f631a507c7f8277178fcd3/os/catalogo.js#L17) — Destino del catálogo |
 | CON-035 | SYS-YOD-OS → SYS-TRACK | navegacion: Navega al sistema autorizado. Ver contrato en las fuentes citadas; versión desplegada, frecuencia, errores y recuperación pendientes de verificar. | codigo | [yod-portal/os/catalogo.js](https://github.com/yodesarrollomx/yod-portal/blob/82f597bee316c942e4f631a507c7f8277178fcd3/os/catalogo.js#L18) — Destino del catálogo |
@@ -802,3 +812,6 @@ flowchart LR
 | CON-ARBOL-SERVIDOR | SYS-ARBOL-PPP → GAS-PPP2 | api: Lee la definición publicada y guarda el plan como una columna del Maestro. Misma implementación y URL de Apps Script; sesión del Portero; roles existentes (leer pide sesión con el tablero PT; guardar exige editar). Interruptor arbol = sí en la configuración del vivero. Lectura: recursos arbol-definicion, arbol-columnas y arbol-columna. Escritura: tipo arbol-guarda con request_id, candado, pausa y revisión de la columna; siempre en Borrador. | codigo | [potenciales-yod/server/ppp2/ArbolPPP.gs](https://github.com/yodesarrollomx/potenciales-yod/blob/4694f7db9a3de4d5415e711d090140e6a2875f01/server/ppp2/ArbolPPP.gs) — Cuatro rutas (definición, columnas del árbol, una columna y guardado) enganchadas en doGet y doPost después del canje; probadas contra un doble de Sheets. Sin publicar y apagadas por omisión. |
 | CON-ARBOL-MAESTRO | GAS-PPP2 → SHEET-PPP-MAESTRO | persistencia: Lee las pestañas ARBOL_* y escribe una columna de plan en Borrador. Una columna nueva va en la primera columna completamente vacía a la derecha de la plantilla. El árbol solo actualiza una columna que él creó, que sigue en Borrador y que nadie cambió desde que se leyó. Las columnas hechas a mano y las vigentes no se leen por esta ruta ni se tocan. Publicar cambios a las reglas no está en el servidor. Los identificadores del libro vienen de la configuración del vivero. | codigo | [potenciales-yod/server/ppp2/ArbolPPP.gs](https://github.com/yodesarrollomx/potenciales-yod/blob/4694f7db9a3de4d5415e711d090140e6a2875f01/server/ppp2/ArbolPPP.gs) — Lectura de las nueve pestañas con huella; escritura de una columna copiada de la plantilla del propio libro, solo en celdas sin fórmula, sin quitar ni insertar columnas y con lectura de vuelta. Probado solo contra un doble; sin publicar. |
 | CON-ARBOL-NAVEGACION | SYS-PPP2 → SYS-ARBOL-PPP | navegacion: Abre el árbol como ruta del plan. Navegación interna del PPP único; el acceso lo valida el Portero con los códigos existentes. | codigo | [potenciales-yod/ppp2.js](https://github.com/yodesarrollomx/potenciales-yod/blob/4694f7db9a3de4d5415e711d090140e6a2875f01/ppp2.js) — Enlace al árbol en la lista de planes, solo si el servidor responde arbol: true; no cambia catálogo, menú ni códigos del Portero. |
+| CON-EMD-MAILAPP | GAS-EMD → EXT-GOOGLE-MAIL | correo: Código: avisos y recuperación por MailApp. CTR-EMD-OFFICE-ACCESS: código presente; consentimiento, configuración, habilitación y uso requieren recibos independientes. Sin envíos desde esta conciliación. | codigo | Fuente del editor leída el 4-dic-2026; detalle y recibo conservados en el expediente privado. Acredita código presente, no versión publicada ni activación. |
+| CON-EMD-GMAIL-OAUTH | GAS-EMD → EXT-GMAIL | correo: Código: adaptador de envío Gmail OAuth. CTR-EMD-ROSTER-MAIL: código presente; consentimiento, configuración, habilitación y uso requieren recibos independientes. Sin envíos desde esta conciliación. | codigo | Fuente del editor leída el 4-dic-2026; detalle y recibo conservados en el expediente privado. Acredita código presente, no versión publicada ni activación. |
+| CON-EMD-GRAPH-OPTIONAL | GAS-EMD → EXT-MICROSOFT-GRAPH | correo: Código: adaptador opcional Microsoft Graph. CTR-EMD-ROSTER-MAIL: código presente; consentimiento, configuración, habilitación y uso requieren recibos independientes. Sin envíos desde esta conciliación. | codigo | Fuente del editor leída el 4-dic-2026; detalle y recibo conservados en el expediente privado. Acredita código presente, no versión publicada ni activación. |

@@ -1,6 +1,6 @@
 # Contratos de datos e identidad
 
-> Generado desde modelo.json. No editar a mano. Revisión 2026-11-23.arbol-ppp.2 · 2026-11-23.
+> Generado desde modelo.json. No editar a mano. Revisión 2026-12-04.emd-reconciliacion.1 · 2026-12-04.
 
 Estos contratos no contienen registros reales. Su alcance de evidencia se indica individualmente.
 
@@ -1110,7 +1110,7 @@ Estos contratos no contienen registros reales. Su alcance de evidencia se indica
 ## CTR-EMD-RUNTIME-MODE
 
 - Componentes: SYS-EMD, GAS-EMD.
-- Evidencia: Propuesta autorizada CHG-EMD-CONTRATOS-20261102; conserva CTR-EMD-GITHUB-EMBED..
+- Evidencia: Propuesta autorizada CHG-EMD-CONTRATOS-20261102; conserva CTR-EMD-GITHUB-EMBED. La conciliación posterior CHG-EMD-RECONCILIACION-20261204 registra rutas y scopes observados fuera del alcance de aquella propuesta, sin acreditar activación ni cambiar sus límites..
 - Entrada/campos: `Artefacto con modo demo u operativo declarado y build/contrato identificables`, `Transporte autorizado y handshake vigente cuando corresponda`.
 - Salida: Demo identificada y aislada o operación mediante backend vigente, Indisponibilidad explícita cuando un artefacto operativo carece de transporte.
 
@@ -1155,7 +1155,7 @@ Estos contratos no contienen registros reales. Su alcance de evidencia se indica
 ## CTR-EMD-CONTINUOUS-ADMIN
 
 - Componentes: SYS-EMD, GAS-EMD, SHEET-EMD, STORE-EMD-DRAFTS, EXT-DRIVE.
-- Evidencia: Propuesta autorizada CHG-EMD-MEJORA-CONTINUA-20261103; sin nuevos roles o servicios..
+- Evidencia: Propuesta autorizada CHG-EMD-MEJORA-CONTINUA-20261103; sin nuevos roles o servicios. La conciliación posterior CHG-EMD-RECONCILIACION-20261204 registra rutas y scopes observados fuera del alcance de aquella propuesta, sin acreditar activación ni cambiar sus límites..
 - Entrada/campos: `Sesión reviewer y capacidades explícitas por actor canónico: managePeople y manageCampaigns`, `Comando revisado, revisión esperada, identidad de mutación y contexto de campaña/instrumento`.
 - Salida: Persona o campaña confirmada con identidad estable, recibo e historial, o rechazo sin persistencia parcial, Vista previa/impacto y respaldo privado antes de operaciones que lo requieran.
 
@@ -1301,3 +1301,46 @@ Estos contratos no contienen registros reales. Su alcance de evidencia se indica
 - El editor cambia solo datos (textos, opciones, valores, rangos, referencias, umbrales, componentes); la estructura no se edita desde la pantalla. El umbral de cada una de las nueve pruebas de riesgo es un dato del plan: vale el del libro por omisión y se marca «umbral propio» cuando difiere; el libro y su generador no cambian. Publica solo admin.
 - Un dato ausente permanece vacío; nunca se convierte en cero.
 - Sin códigos de permiso nuevos, sin entrada nueva de menú y sin datos reales de proyectos, ligas ni llaves en repositorios públicos.
+
+## CTR-EMD-OFFICE-ACCESS
+
+- Componentes: SYS-EMD, GAS-EMD, SHEET-EMD, EXT-GOOGLE-MAIL.
+- Evidencia: CHG-EMD-RECONCILIACION-20261204; módulos OfficeAccess y OfficePilot observados en fuente del editor el 4-dic-2026. Verificación de despliegue separada..
+- Entrada/campos: `Sesión y autorización vigentes, miembro y ámbito de campaña/instrumento`, `Petición explícita de acceso, recuperación o aviso, según función autorizada`.
+- Salida: Acceso ligado al ámbito autorizado, estado de operación o recibo privado disponible, Solicitud de correo mediante MailApp cuando la ruta y sus precondiciones estén habilitadas.
+
+- OfficeAccess y OfficePilot pertenecen a GAS-EMD; no implican un backend, identidad o despliegue nuevo.
+- Acceso, evaluación, recuperación e invitación son operaciones distintas; no regenerar ni reiniciar respuestas como prueba de funcionamiento.
+- Leer fuente y publicar este atlas no concede scopes ni activa avisos, recuperación, piloto o convocatoria.
+- Conservar segregación de identidades y campañas; cualquier comprobación funcional usa datos sintéticos y almacén aislado.
+- Un acuse del proveedor no acredita entrega, lectura, respuesta ni aceptación humana.
+- La revisión de este contrato no publica los identificadores físicos, enlaces personales, propiedades ni datos del almacén.
+
+## CTR-EMD-ROSTER-MAIL
+
+- Componentes: SYS-EMD, GAS-EMD, SHEET-EMD, EXT-GMAIL, EXT-MICROSOFT-GRAPH, EXT-GOOGLE-MAIL.
+- Evidencia: CHG-EMD-RECONCILIACION-20261204; RosterInvitations observado en fuente del editor el 4-dic-2026. Complementa CTR-EMD-INVITES sin reinterpretar envíos históricos..
+- Entrada/campos: `Coordinación autorizada, ámbito de campaña/instrumento, directorio y destinatarios revisados`, `Lote, vista previa y autorización específica de envío; selección/configuración de remitente y consentimiento del proveedor por separado`.
+- Salida: Vista previa, estado del lote y recibos privados consultables por ámbito, Solicitud al proveedor configurado y acuse o estado incierto; apertura y progreso registrados como hechos separados.
+
+- La fuente contiene Gmail OAuth con gmail.send, MailApp y Microsoft Graph opcional con lectura de identidad y sendMail; presencia de código no acredita ruta activa ni permisos concedidos.
+- Manifest declara script.send_mail y script.external_request; estos scopes de Apps Script son distintos de permisos OAuth del proveedor. Este cambio documental no los amplía ni solicita consentimiento.
+- Conservar IDs de lote y recibos, ámbito y vínculo al contenido; antes de reintentar un resultado incierto consultar y conciliar el recibo, sin reenviar automáticamente.
+- Cambiar remitente, conectar proveedor, habilitar envío y enviar un lote son decisiones distintas. Ninguna se deriva de actualizar el atlas o integrar código.
+- No usar envío de correo, emisión de enlaces o escritura sobre respuestas reales como prueba de cierre.
+- Solicitud aceptada por proveedor, entrega, apertura, respuesta y aceptación de una persona son evidencias distintas; no sustituir unas por otras.
+- Los recibos y secretos permanecen privados; el atlas solo conserva contratos y metadatos técnicos. La cobertura histórica de cada canal debe acreditarse en el expediente privado.
+
+## CTR-EMD-RECONCILIATION-RECEIPT
+
+- Componentes: SYS-EMD, GAS-EMD, SHEET-EMD, STORE-EMD-DRAFTS, EXT-DRIVE, EXT-GMAIL, EXT-GOOGLE-MAIL, EXT-MICROSOFT-GRAPH, SYS-YOD-OS.
+- Evidencia: CHG-EMD-RECONCILIACION-20261204; criterio de conciliación entre repositorio, fuente del editor y publicación, con expediente privado..
+- Entrada/campos: `Revisión de código y pruebas, lectura de fuente y respaldo privado íntegro`, `Recibo del deployment original con versión, build del frontend y getAccess.release, y comprobación de configuración/almacén sin secretos`.
+- Salida: Alcance probado y pendientes explícitos, distinguiendo código integrado, fuente del editor y runtime publicado, Cierre solo para los criterios acreditados; aceptación humana registrada únicamente por quien corresponde.
+
+- No usar HEAD histórico ni propuesta antigua como prueba de correspondencia con módulos añadidos posteriormente.
+- La equivalencia del HTML o la respuesta HTTP exitosa no acreditan por sí solas versión backend, propiedades, permisos, almacén o canales de correo.
+- Preservar fuente previa, recibos, historia y permisos; rollback de código compatible sin restaurar datos encima de cambios posteriores.
+- Un pendiente humano se asigna y resuelve explícitamente; no se inventa aceptación a partir de actividad técnica o respuestas disponibles.
+- Recuperación e idempotencia se validan con fixtures sintéticos y readback; un reintento no puede confirmar persistencia que no ocurrió.
+- No publicar detalles de incidencias operativas pendientes ni materiales privados en este atlas.
