@@ -111,4 +111,6 @@ La auditoría no se considera completa mientras existan componentes críticos o 
 
 - [EMD · dashboard y mejora continua](emd-mejora-continua-20261103.md): administración por capacidades, campañas aisladas, acciones persistentes y política de resultados versionada, inicialmente sin activar.
 
+- [EMD · conciliación de fuente y publicación](emd-reconciliacion-20261204.md): módulos de oficina y correo observados en fuente, scopes declarados y recibos independientes para acreditar su activación y publicación.
+
 - [MCP YOD OS · PPP](mcp-yod.md): visor autorizado, operaciones por sesión, recibos y extensión del sistema.

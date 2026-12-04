@@ -1,6 +1,6 @@
 # Fichas de los componentes
 
-> Generado desde modelo.json. No editar a mano. Revisión 2026-11-23.arbol-ppp.2 · 2026-11-23.
+> Generado desde modelo.json. No editar a mano. Revisión 2026-12-04.emd-reconciliacion.1 · 2026-12-04.
 
 ## SYS-DESPACHO · El Despacho
 
@@ -672,13 +672,13 @@ Almacenar registros del dominio ventas
 Servir el contrato de Evaluación privada
 
 - Tipo: apps_script. Dominio: Personas. Responsable: Responsable técnico del backend.
-- Evidencia: pendiente. Producción: No verificado en despliegue.
-- Entidades: evaluacion, revision, contacto_preparado.
+- Evidencia: codigo. Producción: Código del editor conciliado; versión publicada, propiedades y activación de cada ruta pendientes de recibo independiente.
+- Entidades: evaluacion, revision, contacto_preparado, miembro_oficina, lote_invitaciones, recibo_correo.
 - Fuente de verdad: Sistema privado; detalle técnico restringido.
-- Evidencia: Integración pendiente de verificar.
-- Conexiones: CON-015 (GAS-EMD → SHEET-EMD); CON-032 (SYS-EMD → GAS-EMD); CON-EMD-PROFILES-DRIVE (GAS-EMD → EXT-DRIVE); CON-EMD-CONTINUOUS-BACKUP (GAS-EMD → EXT-DRIVE).
+- Evidencia: Integración pendiente de verificar; OfficeAccess incorpora administración de acceso, recuperación y avisos por MailApp. Fuente del editor leída el 4-dic-2026; detalle y recibo conservados en el expediente privado. Acredita código presente, no versión publicada ni activación.; OfficePilot contiene vinculación de piloto, participante y convocatoria. Fuente del editor leída el 4-dic-2026; detalle y recibo conservados en el expediente privado. Acredita código presente, no versión publicada ni activación.; RosterInvitations contiene revisión, lotes, recibos y adaptadores de correo Google y Microsoft opcional. Fuente del editor leída el 4-dic-2026; detalle y recibo conservados en el expediente privado. Acredita código presente, no versión publicada ni activación.; Manifest observado declara script.send_mail y script.external_request además de scopes previos; no se verificó su consentimiento efectivo..
+- Conexiones: CON-015 (GAS-EMD → SHEET-EMD); CON-032 (SYS-EMD → GAS-EMD); CON-EMD-PROFILES-DRIVE (GAS-EMD → EXT-DRIVE); CON-EMD-CONTINUOUS-BACKUP (GAS-EMD → EXT-DRIVE); CON-EMD-MAILAPP (GAS-EMD → EXT-GOOGLE-MAIL); CON-EMD-GMAIL-OAUTH (GAS-EMD → EXT-GMAIL); CON-EMD-GRAPH-OPTIONAL (GAS-EMD → EXT-MICROSOFT-GRAPH).
 - Mejoras: Conservar y verificar alcance antes de ampliar.
-- Pendientes: Código desplegado y permisos reales no contrastados.
+- Pendientes: Fuente del editor y manifest no acreditan versión publicada, consentimiento, remitente habilitado ni entrega de correo; OfficeAccess, OfficePilot y RosterInvitations son módulos del backend existente; no constituyen otro despliegue.
 
 ## SHEET-EMD · Datos de Evaluación privada
 
@@ -686,9 +686,9 @@ Almacenar registros del dominio personas
 
 - Tipo: google_sheets. Dominio: Personas. Responsable: Dueño del dato por confirmar.
 - Evidencia: declarado. Producción: No verificado en despliegue.
-- Entidades: evaluacion, revision, contacto_preparado.
+- Entidades: evaluacion, revision, contacto_preparado, miembro_oficina, lote_invitaciones, recibo_correo, apertura_invitacion.
 - Fuente de verdad: Sistema privado; detalle técnico restringido.
-- Evidencia: Integración pendiente de verificar.
+- Evidencia: Integración pendiente de verificar; La fuente contempla registros privados de directorio, lotes, recibos y aperturas; no se inspeccionaron contenidos personales para este atlas. Fuente del editor leída el 4-dic-2026; detalle y recibo conservados en el expediente privado. Acredita código presente, no versión publicada ni activación..
 - Conexiones: CON-015 (GAS-EMD → SHEET-EMD).
 - Mejoras: Conservar y verificar alcance antes de ampliar.
 - Pendientes: Esquema y calidad de datos vivos no inspeccionados.
@@ -741,7 +741,7 @@ Dependencia externa de procesos YOD OS
 - Entidades: .
 - Fuente de verdad: Datos del servicio externo; no inspeccionados.
 - Evidencia: Integración pendiente de verificar.
-- Conexiones: CON-061 (SYS-DESPACHO → EXT-GMAIL); CON-SALA-CORREO-ONLINE (GAS-SALA → EXT-GMAIL); CON-BANDEJA-GMAIL (GAS-BANDEJA-NUBE → EXT-GMAIL).
+- Conexiones: CON-061 (SYS-DESPACHO → EXT-GMAIL); CON-SALA-CORREO-ONLINE (GAS-SALA → EXT-GMAIL); CON-BANDEJA-GMAIL (GAS-BANDEJA-NUBE → EXT-GMAIL); CON-EMD-GMAIL-OAUTH (GAS-EMD → EXT-GMAIL).
 - Mejoras: Conservar y verificar alcance antes de ampliar.
 - Pendientes: Estado y permisos no comprobados.
 
@@ -1263,3 +1263,29 @@ Libro de Dirección con una fila por factor del PPP y una columna por plan. Guar
 - Conexiones: CON-ARBOL-MAESTRO (GAS-PPP2 → SHEET-PPP-MAESTRO).
 - Mejoras: ARBOLPPP · Árbol de decisiones del PPP con reglas editables, vista previa y comparador.
 - Pendientes: Los identificadores del libro no se publican; el servidor los toma de la configuración del vivero.; Quedan 16 columnas libres para planes; al agotarse el guardado responde «sin_columnas» y no inserta..
+
+## EXT-GOOGLE-MAIL · Correo de Google mediante MailApp
+
+Ruta de correo del servicio integrado de Apps Script
+
+- Tipo: servicio_externo. Dominio: Infraestructura. Responsable: Responsable autorizado de la configuración de correo.
+- Evidencia: codigo. Producción: Ruta presente en fuente; consentimiento, configuración y uso en producción no verificados.
+- Entidades: solicitud_correo, acuse_proveedor.
+- Fuente de verdad: Proveedor y recibos privados; este atlas no contiene destinatarios ni credenciales.
+- Evidencia: Fuente del editor leída el 4-dic-2026; detalle y recibo conservados en el expediente privado. Acredita código presente, no versión publicada ni activación..
+- Conexiones: CON-EMD-MAILAPP (GAS-EMD → EXT-GOOGLE-MAIL).
+- Mejoras: Conservar y verificar alcance antes de ampliar.
+- Pendientes: No inferir conexión, entrega, recepción o aceptación humana desde la presencia del adaptador.
+
+## EXT-MICROSOFT-GRAPH · Microsoft Graph · correo opcional
+
+Adaptador opcional de identidad de remitente y envío de correo
+
+- Tipo: servicio_externo. Dominio: Infraestructura. Responsable: Responsable autorizado de la configuración de correo.
+- Evidencia: codigo. Producción: Ruta presente en fuente; consentimiento, configuración y uso en producción no verificados.
+- Entidades: solicitud_correo, acuse_proveedor.
+- Fuente de verdad: Proveedor y recibos privados; este atlas no contiene destinatarios ni credenciales.
+- Evidencia: Fuente del editor leída el 4-dic-2026; detalle y recibo conservados en el expediente privado. Acredita código presente, no versión publicada ni activación..
+- Conexiones: CON-EMD-GRAPH-OPTIONAL (GAS-EMD → EXT-MICROSOFT-GRAPH).
+- Mejoras: Conservar y verificar alcance antes de ampliar.
+- Pendientes: No inferir conexión, entrega, recepción o aceptación humana desde la presencia del adaptador.
