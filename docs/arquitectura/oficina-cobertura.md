@@ -1,6 +1,6 @@
 # YOD OS · Cobertura de la oficina
 
-**Observación:** 2026-10-07T05:34:28Z · **Revisión:** 2026-11-23.arbol-ppp.2
+**Observación:** 2026-10-07T05:34:28Z · **Revisión:** 2026-12-06.obra-firma.1
 
 **Encargado de verificación:** Coordinación técnica YOD
 
@@ -2051,7 +2051,7 @@ Los IDs originales se conservan; resolver un alias no modifica permisos.
 
 **Responsable operativo:** Responsable técnico del backend
 
-**Estado registrado:** codigo. Versión 16 obtenida por API y vinculada al endpoint del cliente. Operaciones de negocio y roles no probados.
+**Estado registrado:** codigo. Versión 17 (6-dic-2026): firma desde la sesión del Portero, id\_envio y candado; comprobada con GET. Operaciones de negocio probadas sólo con dobles.
 
 **Conexiones registradas; no habilitan operaciones:**
 
@@ -2066,6 +2066,7 @@ Los IDs originales se conservan; resolver un alias no modifica permisos.
 
 - Tipo de fuente disponible: ausente · Estado: codigo · yodesarrollomx/yod-portal · obra.html · Revisión: HEAD\_baseline
 - Registro backends-verificados.json: Fuente de versión activa 16 obtenida y contrastada por API el 2026-09-30; identidad por coincidencia exacta de implementación con el cliente. · Estado: codigo · Revisión: Apps Script version 16
+- Versión 17 publicada el 2026-12-06 sobre la misma implementación: firma desde la sesión del Portero, id\_envio y candado en escrituras. Comprobado con GET salud y GET board con llave falsa. · Estado: ejecucion · Revisión: Apps Script version 17
 
 **Evidencia de conexiones:**
 
@@ -2079,7 +2080,7 @@ Los IDs originales se conservan; resolver un alias no modifica permisos.
 **Pendientes y límites:**
 
 - 6 conexiones sin verificación de ejecución registrada.
-- Permisos por operación y recorridos por rol pendientes de prueba
+- Recorridos por rol en vivo pendientes de prueba con datos de prueba
 
 ### Datos de Motor de obra · SHEET-OBRA
 

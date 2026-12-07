@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "revision": "2026-11-23.arbol-ppp.2",
-  "checked_at": "2026-11-23",
+  "revision": "2026-12-06.obra-firma.1",
+  "checked_at": "2026-12-06",
   "priorities": [
     "vender_mas",
     "margen_y_control",
@@ -2004,6 +2004,11 @@
           "claim": "Registro backends-verificados.json: Fuente de versión activa 16 obtenida y contrastada por API el 2026-09-30; identidad por coincidencia exacta de implementación con el cliente.",
           "status": "codigo",
           "source_revision": "Apps Script version 16"
+        },
+        {
+          "claim": "Versión 17 publicada el 2026-12-06 sobre la misma implementación: firma desde la sesión del Portero, id_envio y candado en escrituras. Comprobado con GET salud y GET board con llave falsa.",
+          "status": "ejecucion",
+          "source_revision": "Apps Script version 17"
         }
       ],
       "data_entities": [
@@ -2012,12 +2017,12 @@
         "rol"
       ],
       "risks_sanitized": [
-        "Permisos por operación y recorridos por rol pendientes de prueba"
+        "Recorridos por rol en vivo pendientes de prueba con datos de prueba"
       ],
       "backend_source_status": "fuente_api_version_activa_contrastada",
       "source_of_truth": "Fuente de la versión activa de Apps Script contrastada con el endpoint del cliente; las hojas siguen siendo fuente de datos operativos.",
       "status": "codigo",
-      "runtime_status": "Versión 16 obtenida por API y vinculada al endpoint del cliente. Operaciones de negocio y roles no probados."
+      "runtime_status": "Versión 17 (6-dic-2026): firma desde la sesión del Portero, id_envio y candado; comprobada con GET. Operaciones de negocio probadas sólo con dobles."
     },
     {
       "id": "SHEET-OBRA",
@@ -17224,6 +17229,34 @@
         "La cifra instantánea es solo vista previa rotulada por excepción de Dirección; el libro manda.",
         "Portero, códigos, roles, precios y menú de YOD OS sin cambios.",
         "Datos reales de proyectos y llaves fuera de repositorios públicos."
+      ]
+    },
+    {
+      "id": "CHG-OBRA-FIRMA-ENVIO-20261206",
+      "components": [
+        "SYS-OBRA",
+        "GAS-OBRA",
+        "GAS-PORTERO",
+        "SYS-YOD-OS",
+        "SYS-TRACK",
+        "SYS-CONTROL",
+        "SYS-OBRA-CLIENTE"
+      ],
+      "proposal": "Auditoría ponytail Y1: el motor de obra tomaba de la petición el nombre de quien firma, así que cualquier llave válida podía verificar o autorizar a nombre de otra persona; y la cola sin señal de obra.html reenviaba un avance sin identificador, de modo que una respuesta perdida podía crear un avance doble (autorizado directo si lo capturó quien autoriza). Se toma la persona de la sesión del Portero con la misma regla de obra.html, cada captura lleva id_envio y el motor contesta lo mismo ante un repetido, las escrituras van con candado, y la cola guarda la huella de la llave, no la reenvía con otra sesión y saca lo rechazado.",
+      "approval": "Dirección pidió el 6-dic-2026 arreglar todos los hallazgos de la auditoría, uno por uno.",
+      "status": "publicado",
+      "tests": [
+        "node --test tests/obra-envio.test.cjs: 7 de 7 (id_envio en la captura, huella sin llave, mismo id al reenviar, rechazo fuera de la cola, sesión distinta no manda, cola vieja compatible).",
+        "node --test tests/obra-cargador.test.cjs sin cambios: 31 de 31.",
+        "Motor contra dobles de Sheets, Cache, Lock y Portero: el capturista no firma como Dirección, sin persona en ROLES no firma, admin firma por una persona activa y queda anotado, id_envio repetido no crea otro avance, sin id_envio sigue funcionando, poda de envíos de más de 45 días; node --check de los archivos guardados.",
+        "En vivo (6-dic-2026): GET salud contesta ok y GET board con llave falsa contesta clave. Sin POST de prueba."
+      ],
+      "deployment": "Servidor publicado el 6-dic-2026 como versión 17 de la implementación existente del motor de obra (base versión 16, igual a lo guardado; huellas comprobadas por Drive antes y después). Frontend por PR.",
+      "invariants": [
+        "La persona que firma la decide el servidor; el navegador sólo propone y sólo admin elige a nombre de otra persona activa.",
+        "Un id_envio crea a lo más un avance.",
+        "La cola local nunca guarda la llave y nunca manda con otra sesión.",
+        "Roles, precios, catálogo y cadena de firmas sin cambios."
       ]
     }
   ],
