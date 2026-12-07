@@ -1,6 +1,6 @@
 # YOD OS · Cobertura de la oficina
 
-**Observación:** 2026-10-07T05:34:28Z · **Revisión:** 2026-12-06.obra-firma.1
+**Observación:** 2026-10-07T05:34:28Z · **Revisión:** 2026-12-06.salud-sin-reloj.1
 
 **Encargado de verificación:** Coordinación técnica YOD
 

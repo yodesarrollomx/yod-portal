@@ -1,8 +1,9 @@
 name: Estado de los sistemas · pruebas continuas
 run-name: ${{ inputs.vigilante && format('YOD guardia · monitor · {0}', inputs.vigilante) || 'Estado de los sistemas · pruebas continuas' }}
+# 6-dic-2026 (CHG-SALUD-SIN-RELOJ-20261206): sin reloj propio. El vigilante de Render ya revisa cada
+# cinco minutos y la pantalla toma el informe más fresco de los dos; 96 corridas diarias aquí sólo
+# sumaban carga a la cuenta de GitHub. Corre al cambiar el monitor o cuando el vigilante lo pide.
 on:
-  schedule:
-    - cron: '3,18,33,48 * * * *'
   push:
     branches: [main]
     paths:
@@ -44,4 +45,4 @@ jobs:
         with:
           name: yod-salud
           path: ${{ runner.temp }}/yod-salud.json
-          retention-days: 7
+          retention-days: 1
