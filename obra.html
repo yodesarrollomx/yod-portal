@@ -336,21 +336,33 @@ function pintarColaLocal(){
     document.body.appendChild(b); }
   b.hidden=!q.length; b.textContent=q.length?(q.length+(q.length>1?" avances guardados":" avance guardado")+" sin señal · se mandan solos al volver la red"):"";
 }
+/* 6-dic-2026 · un envío, un avance. Perder la respuesta no prueba que el motor no guardó: cada
+   captura lleva su id_envio y el motor ignora uno repetido (si quien captura autoriza, un avance
+   doble salía autorizado dos veces). La cola guarda de quién es cada avance (huella de la llave,
+   nunca la llave) y sólo lo manda con esa misma sesión; lo que el motor rechaza sale de la cola. */
+function nuevoIdEnvio(){ try{ return crypto.randomUUID(); }catch(_e){ return "e"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,12); } }
+function huella(s){ let h=0x811c9dc5; s=String(s||""); for(let i=0;i<s.length;i++){ h^=s.charCodeAt(i); h=Math.imul(h,16777619)>>>0; } return ("0000000"+h.toString(16)).slice(-8); }
 async function mandarOGuardar(cuerpo){
   try{ return await mandar(cuerpo); }
   catch(e){
     if(!(e instanceof TypeError) && navigator.onLine!==false) throw e;   // el motor contestó: es un rechazo real
-    const q=colaLee(); q.push({cuerpo:cuerpo,ts:Date.now()}); colaGuarda(q);
+    const q=colaLee(); q.push({cuerpo:cuerpo,ts:Date.now(),dueno:huella(K)}); colaGuarda(q);
     return {sinSenal:true};
   }
 }
 let drenando=false;
 async function drenarCola(){
   if(drenando||!K) return; const q=colaLee(); if(!q.length) return; drenando=true;
-  const resto=[];
-  for(const it of q){ try{ await mandar(it.cuerpo); }catch(e){ if(e instanceof TypeError) resto.push(it); else resto.push(Object.assign({},it,{error:String(e)})); } }
+  const resto=[], rechazos=[], mia=huella(K);
+  for(const it of q){
+    if(it.dueno && it.dueno!==mia){ resto.push(it); continue; }   // de otra persona en este celular: espera su sesión
+    try{ await mandar(it.cuerpo); }
+    catch(e){ if(e instanceof TypeError) resto.push(it); else rechazos.push(razon(e)); }
+  }
   colaGuarda(resto); drenando=false;
-  if(resto.length<q.length){ try{ await cargar(); pintar(); }catch(_e){} }
+  if(resto.length<q.length){ try{ await cargar(); pintar(); }catch(_e){} }   // repinta antes del aviso: pintar() limpia #capMsg
+  if(rechazos.length){ const m=document.getElementById("capMsg");
+    if(m){ m.className="msg err"; m.textContent="El motor no aceptó "+(rechazos.length>1?rechazos.length+" avances guardados sin señal":"un avance guardado sin señal")+": "+rechazos.join(" · ")+". Ya no se reintenta; captúralo de nuevo si sigue pendiente."; } }
 }
 addEventListener("online",drenarCola);
 
@@ -516,7 +528,7 @@ async function enviar(){
   if(!QUIEN){ m.className="msg err"; m.textContent=SINYO; return; }
   $("#btnEnviar").disabled=true; m.textContent="Enviando…";
   try{
-    const r=await mandarOGuardar({accion:"proponer",persona:QUIEN,frente:$("#selFrente").value,
+    const r=await mandarOGuardar({accion:"proponer",id_envio:nuevoIdEnvio(),persona:QUIEN,frente:$("#selFrente").value,
       nota:$("#capNota").value.trim(),detalle:detalle});
     if(r.sinSenal){ $("#capNota").value=""; m.className="msg ok";
       m.textContent="Sin señal: el avance quedó guardado en este celular y se manda solo en cuanto vuelva la red.";

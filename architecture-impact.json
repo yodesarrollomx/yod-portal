@@ -1,20 +1,22 @@
 {
-  "model_revision": "2026-11-23.arbol-ppp.2",
-  "proposal_id": "CHG-ARBOL-PPP-20261123",
-  "summary": "Registrar en el atlas la publicación y el encendido del servidor del Árbol PPP: el servidor PPP 2 queda en la versión 17 (Versión nueva sobre la misma implementación, con ArbolPPP.gs y los enganches del árbol); comprobado sólo con GET con el árbol apagado; encendido por la configuración del vivero; probado en una copia privada del libro Maestro y después en el Maestro real. SYS-ARBOL-PPP y SHEET-PPP-MAESTRO pasan a ejecución con su evidencia; el cambio CHG-ARBOL-PPP-20261123 pasa a publicado. Sólo atlas y vistas generadas: no cambia código del portal, menú, permisos ni precios. Sin ids de libros, ligas ni llaves.",
+  "model_revision": "2026-12-06.obra-firma.1",
+  "proposal_id": "CHG-OBRA-FIRMA-ENVIO-20261206",
+  "summary": "Obra: el motor ya no acepta del navegador el nombre de quien firma (lo toma de la sesión del Portero) y una captura repetida por señal perdida ya no crea otro avance. obra.html manda id_envio, la cola sin señal guarda sólo la huella de la llave, no reenvía con otra sesión y saca lo que el motor rechaza. Motor publicado como versión 17 de la implementación existente. Sin cambios de roles, precios, catálogo ni menú.",
   "components": [
-    "GAS-PPP2",
-    "SYS-ARBOL-PPP",
-    "SHEET-PPP-MAESTRO",
+    "SYS-OBRA",
+    "GAS-OBRA",
+    "GAS-PORTERO",
     "SYS-YOD-OS",
-    "SYS-CONTROL"
+    "SYS-TRACK",
+    "SYS-CONTROL",
+    "SYS-OBRA-CLIENTE"
   ],
   "tests": [
-    "node scripts/arquitectura.cjs --check: modelo válido y vistas sincronizadas.",
-    "node --test tests/*.cjs, node verify-os.cjs, node verify-portal.cjs, node verify-accesos.cjs y node verify-obra-app.cjs.",
-    "node scripts/verificar-impacto.cjs con este registro y el modelo de la rama.",
-    "En vivo (23-nov-2026): GET ppp2-meta, arbol-definicion (apagado y clave falsa) y vivero; en la copia privada guardar, abrir, reemplazar y texto con = como texto; en el Maestro real un plan de prueba en la columna P; comparación celda por celda contra exportaciones previas.",
-    "Sin probar: guardar con un rol editor que no sea admin, sin_columnas y dos personas a la vez."
+    "node --test tests/obra-envio.test.cjs: 7 de 7 (id_envio en la captura, huella sin llave, mismo id al reenviar, rechazo fuera de la cola, sesión distinta no manda, cola vieja compatible).",
+    "node --test tests/obra-cargador.test.cjs sin cambios: 31 de 31.",
+    "Motor contra dobles de Sheets, Cache, Lock y Portero: el capturista no firma como Dirección, sin persona en ROLES no firma, admin firma por una persona activa y queda anotado, id_envio repetido no crea otro avance, sin id_envio sigue funcionando, poda de envíos de más de 45 días; node --check de los archivos guardados.",
+    "En vivo (6-dic-2026): GET salud contesta ok y GET board con llave falsa contesta clave. Sin POST de prueba.",
+    "node scripts/arquitectura.cjs --check, node verify-os.cjs, node verify-portal.cjs y node verify-obra-app.cjs."
   ],
-  "rollback": "Servidor: Gestionar implementaciones → lápiz → elegir la versión 16 → Implementar; o sólo apagar con arbol = no en la configuración del vivero (tarda hasta dos minutos). Atlas: revertir por revisión este commit y repetir las verificaciones. No borrar registros de negocio ni columnas del Maestro sin indicación de Dirección."
+  "rollback": "Frontend: revertir este PR. Motor: Gestionar implementaciones → lápiz → elegir la versión 16 → Implementar (la URL no cambia). La cola local vieja sigue funcionando con cualquiera de las dos versiones."
 }

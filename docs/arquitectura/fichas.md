@@ -1,6 +1,6 @@
 # Fichas de los componentes
 
-> Generado desde modelo.json. No editar a mano. Revisión 2026-11-23.arbol-ppp.2 · 2026-11-23.
+> Generado desde modelo.json. No editar a mano. Revisión 2026-12-06.obra-firma.1 · 2026-12-06.
 
 ## SYS-DESPACHO · El Despacho
 
@@ -594,13 +594,13 @@ Almacenar registros del dominio proyectos
 Servir el contrato de Motor de obra
 
 - Tipo: apps_script. Dominio: Obra. Responsable: Responsable técnico del backend.
-- Evidencia: codigo. Producción: Versión 16 obtenida por API y vinculada al endpoint del cliente. Operaciones de negocio y roles no probados..
+- Evidencia: codigo. Producción: Versión 17 (6-dic-2026): firma desde la sesión del Portero, id_envio y candado; comprobada con GET. Operaciones de negocio probadas sólo con dobles..
 - Entidades: concepto, avance, rol.
 - Fuente de verdad: Fuente de la versión activa de Apps Script contrastada con el endpoint del cliente; las hojas siguen siendo fuente de datos operativos..
-- Evidencia: [yod-portal/obra.html](https://github.com/yodesarrollomx/yod-portal/blob/82f597bee316c942e4f631a507c7f8277178fcd3/obra.html#L259) — Tipo de fuente disponible: ausente; Registro backends-verificados.json: Fuente de versión activa 16 obtenida y contrastada por API el 2026-09-30; identidad por coincidencia exacta de implementación con el cliente..
+- Evidencia: [yod-portal/obra.html](https://github.com/yodesarrollomx/yod-portal/blob/82f597bee316c942e4f631a507c7f8277178fcd3/obra.html#L259) — Tipo de fuente disponible: ausente; Registro backends-verificados.json: Fuente de versión activa 16 obtenida y contrastada por API el 2026-09-30; identidad por coincidencia exacta de implementación con el cliente.; Versión 17 publicada el 2026-12-06 sobre la misma implementación: firma desde la sesión del Portero, id_envio y candado en escrituras. Comprobado con GET salud y GET board con llave falsa..
 - Conexiones: CON-012 (GAS-OBRA → SHEET-OBRA); CON-029 (SYS-OBRA → GAS-OBRA); CON-057 (GAS-OBRA → SYS-YOD-OS); CON-058 (GAS-OBRA-CLIENTE → GAS-OBRA); CON-AUTH-OBRA (GAS-OBRA → GAS-PORTERO); CON-FLUJO-OBRA (SYS-FLUJO → GAS-OBRA).
 - Mejoras: Conservar y verificar alcance antes de ampliar.
-- Pendientes: Permisos por operación y recorridos por rol pendientes de prueba.
+- Pendientes: Recorridos por rol en vivo pendientes de prueba con datos de prueba.
 
 ## SHEET-OBRA · Datos de Motor de obra
 
