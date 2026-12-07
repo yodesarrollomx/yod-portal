@@ -1,22 +1,15 @@
 {
-  "model_revision": "2026-12-06.obra-firma.1",
-  "proposal_id": "CHG-OBRA-FIRMA-ENVIO-20261206",
-  "summary": "Obra: el motor ya no acepta del navegador el nombre de quien firma (lo toma de la sesión del Portero) y una captura repetida por señal perdida ya no crea otro avance. obra.html manda id_envio, la cola sin señal guarda sólo la huella de la llave, no reenvía con otra sesión y saca lo que el motor rechaza. Motor publicado como versión 17 de la implementación existente. Sin cambios de roles, precios, catálogo ni menú.",
+  "model_revision": "2026-12-06.salud-sin-reloj.1",
+  "proposal_id": "CHG-SALUD-SIN-RELOJ-20261206",
+  "summary": "Estado de los sistemas deja de correr cada 15 minutos en Actions: sin reloj propio (lo cubre el vigilante de Render, que revisa cada cinco minutos) y el artefacto dura un día en vez de siete. Sólo cambia el archivo del flujo.",
   "components": [
-    "SYS-OBRA",
-    "GAS-OBRA",
-    "GAS-PORTERO",
     "SYS-YOD-OS",
-    "SYS-TRACK",
     "SYS-CONTROL",
-    "SYS-OBRA-CLIENTE"
+    "EXT-ACTIONS"
   ],
   "tests": [
-    "node --test tests/obra-envio.test.cjs: 7 de 7 (id_envio en la captura, huella sin llave, mismo id al reenviar, rechazo fuera de la cola, sesión distinta no manda, cola vieja compatible).",
-    "node --test tests/obra-cargador.test.cjs sin cambios: 31 de 31.",
-    "Motor contra dobles de Sheets, Cache, Lock y Portero: el capturista no firma como Dirección, sin persona en ROLES no firma, admin firma por una persona activa y queda anotado, id_envio repetido no crea otro avance, sin id_envio sigue funcionando, poda de envíos de más de 45 días; node --check de los archivos guardados.",
-    "En vivo (6-dic-2026): GET salud contesta ok y GET board con llave falsa contesta clave. Sin POST de prueba.",
-    "node scripts/arquitectura.cjs --check, node verify-os.cjs, node verify-portal.cjs y node verify-obra-app.cjs."
+    "La pantalla de salud elige el informe más fresco entre GitHub y Render (chooseReport en os/yod-salud.js); sin cambio de código servido.",
+    "node scripts/arquitectura.cjs --check y node scripts/verificar-impacto.cjs."
   ],
-  "rollback": "Frontend: revertir este PR. Motor: Gestionar implementaciones → lápiz → elegir la versión 16 → Implementar (la URL no cambia). La cola local vieja sigue funcionando con cualquiera de las dos versiones."
+  "rollback": "Revertir este commit (vuelve el reloj de cada 15 minutos y la retención de 7 días)."
 }

@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "revision": "2026-12-06.obra-firma.1",
+  "revision": "2026-12-06.salud-sin-reloj.1",
   "checked_at": "2026-12-06",
   "priorities": [
     "vender_mas",
@@ -17257,6 +17257,26 @@
         "Un id_envio crea a lo más un avance.",
         "La cola local nunca guarda la llave y nunca manda con otra sesión.",
         "Roles, precios, catálogo y cadena de firmas sin cambios."
+      ]
+    },
+    {
+      "id": "CHG-SALUD-SIN-RELOJ-20261206",
+      "components": [
+        "SYS-YOD-OS",
+        "SYS-CONTROL",
+        "EXT-ACTIONS"
+      ],
+      "proposal": "Auditoría ponytail Y2: «Estado de los sistemas» corría cada 15 minutos (96 veces al día), publicaba en la rama estado-online y subía un artefacto de 7 días en cada corrida, el mismo patrón de volumen que llevó a GitHub a ocultar la organización. El vigilante de Render ya revisa cada cinco minutos y la pantalla elige el informe más fresco, así que el reloj de Actions se retira; el monitor corre al cambiar su código o cuando el vigilante lo pide, y el artefacto dura un día.",
+      "approval": "Dirección pidió el 6-dic-2026 arreglar todos los hallazgos de la auditoría, uno por uno.",
+      "status": "verificado",
+      "tests": [
+        "La pantalla de salud elige el informe más fresco entre GitHub y Render (chooseReport en os/yod-salud.js); sin cambio de código servido.",
+        "node scripts/arquitectura.cjs --check y node scripts/verificar-impacto.cjs."
+      ],
+      "deployment": "Sólo el archivo del flujo. El flujo sigue apagado a mano en GitHub desde el 2-dic-2026; encenderlo lo decide Dirección.",
+      "invariants": [
+        "Sin horario automático en este flujo.",
+        "El vigilante de Render sigue siendo la fuente de frescura de la pantalla."
       ]
     }
   ],

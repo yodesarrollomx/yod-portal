@@ -1,6 +1,6 @@
 # Propuestas para decidir
 
-> Generado desde modelo.json. No editar a mano. Revisión 2026-12-06.obra-firma.1 · 2026-12-06.
+> Generado desde modelo.json. No editar a mano. Revisión 2026-12-06.salud-sin-reloj.1 · 2026-12-06.
 
 Prioridad: vender más → margen y control → cobrar antes. Son hipótesis de mejora: no se activan por aparecer en este archivo. Responde por ID: «A sí», «B con estos cambios», «C no».
 
