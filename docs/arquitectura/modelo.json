@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "revision": "2026-12-16.embudo-auto.1",
+  "revision": "2026-12-16.sala-auto.1",
   "checked_at": "2026-12-16",
   "priorities": [
     "vender_mas",
@@ -17314,6 +17314,37 @@
         "formatAutoPppKpi jamás simula conexión de Calendar/facturas si auto_ppp.activo no es true.",
         "Cero captura manual de citas/cierres PPP y cero exposición de saldo de Flujo o MOAC."
       ]
+    },
+    {
+      "id": "CHG-SALA-AUTO-20261216",
+      "components": [
+        "SYS-YOD-OS",
+        "SYS-SALA",
+        "GAS-SALA",
+        "SHEET-SALA",
+        "SVC-SALA-PRODUCTOR",
+        "SVC-SALA-EJECUTOR",
+        "EXT-ACTIONS",
+        "EXT-DRIVE"
+      ],
+      "proposal": "Destrabar Publicar la Sala en yodesarrollomx/sala-edicion mediante reintentos acotados con backoff/Retry-After en anonymous_media() y caché direccionada por SHA-256 en nube/snapshots_online.py (conservando la verificación viva de releases inmutables e integridad SHA-256), integrar el autopublicador seguro IG/FB en modo dry-run (nube/sala_autopublicar.py + .github/workflows/sala-autopublicar.yml) y alojar la capa Cloudflare Worker Edge (edge/ + .github/workflows/embudo-edge-deploy.yml con modo verificar de sólo lectura).",
+      "approval": "Autorizado por Dirección el 16-dic-2026 («adelante con todo») tras auditoría independiente de los módulos.",
+      "status": "verificado",
+      "tests": [
+        "python3 nube/verificar.py",
+        "python3 -m unittest discover -s tests -p \"snapshots_online_test.py\"",
+        "python3 -m unittest discover -s tests -p \"*medios*_test.py\"",
+        "python3 -m unittest discover -s tests -p \"sala_autopublicar_test.py\"",
+        "node --test edge/tests/worker.test.cjs",
+        "node scripts/verificar-impacto.cjs --repo yodesarrollomx/sala-edicion"
+      ],
+      "deployment": "PR a main en yodesarrollomx/sala-edicion; Publicar la Sala corre en vivo tras el merge; sala-autopublicar.yml nace en dry-run y embudo-edge-deploy.yml nace en workflow_dispatch (modo verificar por defecto).",
+      "invariants": [
+        "anonymous_media() sólo reintenta errores HTTP transitorios (408/429/5xx) y de red reiniciando desde la URL estable; 4xx permanentes y hosts no autorizados fallan cerrado de inmediato.",
+        "La caché opcional SALA_MEDIA_CACHE_DIR verifica longitud y SHA-256 exacto en cada lectura y descarta entradas corruptas; la publicación sigue acreditando releases inmutables en GitHub API.",
+        "sala_autopublicar.py nace en --dry-run, bloquea --live si REGLAS.autopublicar_activo != 1 o faltan scopes Meta, deriva Page Access Token en memoria redactado y respeta ventana horaria Hermosillo.",
+        "edge/src/worker.js valida Portero en vivo (bypassCache: true) en escrituras y restringe CORS a orígenes oficiales."
+      ]
     }
   ],
   "data_contracts": [
@@ -22937,6 +22968,84 @@
         "SYS-YOD-OS",
         "SYS-MARKETING",
         "SYS-SALA"
+      ]
+    },
+    {
+      "repo": "yodesarrollomx/sala-edicion",
+      "prefix": "nube/sala_autopublicar.py",
+      "components": [
+        "SYS-SALA",
+        "GAS-SALA",
+        "SVC-SALA-EJECUTOR",
+        "EXT-ACTIONS"
+      ]
+    },
+    {
+      "repo": "yodesarrollomx/sala-edicion",
+      "prefix": ".github/workflows/sala-autopublicar.yml",
+      "components": [
+        "SYS-SALA",
+        "EXT-ACTIONS"
+      ]
+    },
+    {
+      "repo": "yodesarrollomx/sala-edicion",
+      "prefix": ".github/workflows/embudo-edge-deploy.yml",
+      "components": [
+        "SYS-SALA",
+        "EXT-ACTIONS"
+      ]
+    },
+    {
+      "repo": "yodesarrollomx/sala-edicion",
+      "prefix": ".github/workflows/publicar.yml",
+      "components": [
+        "SYS-SALA",
+        "EXT-ACTIONS"
+      ]
+    },
+    {
+      "repo": "yodesarrollomx/sala-edicion",
+      "prefix": ".github/workflows/sala-maquinas.yml",
+      "components": [
+        "SYS-SALA",
+        "SVC-SALA-PRODUCTOR",
+        "SVC-SALA-EJECUTOR",
+        "EXT-ACTIONS"
+      ]
+    },
+    {
+      "repo": "yodesarrollomx/sala-edicion",
+      "prefix": ".github/workflows/arquitectura.yml",
+      "components": [
+        "SYS-SALA",
+        "EXT-ACTIONS"
+      ]
+    },
+    {
+      "repo": "yodesarrollomx/sala-edicion",
+      "prefix": "edge/",
+      "components": [
+        "SYS-SALA",
+        "EXT-ACTIONS"
+      ]
+    },
+    {
+      "repo": "yodesarrollomx/sala-edicion",
+      "prefix": "tests/sala_autopublicar_test.py",
+      "components": [
+        "SYS-SALA",
+        "SVC-SALA-EJECUTOR"
+      ]
+    },
+    {
+      "repo": "yodesarrollomx/sala-edicion",
+      "prefix": "tests/snapshots_medios_test.py",
+      "components": [
+        "SYS-SALA",
+        "SVC-SALA-PRODUCTOR",
+        "SVC-SALA-EJECUTOR",
+        "EXT-ACTIONS"
       ]
     }
   ],
