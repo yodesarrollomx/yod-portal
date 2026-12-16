@@ -3,10 +3,25 @@
   var ENDPOINT='https://script.google.com/macros/s/AKfycbztAKA7K5QwO6k45PqjixYLNppLypzCpoz2KvNIkML8kciBLZVKKoais8__0DnYuEQQOg/exec';
 
   function number(value){var parsed=Number(String(value==null?'':value).replace(/[^0-9.-]/g,''));return Number.isFinite(parsed)?parsed:0;}
+  function normalizeAutoPpp(raw){
+    if(!raw||typeof raw!=='object'||Array.isArray(raw))return null;
+    return {
+      activo:raw.activo===true,
+      periodo:String(raw.periodo||''),
+      citas_total:number(raw.citas_total),
+      citas_calendar:number(raw.citas_calendar),
+      citas_con_grabacion:number(raw.citas_con_grabacion),
+      cierres_total:number(raw.cierres_total),
+      cierres_flujo:number(raw.cierres_flujo),
+      cierres_facturas:number(raw.cierres_facturas),
+      ultima_sincronizacion:String(raw.ultima_sincronizacion||''),
+      fuentes:Array.isArray(raw.fuentes)?raw.fuentes.map(function(x){return String(x||'');}).filter(Boolean):[]
+    };
+  }
   function summarize(data){
     data=data&&typeof data==='object'?data:{};var kpis=data.kpis||{},spend=data.gasto||{};
     var leads=number(kpis.leads),appointments=number(kpis.citas),clients=number(kpis.clientes),spendCurrent=number(spend.semana_actual);
-    return {leads:leads,appointments:appointments,clients:clients,untouched24h:number(kpis.nuevos_sin_tocar_24h),spend:spendCurrent,costPerLead:leads?spendCurrent/leads:0,appointmentRate:leads?appointments/leads:0,clientRate:leads?clients/leads:0,period:data.meta&&data.meta.periodo||''};
+    return {leads:leads,appointments:appointments,clients:clients,untouched24h:number(kpis.nuevos_sin_tocar_24h),spend:spendCurrent,costPerLead:leads?spendCurrent/leads:0,appointmentRate:leads?appointments/leads:0,clientRate:leads?clients/leads:0,period:data.meta&&data.meta.periodo||'',autoPpp:normalizeAutoPpp(data.auto_ppp)};
   }
   async function load(token){
     if(!token)throw new Error('sin_sesion');
