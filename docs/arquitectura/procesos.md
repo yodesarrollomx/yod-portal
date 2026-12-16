@@ -1,6 +1,6 @@
 # Procesos y decisiones
 
-> Generado desde modelo.json. No editar a mano. Revisión 2026-12-15.embudo-pila.1 · 2026-12-15.
+> Generado desde modelo.json. No editar a mano. Revisión 2026-12-16.embudo-responsive.1 · 2026-12-16.
 
 ## PROC-VENTA-PPP · Captación y venta de Plan de Potencial
 

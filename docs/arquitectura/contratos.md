@@ -1,6 +1,6 @@
 # Contratos de datos e identidad
 
-> Generado desde modelo.json. No editar a mano. Revisión 2026-12-15.embudo-pila.1 · 2026-12-15.
+> Generado desde modelo.json. No editar a mano. Revisión 2026-12-16.embudo-responsive.1 · 2026-12-16.
 
 Estos contratos no contienen registros reales. Su alcance de evidencia se indica individualmente.
 

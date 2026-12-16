@@ -1,25 +1,28 @@
 /* ==========================================================================
-   YOD OS · Embudo comercial (Concepto 1: Pila Diaria · 1 Gesto)
-   Conectado a SALA_GAS, YodMarketing (CRM) y datos públicos de embudo/manifiesto.
-   Cero captura manual de citas/cierres · Enfocado 100% en Embudo comercial.
+   YOD OS · Embudo comercial (integrado y responsive)
+   Conectado en vivo a SALA_GAS, medios-publicos.json, embudo.json y YodMarketing.
+   Cero captura manual de citas o cierres; cero datos financieros generales.
    ========================================================================== */
 (function (root) {
   'use strict';
 
   var SALA_ORIGIN = 'https://yodesarrollomx.github.io/sala-edicion/';
   var MANIFIESTO_URL = SALA_ORIGIN + 'datos/manifiesto.json';
+  var MEDIOS_URL = SALA_ORIGIN + 'datos/medios-publicos.json';
   var EMBUDO_JSON_URL = SALA_ORIGIN + 'datos/embudo.json';
+  var RELEASE_PREFIX = 'https://github.com/yodesarrollomx/sala-edicion/releases/download/';
   var CACHE_KEY = 'yod_embudo_pila_cache_v1';
-  var THEME_KEY = 'yod_embudo_theme_v1';
+  var CACHE_SCHEMA = 2;
   var PUBLICADAS_LS = 'sala_publicadas_v1';
-  var DRIVE_URL_RE = /^https:\/\/drive\.google\.com\//;
-  var HTTP_URL_RE = /^https?:\/\/[^\s"<>]{4,300}$/;
+  var RESUMEN_LS = 'sala_resumen_v1';
+  var SALA_TIMEOUT_MS = 30000;
+  var STATIC_TIMEOUT_MS = 10000;
+  var PLAN_LLAVE = 'salida:plan';
 
-  var CHISPA_EJEMPLOS = [
-    'Un dueño preguntó si le conviene vender hoy o aportar su terreno',
-    'Muchos propietarios no saben cuánto espacio quita el estacionamiento',
-    'Dos hermanos llevan años sin acuerdo sobre un lote heredado'
-  ];
+  var DRIVE_FOLDER_RE = /^https:\/\/drive\.google\.com\//;
+  var DOC_URL_RE = /^https:\/\/docs\.google\.com\//;
+  var HTTP_URL_RE = /^https?:\/\/[^\s"<>]{4,350}$/;
+  var ID_TIRA_RE = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,199}$/;
 
   // ── Helpers puros (también expuestos para pruebas unitarias en Node) ────
   function esc(v) {
@@ -32,61 +35,34 @@
     return new Date().toISOString().slice(0, 10);
   }
 
-  function resolveAssetUrl(src) {
+  function parseMediaManifest(raw) {
+    var out = Object.create(null);
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+    if (raw.schema !== 1 || raw.repo !== 'yodesarrollomx/sala-edicion') return out;
+    var entries = raw.entries;
+    if (!entries || typeof entries !== 'object' || Array.isArray(entries)) return out;
+    Object.keys(entries).forEach(function (logicalPath) {
+      var entry = entries[logicalPath];
+      if (!entry || typeof entry !== 'object') return;
+      var url = String(entry.url || '');
+      if (url.indexOf(RELEASE_PREFIX) === 0 && HTTP_URL_RE.test(url)) {
+        out[logicalPath] = url;
+      }
+    });
+    return out;
+  }
+
+  function resolveAssetUrl(src, mediaMap) {
     var s = String(src || '').trim();
     if (!s) return '';
     if (/^(data:|https?:\/\/)/i.test(s)) return s;
-    return SALA_ORIGIN + s.replace(/^\.?\//, '');
-  }
-
-  function cleanSpark(raw) {
-    return String(raw || '').trim().replace(/^¿?\s*y\s+si\b[\s,]*/i, '') || 'decidir qué hacer con un terreno urbano';
-  }
-
-  function shortTopic(raw) {
-    return cleanSpark(raw).replace(/[¿?¡!.,;:]+/g, ' ').trim().split(/\s+/).filter(Boolean).slice(0, 7).join(' ');
-  }
-
-  function buildAnglesFromSpark(raw) {
-    var topic = shortTopic(raw);
-    return [
-      {
-        etiqueta: 'Dato duro · Carrusel 5',
-        categoria: 'ganador',
-        badge: '70% Ganador',
-        formato: 'Carrusel · 5 láminas',
-        tipo: 'carrusel',
-        angulo: 'Dato duro · ' + topic,
-        titulo: '3 cifras clave sobre: ' + topic,
-        gancho: 'Compara costo oculto, COS/CUS y retorno antes de decidir.',
-        motif: 'bars',
-        video: false
-      },
-      {
-        etiqueta: 'Historia real · Carrusel 5',
-        categoria: 'ganador',
-        badge: '70% Ganador',
-        formato: 'Carrusel · 5 láminas',
-        tipo: 'carrusel',
-        angulo: 'Historia real · ' + topic,
-        titulo: 'Lo que pasa al no poner números en: ' + topic,
-        gancho: 'Escena cotidiana de propietarios que destraban acuerdos en una junta.',
-        motif: 'horizon',
-        video: false
-      },
-      {
-        etiqueta: 'Experimento · Video 15 s',
-        categoria: 'experimento',
-        badge: '30% Experimento',
-        formato: 'Video hablado · 15 s',
-        tipo: 'video',
-        angulo: 'Video 15 s · ' + topic,
-        titulo: 'En 15 segundos: cómo resolver ' + topic,
-        gancho: 'Guion directo a cámara cerrando al Plan de Potencial Personalizado.',
-        motif: 'blueprint',
-        video: true
-      }
-    ];
+    var clean = s.replace(/^\.?\//, '');
+    if (mediaMap && typeof mediaMap === 'object') {
+      var light = clean.replace(/\.png$/i, '.jpg');
+      if (mediaMap[light]) return mediaMap[light];
+      if (mediaMap[clean]) return mediaMap[clean];
+    }
+    return SALA_ORIGIN + clean;
   }
 
   function buildUtm(slug, canal, fecha) {
@@ -97,37 +73,56 @@
 
   function svgLamina(cfg) {
     var c = cfg || {};
-    var bg1 = c.bg1 || '#1c1812';
-    var bg2 = c.bg2 || '#2f271b';
-    var accent = c.accent || '#D4B475';
     var n = c.n ? ('0' + c.n).slice(-2) : '01';
     var total = c.total ? ('0' + c.total).slice(-2) : '01';
-    var l1 = esc((c.l1 || '').slice(0, 24));
-    var l2 = esc((c.l2 || '').slice(0, 24));
-    var motif = c.motif === 'bars'
-      ? '<g><rect x="92" y="290" width="88" height="110" rx="6" fill="rgba(255,255,255,0.09)"/><rect x="204" y="220" width="88" height="180" rx="6" fill="rgba(212,180,117,0.28)" stroke="#D4B475" stroke-width="1.2"/><rect x="316" y="150" width="88" height="250" rx="6" fill="rgba(212,180,117,0.52)"/><rect x="428" y="190" width="88" height="210" rx="6" fill="rgba(255,255,255,0.13)"/></g>'
-      : c.motif === 'blueprint'
-      ? '<g fill="none" stroke="rgba(212,180,117,0.28)" stroke-width="1.4"><rect x="76" y="135" width="448" height="260" rx="4"/><path d="M76 265 H360 V135 M220 265 V395 M360 220 H524"/><circle cx="360" cy="265" r="46" stroke="#D4B475" stroke-dasharray="5 5"/><rect x="235" y="152" width="108" height="94" fill="rgba(212,180,117,0.14)"/></g>'
-      : '<g fill="none" stroke="rgba(212,180,117,0.25)" stroke-width="1.4"><path d="M50 380 L190 175 L340 285 L465 140 L560 245 L560 395 L50 395 Z" fill="rgba(212,180,117,0.10)"/><circle cx="465" cy="140" r="10" fill="#D4B475"/></g>';
-
+    var l1 = esc((c.l1 || 'Yo Desarrollo').slice(0, 28));
+    var l2 = esc((c.l2 || 'Sala de Edición').slice(0, 32));
     var svg =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 750">' +
-      '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="' + bg1 + '"/><stop offset="100%" stop-color="' + bg2 + '"/></linearGradient></defs>' +
+      '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#f6f3ed"/><stop offset="100%" stop-color="#e9dfcb"/></linearGradient></defs>' +
       '<rect width="600" height="750" fill="url(#g)"/>' +
-      motif +
-      '<text x="568" y="714" text-anchor="end" fill="rgba(246,242,234,0.60)" font-family="monospace" font-size="13">' + n + ' / ' + total + '</text>' +
-      '<text x="34" y="575" fill="#ffffff" font-family="Georgia,serif" font-size="32">' + l1 + '</text>' +
-      '<text x="34" y="618" fill="' + accent + '" font-family="Georgia,serif" font-size="30" font-style="italic">' + l2 + '</text>' +
+      '<rect x="28" y="28" width="544" height="694" rx="18" fill="none" stroke="#9a7b3f" stroke-opacity="0.35" stroke-width="2"/>' +
+      '<text x="544" y="64" text-anchor="end" fill="#705725" font-family="sans-serif" font-size="14" font-weight="600">' + n + ' / ' + total + '</text>' +
+      '<text x="48" y="340" fill="#17140f" font-family="Georgia,serif" font-size="34">' + l1 + '</text>' +
+      '<text x="48" y="388" fill="#705725" font-family="Georgia,serif" font-size="24" font-style="italic">' + l2 + '</text>' +
       '</svg>';
     return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
   }
 
+  function proposalCandidates(p) {
+    var o = (p && p.opciones) || [];
+    if (Array.isArray(o)) return o;
+    if (o && typeof o === 'object') return Array.isArray(o.candidatas) ? o.candidatas : (Array.isArray(o.opciones) ? o.opciones : []);
+    return [];
+  }
+
+  function extractMarks(decEntry) {
+    if (!decEntry || typeof decEntry !== 'object') return [];
+    var raw = Array.isArray(decEntry.laminas) ? decEntry.laminas : [];
+    var firmas = Array.isArray(decEntry.firmas) ? decEntry.firmas : null;
+    if (!firmas) return raw;
+    var len = Math.max(raw.length, firmas.length);
+    var out = [];
+    for (var i = 0; i < len; i++) {
+      var mark = raw[i] || '';
+      if (!mark && Array.isArray(firmas[i])) {
+        for (var j = 0; j < firmas[i].length; j++) {
+          var fm = firmas[i][j] && firmas[i][j].marca;
+          if (fm === 'si' || fm === 'no') mark = fm;
+        }
+      }
+      out.push(mark);
+    }
+    return out;
+  }
+
   function isProposalDone(p, decEntry) {
     if (!decEntry || typeof decEntry !== 'object') return false;
-    var marks = Array.isArray(decEntry.laminas) ? decEntry.laminas : [];
-    var isEje = p.tipo === 'eje' || (!(p.laminas && p.laminas.length) && Array.isArray(p.opciones) && p.opciones.length > 0);
+    var marks = extractMarks(decEntry);
+    var cand = proposalCandidates(p);
+    var isEje = p.tipo === 'eje' || (!(p.laminas && p.laminas.length) && cand.length > 0);
     if (isEje) {
-      var optCount = (p.opciones || []).length;
+      var optCount = cand.length;
       if (!optCount) return false;
       var slice = marks.slice(0, optCount);
       return slice.some(function (x) { return x === 'si'; }) || slice.filter(function (x) { return x === 'no'; }).length >= optCount;
@@ -141,126 +136,332 @@
     return decided >= count;
   }
 
-  function extractPendingProposals(diaPayload) {
+  function extractPendingProposals(diaPayload, mediaMap) {
     var data = diaPayload && typeof diaPayload === 'object' ? diaPayload : {};
     var propuestas = Array.isArray(data.propuestas) ? data.propuestas : [];
     var decMap = (data.decisiones && data.decisiones.propuestas && typeof data.decisiones.propuestas === 'object') ? data.decisiones.propuestas : {};
     return propuestas.filter(function (p) {
       return p && p.id && !isProposalDone(p, decMap[p.id]);
     }).map(function (p) {
-      var isEje = p.tipo === 'eje' || (!(p.laminas && p.laminas.length) && Array.isArray(p.opciones) && p.opciones.length > 0);
-      var rawLaminas = isEje ? (p.opciones || []) : (p.laminas || []);
+      var cand = proposalCandidates(p);
+      var isEje = p.tipo === 'eje' || (!(p.laminas && p.laminas.length) && cand.length > 0);
+      var rawLaminas = isEje ? cand : (p.laminas || []);
       var total = rawLaminas.length || 1;
+      var videoUrl = DRIVE_FOLDER_RE.test(String(p.video || '')) ? String(p.video) : '';
+      var porque = (p.opciones && !Array.isArray(p.opciones) && typeof p.opciones === 'object' && p.opciones.porque) ? String(p.opciones.porque) : '';
+
       var laminas = rawLaminas.map(function (item, idx) {
         if (typeof item === 'string') {
           return {
             n: idx + 1,
-            visual: resolveAssetUrl(item),
-            titular: idx === 0 ? p.titulo : ('Lámina ' + (idx + 1)),
-            subtexto: p.origen || ''
+            rawSrc: item,
+            visual: resolveAssetUrl(item, mediaMap),
+            titular: idx === 0 ? String(p.titulo || '') : ('Lámina ' + (idx + 1)),
+            subtexto: p.origen ? String(p.origen) : ''
           };
         }
         var o = item && typeof item === 'object' ? item : {};
         var src = o.src || o.img || o.visual || '';
         return {
           n: idx + 1,
-          visual: src ? resolveAssetUrl(src) : svgLamina({
-            motif: isEje ? 'horizon' : 'blueprint',
-            l1: o.titulo || p.titulo,
-            l2: (o.texto || '').slice(0, 24),
+          rawSrc: src,
+          visual: src ? resolveAssetUrl(src, mediaMap) : svgLamina({
+            l1: o.titulo || p.titulo || 'Propuesta',
+            l2: (o.texto || '').slice(0, 30),
             n: idx + 1,
             total: total
           }),
-          titular: o.titulo || ('Opción ' + (idx + 1)),
-          subtexto: o.texto || o.subtexto || o.dice || ''
+          titular: String(o.titulo || ('Opción ' + (idx + 1))),
+          subtexto: String(o.texto || o.subtexto || o.dice || '')
         };
       });
+
       if (!laminas.length) {
         laminas.push({
           n: 1,
-          visual: svgLamina({ motif: 'bars', l1: p.titulo, l2: 'Plan de Potencial', n: 1, total: 1 }),
-          titular: p.titulo,
+          rawSrc: '',
+          visual: svgLamina({ l1: p.titulo || 'Propuesta', l2: 'Sala de Edición', n: 1, total: 1 }),
+          titular: String(p.titulo || 'Propuesta'),
           subtexto: ''
         });
       }
-      var notaSayri = '';
-      if (Array.isArray(p.notas_consejo) && p.notas_consejo.length) notaSayri = String(p.notas_consejo[0] || '');
-      else if (p.nota_sayri) notaSayri = String(p.nota_sayri);
+
+      var notasConsejo = [];
+      if (Array.isArray(p.notas_consejo)) {
+        p.notas_consejo.forEach(function (t) { if (t && String(t).trim()) notasConsejo.push(String(t).trim()); });
+      }
+      if (!notasConsejo.length && p.nota_sayri) notasConsejo.push(String(p.nota_sayri));
 
       return {
+        kind: 'approve',
         id: String(p.id),
         titulo: String(p.titulo || 'Propuesta sin título'),
-        tipo: p.tipo || (isEje ? 'eje' : 'laminas'),
+        tipo: String(p.tipo || (isEje ? 'eje' : 'laminas')),
         isEje: isEje,
-        formato: isEje ? 'Eje · ' + total + ' opciones' : (p.video ? 'Video' : (total > 1 ? 'Carrusel · ' + total + ' láminas' : 'Lámina · 1 imagen')),
-        angulo: p.origen ? ('Propuesta · ' + String(p.origen).slice(0, 28)) : (isEje ? 'Elegir ángulo semanal' : 'Yo Desarrollo · Sala'),
-        categoria_creativa: p.categoria_creativa || 'ganador',
-        nota_sayri: notaSayri,
+        formato: isEje ? (videoUrl ? 'Video para revisar' : ('Eje · ' + total + ' opciones')) : (videoUrl ? 'Video' : (total > 1 ? 'Carrusel · ' + total + ' láminas' : 'Lámina · 1 imagen')),
+        angulo: p.origen ? String(p.origen) : (isEje ? 'Elegir dirección' : 'Sala de Edición'),
+        porque: porque,
+        videoUrl: videoUrl,
+        notas: notasConsejo,
         laminas: laminas
       };
     });
   }
 
-  function extractReadyQueue(expPayload, publishedMap) {
+  function vistoLimpio(v) {
+    var out = {};
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return out;
+    Object.keys(v).slice(0, 500).forEach(function (n) {
+      var k = String(n).trim().slice(0, 160);
+      var x = v[n];
+      if (!k || k === '__proto__' || !x || typeof x !== 'object') return;
+      if (x.m !== 'va' && x.m !== 'no') return;
+      out[k] = {
+        m: x.m,
+        sello: typeof x.sello === 'string' ? x.sello.slice(0, 80) : '',
+        por: typeof x.por === 'string' ? x.por.slice(0, 40) : '',
+        cuando: typeof x.cuando === 'string' ? x.cuando.slice(0, 40) : ''
+      };
+    });
+    return out;
+  }
+
+  function planLimpio(p) {
+    p = p && typeof p === 'object' && !Array.isArray(p) ? p : {};
+    var seen = Object.create(null);
+    var orden = [];
+    if (Array.isArray(p.orden)) {
+      p.orden.forEach(function (x) {
+        if (typeof x !== 'string') return;
+        var s = x.trim().slice(0, 160);
+        if (s && !seen[s] && orden.length < 500) {
+          seen[s] = true;
+          orden.push(s);
+        }
+      });
+    }
+    var ps = Math.round(Number(p.por_semana));
+    return {
+      v: 1,
+      orden: orden,
+      por_semana: ps >= 1 && ps <= 7 ? ps : 3,
+      arranque: /^\d{4}-\d{2}-\d{2}$/.test(String(p.arranque || '')) ? String(p.arranque) : '',
+      cuando: typeof p.cuando === 'string' ? p.cuando.slice(0, 40) : '',
+      por: typeof p.por === 'string' ? p.por.slice(0, 40) : '',
+      visto: vistoLimpio(p.visto)
+    };
+  }
+
+  function marcaLibro(plan, nombre, sello) {
+    var v = plan && plan.visto;
+    var x = v && Object.prototype.hasOwnProperty.call(v, nombre) ? v[nombre] : null;
+    return x && x.sello === String(sello || '') ? x.m : '';
+  }
+
+  function cambioLimpio(c) {
+    c = c && typeof c === 'object' && !Array.isArray(c) ? c : {};
+    var tira = typeof c.tira === 'string' && ID_TIRA_RE.test(c.tira) ? c.tira : '';
+    var porN = Object.create(null);
+    (Array.isArray(c.ordenes) ? c.ordenes.slice(0, 20) : []).forEach(function (o) {
+      var n = o && o.n;
+      var nota = o && typeof o.nota === 'string' ? o.nota.replace(/\s+/g, ' ').trim().slice(0, 600) : '';
+      if (Number.isInteger(n) && n >= 1 && n <= 99 && nota) porN[n] = { n: n, nota: nota };
+    });
+    var ordenes = tira ? Object.keys(porN).map(function (k) { return porN[k]; }) : [];
+    return {
+      v: 1,
+      pieza: typeof c.pieza === 'string' ? c.pieza.trim().slice(0, 160) : '',
+      tira: tira,
+      paquete: typeof c.paquete === 'string' && ID_TIRA_RE.test(c.paquete) ? c.paquete : '',
+      ordenes: ordenes
+    };
+  }
+
+  function hasActiveChange(cambiosMap, nombre, slug, empacada) {
+    if (!cambiosMap || typeof cambiosMap !== 'object') return false;
+    var emp = typeof empacada === 'string' && ID_TIRA_RE.test(empacada) ? empacada : '';
+    var keys = Object.keys(cambiosMap);
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i];
+      var c = cambiosMap[k];
+      if (k !== slug && c.pieza !== nombre) continue;
+      if (!c.tira) continue;
+      var vivo = c.ordenes.length > 0;
+      if (emp && c.tira === emp && vivo) return true;
+      if (emp && c.paquete === emp) return true;
+      if (!emp && vivo) return true;
+    }
+    return false;
+  }
+
+  function extractReadyQueue(expPayload, publishedMap, mediaMap) {
     var data = expPayload && typeof expPayload === 'object' ? expPayload : {};
     var exps = data.expedientes && typeof data.expedientes === 'object' && !Array.isArray(data.expedientes)
       ? data.expedientes
       : {};
     var pubLocal = publishedMap && typeof publishedMap === 'object' ? publishedMap : {};
-    var serverPubs = {};
+    var serverPubs = Object.create(null);
     if (Array.isArray(data.publicadas)) {
       data.publicadas.forEach(function (n) { if (n) serverPubs[String(n)] = true; });
     }
-    var list = [];
+
+    var plan = planLimpio(exps[PLAN_LLAVE]);
+    var cambiosMap = Object.create(null);
+    Object.keys(exps).forEach(function (k) {
+      if (k.indexOf('cambio:') === 0) {
+        cambiosMap[k.slice(7)] = cambioLimpio(exps[k]);
+      }
+    });
+
+    var lugar = Object.create(null);
+    plan.orden.forEach(function (n, i) { lugar[n] = i; });
+
+    var items = [];
+    var enCambioCount = 0;
+    var vetadasCount = 0;
+
     Object.keys(exps).forEach(function (nombre) {
+      if (nombre.indexOf('v4:') === 0 || nombre.indexOf('salida:') === 0 || nombre.indexOf('cambio:') === 0) return;
       var e = exps[nombre];
       if (!e || typeof e !== 'object') return;
       var paq = e.paquete;
       if (!paq || !Array.isArray(paq.imagenes) || !paq.imagenes.length) return;
-      if (pubLocal[nombre] || serverPubs[nombre]) return;
+      if (e.estado === 'publicada' || pubLocal[nombre] || serverPubs[nombre]) return;
+
+      var slug = String(paq.slug || nombre);
+      if (hasActiveChange(cambiosMap, nombre, slug, String(paq.id || ''))) {
+        enCambioCount += 1;
+        return;
+      }
+
+      var sello = String(paq.sello || '');
+      var marca = marcaLibro(plan, nombre, sello);
+      if (marca === 'no') {
+        vetadasCount += 1;
+        return;
+      }
+
       var copyObj = e.copy && typeof e.copy === 'object' ? e.copy : {};
       var textoBase = String(copyObj.texto || '');
+      var revision = Array.isArray(copyObj.revision)
+        ? copyObj.revision.filter(function (x) { return typeof x === 'string' && x.trim(); })
+        : [];
       var laminas = paq.imagenes.map(function (im, idx) {
         var o = im && typeof im === 'object' ? im : { src: im };
-        return { n: Number(o.n) || idx + 1, visual: resolveAssetUrl(o.src || ''), dice: o.dice || '' };
+        var rawSrc = String(o.src || '');
+        var resolved = rawSrc ? resolveAssetUrl(rawSrc, mediaMap) : svgLamina({ l1: nombre, l2: o.dice || 'Lista para publicar', n: Number(o.n) || idx + 1, total: paq.imagenes.length });
+        return {
+          n: Number(o.n) || idx + 1,
+          rawSrc: rawSrc,
+          visual: resolved,
+          titular: nombre + ' · Lámina ' + (Number(o.n) || idx + 1),
+          subtexto: String(o.dice || ''),
+          dice: String(o.dice || '')
+        };
       });
-      list.push({
-        id: nombre,
+
+      items.push({
+        kind: 'queue',
+        id: 'q:' + nombre,
         nombre: nombre,
-        slug: String(paq.slug || nombre),
+        slug: slug,
         titulo: nombre,
-        formato: String(paq.formato || 'Carrusel') + ' · ' + laminas.length + (laminas.length === 1 ? ' imagen' : ' imágenes'),
+        formato: String(paq.formato || 'Publicación') + ' · ' + laminas.length + (laminas.length === 1 ? ' imagen' : ' imágenes'),
+        nota_formato: String(paq.nota_formato || ''),
         orden: Number(paq.orden) || 999,
-        drive_url: DRIVE_URL_RE.test(String(paq.url || '')) ? String(paq.url) : '',
+        sello: sello,
+        tiraId: String(paq.id || ''),
+        libroMarca: marca,
+        drive_url: DRIVE_FOLDER_RE.test(String(paq.url || '')) ? String(paq.url) : '',
+        doc_url: DOC_URL_RE.test(String(paq.doc_url || '')) ? String(paq.doc_url) : '',
         copy_texto: textoBase,
         copy_ig: String(copyObj.instagram || textoBase),
         copy_fb: String(copyObj.facebook || textoBase),
-        copy_comentario: String(copyObj.comentario || buildUtm(paq.slug || nombre, 'ig', todayIso())),
-        visual: (laminas[0] && laminas[0].visual) || svgLamina({ motif: 'blueprint', l1: nombre, l2: 'Lista para salir' }),
+        copy_comentario: String(copyObj.comentario || buildUtm(slug, 'ig', todayIso())),
+        copy_revision: revision,
+        visual: (laminas[0] && laminas[0].visual) || svgLamina({ l1: nombre, l2: 'Lista para publicar' }),
         laminas: laminas
       });
     });
-    list.sort(function (a, b) {
-      return a.orden - b.orden || a.nombre.localeCompare(b.nombre);
+
+    items.sort(function (a, b) {
+      var xa = Object.prototype.hasOwnProperty.call(lugar, a.nombre) ? lugar[a.nombre] : 1e9;
+      var xb = Object.prototype.hasOwnProperty.call(lugar, b.nombre) ? lugar[b.nombre] : 1e9;
+      return xa - xb || a.orden - b.orden || a.nombre.localeCompare(b.nombre);
     });
-    return list;
+
+    return {
+      items: items,
+      plan: plan,
+      enCambioCount: enCambioCount,
+      vetadasCount: vetadasCount
+    };
   }
 
   function readTopWinners(embudoJson) {
-    var list = Array.isArray(embudoJson && embudoJson.aprendizaje) ? embudoJson.aprendizaje : [];
-    var yodOnly = list.filter(function (item) {
+    if (!embudoJson || typeof embudoJson !== 'object') return [];
+    var catalogo = Array.isArray(embudoJson.catalogo) ? embudoJson.catalogo : [];
+    var coverByPermalink = Object.create(null);
+    catalogo.forEach(function (c) {
+      if (!c || !HTTP_URL_RE.test(String(c.cover || ''))) return;
+      var ig = c.permalinks && c.permalinks.IG;
+      var fb = c.permalinks && c.permalinks.FB;
+      if (ig) coverByPermalink[String(ig)] = String(c.cover);
+      if (fb) coverByPermalink[String(fb)] = String(c.cover);
+    });
+
+    var apr = Array.isArray(embudoJson.aprendizaje) ? embudoJson.aprendizaje : [];
+    var yodOnly = apr.filter(function (item) {
       return !item.cuenta || /yo\s*desarrollo/i.test(String(item.cuenta));
     });
-    return (yodOnly.length ? yodOnly : list).slice(0, 4).map(function (item) {
-      return {
+    var source = yodOnly.length ? yodOnly : apr;
+
+    var seen = Object.create(null);
+    var out = [];
+    source.forEach(function (item) {
+      if (!item || out.length >= 3) return;
+      var perm = HTTP_URL_RE.test(String(item.permalink || '')) ? String(item.permalink) : '';
+      var key = perm || String(item.titulo || '');
+      if (seen[key]) return;
+      seen[key] = true;
+      out.push({
         titulo: String(item.titulo || 'Publicación'),
         formato: String(item.formato || 'Post'),
         alcance: item.alcance != null ? Number(item.alcance) : null,
         er: item.er != null ? Number(item.er) : null,
         fecha: String(item.fecha || ''),
-        permalink: HTTP_URL_RE.test(String(item.permalink || '')) ? String(item.permalink) : ''
-      };
+        permalink: perm,
+        cover: HTTP_URL_RE.test(String(item.cover || '')) ? String(item.cover) : (coverByPermalink[perm] || '')
+      });
     });
+
+    if (out.length < 3 && catalogo.length) {
+      var sortedCat = catalogo.slice().sort(function (a, b) {
+        var ra = Number(a && a.kpis && a.kpis.IG && a.kpis.IG.reach) || 0;
+        var rb = Number(b && b.kpis && b.kpis.IG && b.kpis.IG.reach) || 0;
+        return rb - ra;
+      });
+      sortedCat.forEach(function (c) {
+        if (!c || out.length >= 3) return;
+        var perm = c.permalinks && HTTP_URL_RE.test(String(c.permalinks.IG || c.permalinks.FB || ''))
+          ? String(c.permalinks.IG || c.permalinks.FB)
+          : '';
+        var key = perm || String(c.titulo || c.pieza || '');
+        if (!key || seen[key]) return;
+        seen[key] = true;
+        var ig = (c.kpis && c.kpis.IG) || {};
+        out.push({
+          titulo: String(c.pieza || c.titulo || 'Publicación'),
+          formato: String(c.formato || 'Post'),
+          alcance: ig.reach != null ? Number(ig.reach) : null,
+          er: ig.er != null ? Number(ig.er) : null,
+          fecha: String(c.fecha || ''),
+          permalink: perm,
+          cover: HTTP_URL_RE.test(String(c.cover || '')) ? String(c.cover) : ''
+        });
+      });
+    }
+    return out;
   }
 
   function buildDecisionPayload(cfg) {
@@ -311,51 +512,46 @@
     };
   }
 
-  function buildIdeaPayload(cfg) {
+  function buildPlanPayload(cfg) {
     var o = cfg || {};
+    var base = planLimpio(o.plan);
+    var nextVisto = vistoLimpio(base.visto);
+    if (o.pieza) {
+      var key = String(o.pieza).trim().slice(0, 160);
+      delete nextVisto[key];
+      if (o.mark === 'va' || o.mark === 'no') {
+        nextVisto[key] = {
+          m: o.mark,
+          sello: String(o.sello || '').slice(0, 80),
+          por: String(o.role || 'editor').slice(0, 40),
+          cuando: new Date().toISOString()
+        };
+      }
+    }
+    base.visto = nextVisto;
+    base.cuando = new Date().toISOString();
+    base.por = String(o.role || 'editor').slice(0, 40);
     return {
-      accion: 'ideas',
+      accion: 'expediente',
       clave: String(o.token || ''),
-      forzar: 1,
-      filas: [{
-        id: String(o.id || ('idea-' + Date.now().toString(36))),
-        premisa: 'chispa-direccion',
-        titulo: String(o.titulo || ''),
-        formato: String(o.formato || ''),
-        angulo: String(o.angulo || ''),
-        estado: 'aprobada',
-        origen: 'yod-os-pila',
-        fecha: String(o.fecha || todayIso())
-      }]
+      pieza: PLAN_LLAVE,
+      expediente: base
     };
   }
 
-  function computeScore(cfg) {
-    var o = cfg || {};
-    if (o.leads == null && o.appointments == null && o.clients == null && o.postsWeek == null) {
-      return o.doneCount > 0 ? Math.min(100, 40 + o.doneCount * 15) : null;
-    }
-    var postsPts = Math.min(25, Math.round(((Number(o.postsWeek) || 0) / 4) * 25));
-    var citasPts = Math.min(35, Math.round(((Number(o.appointments) || 0) / 8) * 35));
-    var cierresPts = Math.min(20, Math.round(((Number(o.clients) || 0) / 3) * 20));
-    var hoyPts = o.pppClosedToday ? 20 : (o.doneCount > 0 ? 10 : 0);
-    return Math.min(100, postsPts + citasPts + cierresPts + hoyPts);
-  }
-
   var _internals = {
-    cleanSpark: cleanSpark,
-    shortTopic: shortTopic,
-    buildAnglesFromSpark: buildAnglesFromSpark,
-    buildUtm: buildUtm,
+    parseMediaManifest: parseMediaManifest,
+    resolveAssetUrl: resolveAssetUrl,
     extractPendingProposals: extractPendingProposals,
     extractReadyQueue: extractReadyQueue,
+    readTopWinners: readTopWinners,
     buildDecisionPayload: buildDecisionPayload,
     buildPublishPayload: buildPublishPayload,
-    buildIdeaPayload: buildIdeaPayload,
-    computeScore: computeScore,
-    resolveAssetUrl: resolveAssetUrl,
-    svgLamina: svgLamina,
-    readTopWinners: readTopWinners
+    buildPlanPayload: buildPlanPayload,
+    buildUtm: buildUtm,
+    planLimpio: planLimpio,
+    cambioLimpio: cambioLimpio,
+    svgLamina: svgLamina
   };
 
   if (typeof module !== 'undefined' && module.exports && typeof document === 'undefined') {
@@ -367,46 +563,56 @@
   var hostEl = null;
   var authState = {
     token: '',
+    altToken: '',
     role: 'vista',
     profileReady: false,
     canOpenMarketing: false,
     salaGas: '',
-    onOpenClassic: null
+    onOpenClassic: null,
+    onListasUpdated: null
   };
 
   var state = {
     mounted: false,
-    loading: false,
+    loadingDia: false,
+    loadingExp: false,
+    expStatus: 'idle', // 'idle' | 'ok' | 'error'
     usingBackup: false,
+    workingKey: '',
     fechaSala: todayIso(),
+    mediaMap: Object.create(null),
     porAprobar: [],
     colaListas: [],
+    salidaPlan: planLimpio({}),
+    enCambioCount: 0,
     marketingSummary: null,
     embudoJson: null,
-    activePieceId: null,
+    resumenCount: null,
+    activeKind: 'auto', // 'auto' | 'approve' | 'queue'
+    activeId: null,
     slideIdx: 0,
-    gridMode: false,
-    publishedToday: false,
-    pppClosedToday: false,
-    approvedTodayCount: 0,
-    dismissedStepsCount: 0,
-    sparkText: CHISPA_EJEMPLOS[0],
-    generatedAngles: buildAnglesFromSpark(CHISPA_EJEMPLOS[0]),
-    sheetMode: null,
-    sheetPayload: null,
+    viewMode: 'focus', // 'focus' | 'grid'
+    showAllQueueMobile: false,
+    inlineCambioId: null,
+    inlinePublishName: null,
+    draftCopies: Object.create(null),
+    deferredRender: false,
     historyStack: [],
     pendingFlushTimers: [],
-    theme: 'dark',
     fetchEpoch: 0
   };
 
-  try {
-    var savedTheme = localStorage.getItem(THEME_KEY);
-    if (savedTheme === 'light' || savedTheme === 'dark') state.theme = savedTheme;
-  } catch (_e) {}
-
   function tokenFingerprint(t) {
     return String(t || '').slice(-10);
+  }
+
+  function getCandidateKeys() {
+    var raw = [state.workingKey, authState.token, authState.altToken];
+    var out = [];
+    raw.forEach(function (k) {
+      if (k && out.indexOf(k) < 0) out.push(k);
+    });
+    return out;
   }
 
   function readPublicadasLS() {
@@ -416,11 +622,30 @@
     } catch (_e) { return {}; }
   }
 
-  function writePublicadaLS(nombre, postUrl) {
+  function writePublicadaLS(nombre, postUrl, sello) {
     try {
       var cur = readPublicadasLS();
-      cur[nombre] = { fecha: todayIso(), liga: postUrl || '', sello: '' };
+      cur[nombre] = { fecha: todayIso(), liga: postUrl || '', sello: sello || '' };
       localStorage.setItem(PUBLICADAS_LS, JSON.stringify(cur));
+    } catch (_e) {}
+  }
+
+  function readResumenCountLS() {
+    try {
+      var r = JSON.parse(localStorage.getItem(RESUMEN_LS) || 'null');
+      if (r && typeof r === 'object' && typeof r.listas === 'number' && Number.isInteger(r.listas) && r.listas >= 0) {
+        return r.listas;
+      }
+    } catch (_e) {}
+    return null;
+  }
+
+  function syncResumenCountLS(n) {
+    if (typeof n !== 'number' || !Number.isInteger(n) || n < 0 || n > 999) return;
+    state.resumenCount = n;
+    try {
+      localStorage.setItem(RESUMEN_LS, JSON.stringify({ listas: n, cuando: Date.now() }));
+      if (typeof authState.onListasUpdated === 'function') authState.onListasUpdated();
     } catch (_e) {}
   }
 
@@ -428,7 +653,7 @@
     if (!token) return null;
     try {
       var c = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null');
-      if (!c || c.fp !== tokenFingerprint(token)) return null;
+      if (!c || c.schema !== CACHE_SCHEMA || c.fp !== tokenFingerprint(token)) return null;
       if (Date.now() - (c.ts || 0) > 6 * 3600 * 1000) return null;
       return c;
     } catch (_e) { return null; }
@@ -438,14 +663,31 @@
     if (!token) return;
     try {
       localStorage.setItem(CACHE_KEY, JSON.stringify({
+        schema: CACHE_SCHEMA,
         fp: tokenFingerprint(token),
         ts: Date.now(),
         fechaSala: state.fechaSala,
         porAprobar: state.porAprobar,
         colaListas: state.colaListas,
+        salidaPlan: state.salidaPlan,
+        enCambioCount: state.enCambioCount,
         embudoJson: state.embudoJson
       }));
     } catch (_e) {}
+  }
+
+  function upgradeItemsMedia() {
+    function patchItem(item) {
+      if (!item) return;
+      (item.laminas || []).forEach(function (l) {
+        if (l && l.rawSrc) l.visual = resolveAssetUrl(l.rawSrc, state.mediaMap);
+      });
+      if (item.kind === 'queue' && item.laminas && item.laminas[0]) {
+        item.visual = item.laminas[0].visual;
+      }
+    }
+    state.porAprobar.forEach(patchItem);
+    state.colaListas.forEach(patchItem);
   }
 
   function clearPendingTimers() {
@@ -456,16 +698,24 @@
   function purge() {
     state.fetchEpoch++;
     clearPendingTimers();
-    state.loading = false;
+    state.loadingDia = false;
+    state.loadingExp = false;
+    state.expStatus = 'idle';
     state.usingBackup = false;
+    state.workingKey = '';
     state.porAprobar = [];
     state.colaListas = [];
+    state.salidaPlan = planLimpio({});
+    state.enCambioCount = 0;
     state.marketingSummary = null;
     state.embudoJson = null;
-    state.activePieceId = null;
+    state.resumenCount = null;
+    state.activeId = null;
     state.slideIdx = 0;
+    state.inlineCambioId = null;
+    state.inlinePublishName = null;
+    state.draftCopies = Object.create(null);
     state.historyStack = [];
-    state.sheetMode = null;
     try { localStorage.removeItem(CACHE_KEY); } catch (_e) {}
     if (state.mounted) render();
   }
@@ -473,7 +723,7 @@
   // ── Network Helpers ────────────────────────────────────────────────────
   function fetchJsonTimeout(url, ms) {
     var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    var t = ctl ? setTimeout(function () { ctl.abort(); }, ms || 10000) : null;
+    var t = ctl ? setTimeout(function () { ctl.abort(); }, ms || STATIC_TIMEOUT_MS) : null;
     return fetch(url, { cache: 'no-store', signal: ctl ? ctl.signal : undefined })
       .then(function (r) {
         if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -482,118 +732,218 @@
       .finally(function () { if (t) clearTimeout(t); });
   }
 
-  function postSalaGas(payload) {
-    if (!authState.salaGas || !authState.token) return Promise.resolve({ skipped: true });
-    return fetch(authState.salaGas, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain' },
-      body: JSON.stringify(payload)
-    }).then(function (r) {
-      return r.text().then(function (txt) {
-        try { return JSON.parse(txt); } catch (_e) { return { ok: r.ok }; }
+  function isKeyRejection(msg) {
+    return /clave|credencial|no reconoc|sin_sesion|no autorizado/i.test(String(msg || ''));
+  }
+
+  function fetchSalaResource(recurso) {
+    var gas = authState.salaGas;
+    var keys = getCandidateKeys();
+    if (!gas || !keys.length) return Promise.reject(new Error('sin_llave'));
+
+    function tryIndex(i) {
+      var k = keys[i];
+      var url = gas + '?recurso=' + encodeURIComponent(recurso) + '&clave=' + encodeURIComponent(k) + '&cb=' + Date.now();
+      return fetchJsonTimeout(url, SALA_TIMEOUT_MS).then(function (j) {
+        if (!j || j.error) throw new Error((j && j.error) || 'respuesta_vacia');
+        state.workingKey = k;
+        return j;
+      }).catch(function (err) {
+        if (i + 1 < keys.length && isKeyRejection(err && err.message)) {
+          return tryIndex(i + 1);
+        }
+        throw err;
       });
-    });
+    }
+    return tryIndex(0);
+  }
+
+  function postSalaGas(payload) {
+    var gas = authState.salaGas;
+    var keys = getCandidateKeys();
+    if (!gas || !keys.length) return Promise.resolve({ skipped: true });
+
+    function tryIndex(i) {
+      var bodyPayload = Object.assign({}, payload, { clave: keys[i] });
+      var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      var t = ctl ? setTimeout(function () { ctl.abort(); }, SALA_TIMEOUT_MS) : null;
+      return fetch(gas, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain' },
+        body: JSON.stringify(bodyPayload),
+        signal: ctl ? ctl.signal : undefined
+      }).then(function (r) {
+        return r.text().then(function (txt) {
+          try { return JSON.parse(txt); } catch (_e) { return { ok: r.ok }; }
+        });
+      }).finally(function () {
+        if (t) clearTimeout(t);
+      }).then(function (res) {
+        if (res && res.error && isKeyRejection(res.error) && i + 1 < keys.length) {
+          return tryIndex(i + 1);
+        }
+        if (res && !res.error) state.workingKey = keys[i];
+        return res;
+      });
+    }
+    return tryIndex(0);
+  }
+
+  function selectDefaultItem() {
+    var all = getAllItems();
+    if (!all.length) {
+      state.activeId = null;
+      state.slideIdx = 0;
+      return;
+    }
+    var cur = all.find(function (x) { return x.id === state.activeId; });
+    if (!cur) {
+      var preferred = getVisibleList()[0] || all[0];
+      state.activeId = preferred.id;
+      state.slideIdx = 0;
+    }
+  }
+
+  function getAllItems() {
+    return state.porAprobar.concat(state.colaListas);
+  }
+
+  function getVisibleList() {
+    if (state.porAprobar.length && state.colaListas.length) {
+      return state.activeKind === 'queue' ? state.colaListas : state.porAprobar;
+    }
+    return state.porAprobar.length ? state.porAprobar : state.colaListas;
+  }
+
+  function getActiveItem() {
+    var all = getAllItems();
+    if (!all.length) return null;
+    var cur = all.find(function (x) { return x.id === state.activeId; });
+    if (cur) return cur;
+    var list = getVisibleList();
+    var first = list[0] || all[0];
+    state.activeId = first.id;
+    state.slideIdx = 0;
+    return first;
+  }
+
+  function hasPendingEdit() {
+    if (state.inlineCambioId || state.inlinePublishName) return true;
+    var activeCopy = q('epCopyText');
+    if (activeCopy && typeof document !== 'undefined' && document.activeElement === activeCopy) return true;
+    return false;
+  }
+
+  function safeReRender() {
+    if (!state.mounted) return;
+    if (hasPendingEdit()) {
+      state.deferredRender = true;
+      return;
+    }
+    state.deferredRender = false;
+    render();
   }
 
   function loadLiveData(force) {
     if (!authState.profileReady || !authState.canOpenMarketing || !authState.token) return Promise.resolve();
     var myEpoch = state.fetchEpoch;
     var token = authState.token;
-    var gas = authState.salaGas;
 
     if (!force) {
+      state.resumenCount = readResumenCountLS();
       var cached = readSessionCache(token);
       if (cached) {
         state.fechaSala = cached.fechaSala || state.fechaSala;
         if (Array.isArray(cached.porAprobar)) state.porAprobar = cached.porAprobar;
         if (Array.isArray(cached.colaListas)) state.colaListas = cached.colaListas;
+        if (cached.salidaPlan) state.salidaPlan = planLimpio(cached.salidaPlan);
+        if (typeof cached.enCambioCount === 'number') state.enCambioCount = cached.enCambioCount;
         if (cached.embudoJson) state.embudoJson = cached.embudoJson;
-        if (state.porAprobar.length && !state.activePieceId) state.activePieceId = state.porAprobar[0].id;
+        if (state.colaListas.length && state.expStatus === 'idle') state.expStatus = 'ok';
+        selectDefaultItem();
       }
     }
 
-    state.loading = true;
+    state.loadingDia = true;
+    state.loadingExp = true;
     render();
 
-    var diaPromise = gas
-      ? fetchJsonTimeout(gas + '?recurso=dia&clave=' + encodeURIComponent(token) + '&cb=' + Date.now(), 10000)
-          .then(function (j) {
-            if (!j || j.error || !Array.isArray(j.propuestas)) throw new Error((j && j.error) || 'dia_invalido');
-            return { data: j, backup: false };
-          })
-          .catch(function () {
-            return fetchJsonTimeout(MANIFIESTO_URL + '?v=' + Date.now(), 8000)
-              .then(function (m) { return { data: m, backup: true }; });
-          })
-      : fetchJsonTimeout(MANIFIESTO_URL + '?v=' + Date.now(), 8000)
-          .then(function (m) { return { data: m, backup: true }; });
+    var mediosPromise = fetchJsonTimeout(MEDIOS_URL + '?v=' + Date.now(), STATIC_TIMEOUT_MS)
+      .then(function (raw) {
+        if (myEpoch !== state.fetchEpoch || token !== authState.token) return;
+        state.mediaMap = parseMediaManifest(raw);
+        upgradeItemsMedia();
+        safeReRender();
+      })
+      .catch(function () {});
 
-    var expPromise = gas
-      ? fetchJsonTimeout(gas + '?recurso=expedientes&clave=' + encodeURIComponent(token) + '&cb=' + Date.now(), 10000)
-          .catch(function () { return null; })
-      : Promise.resolve(null);
+    var expPromise = fetchSalaResource('expedientes')
+      .then(function (expJson) {
+        if (myEpoch !== state.fetchEpoch || token !== authState.token) return;
+        state.loadingExp = false;
+        state.expStatus = 'ok';
+        var parsed = extractReadyQueue(expJson, readPublicadasLS(), state.mediaMap);
+        state.colaListas = parsed.items;
+        state.salidaPlan = parsed.plan;
+        state.enCambioCount = parsed.enCambioCount;
+        syncResumenCountLS(parsed.items.length);
+        selectDefaultItem();
+        writeSessionCache(token);
+        safeReRender();
+      })
+      .catch(function () {
+        if (myEpoch !== state.fetchEpoch || token !== authState.token) return;
+        state.loadingExp = false;
+        if (!state.colaListas.length) state.expStatus = 'error';
+        safeReRender();
+      });
 
-    var embPromise = fetchJsonTimeout(EMBUDO_JSON_URL + '?v=' + Date.now(), 8000)
-      .catch(function () { return null; });
+    var diaPromise = fetchSalaResource('dia')
+      .then(function (j) {
+        if (!Array.isArray(j.propuestas)) throw new Error('dia_invalido');
+        return { data: j, backup: false };
+      })
+      .catch(function () {
+        return fetchJsonTimeout(MANIFIESTO_URL + '?v=' + Date.now(), STATIC_TIMEOUT_MS)
+          .then(function (m) { return { data: m, backup: true }; })
+          .catch(function () { return null; });
+      })
+      .then(function (diaRes) {
+        if (myEpoch !== state.fetchEpoch || token !== authState.token) return;
+        state.loadingDia = false;
+        if (diaRes && diaRes.data) {
+          state.usingBackup = !!diaRes.backup;
+          state.fechaSala = diaRes.data.fecha || todayIso();
+          state.porAprobar = extractPendingProposals(diaRes.data, state.mediaMap);
+          selectDefaultItem();
+          writeSessionCache(token);
+        }
+        safeReRender();
+      });
+
+    var embPromise = fetchJsonTimeout(EMBUDO_JSON_URL + '?v=' + Date.now(), STATIC_TIMEOUT_MS)
+      .then(function (emb) {
+        if (myEpoch !== state.fetchEpoch || token !== authState.token) return;
+        state.embudoJson = emb;
+        writeSessionCache(token);
+        safeReRender();
+      })
+      .catch(function () {});
 
     var mktPromise = !state.marketingSummary && root.YodMarketing && typeof root.YodMarketing.load === 'function'
-      ? root.YodMarketing.load(token).then(function (r) { return r && r.summary ? r.summary : null; }).catch(function () { return null; })
-      : Promise.resolve(state.marketingSummary);
+      ? root.YodMarketing.load(token).then(function (r) {
+          if (myEpoch !== state.fetchEpoch || token !== authState.token) return;
+          if (r && r.summary) {
+            state.marketingSummary = r.summary;
+            safeReRender();
+          }
+        }).catch(function () {})
+      : Promise.resolve();
 
-    return Promise.all([diaPromise, expPromise, embPromise, mktPromise]).then(function (res) {
-      if (myEpoch !== state.fetchEpoch || token !== authState.token) return;
-      var diaRes = res[0];
-      var expRes = res[1];
-      var embRes = res[2];
-      var mktRes = res[3];
-
-      state.loading = false;
-      if (diaRes && diaRes.data) {
-        state.usingBackup = !!diaRes.backup;
-        state.fechaSala = diaRes.data.fecha || todayIso();
-        state.porAprobar = extractPendingProposals(diaRes.data);
-        state.activePieceId = state.porAprobar[0] ? state.porAprobar[0].id : null;
-        state.slideIdx = 0;
-      }
-      if (expRes) {
-        state.colaListas = extractReadyQueue(expRes, readPublicadasLS());
-      }
-      if (embRes) state.embudoJson = embRes;
-      if (mktRes) state.marketingSummary = mktRes;
-      writeSessionCache(token);
-      if (state.mounted) render();
-    }).catch(function () {
-      if (myEpoch !== state.fetchEpoch) return;
-      state.loading = false;
-      if (state.mounted) render();
-    });
+    return Promise.allSettled([mediosPromise, expPromise, diaPromise, embPromise, mktPromise]);
   }
 
-  // ── Pila Diaria Dinámica ────────────────────────────────────────────────
-  function buildStack() {
-    var items = [];
-    state.porAprobar.forEach(function (p) { items.push({ kind: 'approve', piece: p }); });
-    if (!state.publishedToday && state.colaListas.length) {
-      items.push({ kind: 'publish', piece: state.colaListas[0] });
-    }
-    if (!state.pppClosedToday) {
-      items.push({ kind: 'ppp' });
-    }
-    return items;
-  }
-
-  function getActivePiece() {
-    if (!state.porAprobar.length) return null;
-    var p = state.porAprobar.find(function (x) { return x.id === state.activePieceId; });
-    if (!p) {
-      p = state.porAprobar[0];
-      state.activePieceId = p.id;
-      state.slideIdx = 0;
-    }
-    return p;
-  }
-
-  // ── Undo & Toast ───────────────────────────────────────────────────────
+  // ── Toast & Undo ───────────────────────────────────────────────────────
   var toastTimer = null;
   function q(id) { return hostEl ? hostEl.querySelector('#' + id) : null; }
 
@@ -604,21 +954,21 @@
     q('epToastUndo').hidden = !canUndo;
     t.hidden = false;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { if (t) t.hidden = true; }, 4000);
+    toastTimer = setTimeout(function () { if (t) t.hidden = true; }, 4500);
+  }
+
+  function cloneList(arr) {
+    return (arr || []).map(function (x) { return Object.assign({}, x); });
   }
 
   function saveUndo(pendingTimerId) {
     state.historyStack.push({
       timerId: pendingTimerId || null,
-      porAprobar: state.porAprobar.slice(),
-      colaListas: state.colaListas.slice(),
-      activePieceId: state.activePieceId,
-      slideIdx: state.slideIdx,
-      gridMode: state.gridMode,
-      publishedToday: state.publishedToday,
-      pppClosedToday: state.pppClosedToday,
-      approvedTodayCount: state.approvedTodayCount,
-      dismissedStepsCount: state.dismissedStepsCount
+      porAprobar: cloneList(state.porAprobar),
+      colaListas: cloneList(state.colaListas),
+      salidaPlan: planLimpio(state.salidaPlan),
+      activeId: state.activeId,
+      slideIdx: state.slideIdx
     });
     if (state.historyStack.length > 14) state.historyStack.shift();
   }
@@ -629,19 +979,20 @@
     if (prev.timerId) clearTimeout(prev.timerId);
     state.porAprobar = prev.porAprobar;
     state.colaListas = prev.colaListas;
-    state.activePieceId = prev.activePieceId;
+    state.salidaPlan = prev.salidaPlan;
+    state.activeId = prev.activeId;
     state.slideIdx = prev.slideIdx;
-    state.gridMode = prev.gridMode;
-    state.publishedToday = prev.publishedToday;
-    state.pppClosedToday = prev.pppClosedToday;
-    state.approvedTodayCount = prev.approvedTodayCount;
-    state.dismissedStepsCount = prev.dismissedStepsCount;
+    state.inlineCambioId = null;
+    state.inlinePublishName = null;
+    if (state.expStatus === 'ok') syncResumenCountLS(state.colaListas.length);
+    writeSessionCache(authState.token);
     var t = q('epToast');
     if (t) t.hidden = true;
     render();
     showToast('Deshecho', false);
   }
 
+  // ── Acciones reales sobre SALA_GAS ─────────────────────────────────────
   function scheduleDecisionFlush(p, mark, note) {
     var epochAtCall = state.fetchEpoch;
     var tid = setTimeout(function () {
@@ -659,10 +1010,10 @@
       });
       postSalaGas(payload).then(function (res) {
         if (res && /solo lee/i.test(String(res.error || ''))) {
-          showToast('Acceso de solo lectura en Sala', false);
+          showToast('Tu cuenta es de solo lectura en Sala', false);
         } else if (res && res.error) {
-          showToast('Aviso Sala: ' + String(res.error).slice(0, 42), false);
-        } else if (res && res.ok) {
+          showToast('Aviso Sala: ' + String(res.error).slice(0, 48), false);
+        } else {
           writeSessionCache(authState.token);
         }
       }).catch(function () {
@@ -680,11 +1031,9 @@
     var tid = scheduleDecisionFlush(p, 'si', '');
     saveUndo(tid);
     state.porAprobar.splice(idx, 1);
-    state.approvedTodayCount += 1;
-    state.dismissedStepsCount += 1;
-    state.activePieceId = state.porAprobar[0] ? state.porAprobar[0].id : null;
-    state.slideIdx = 0;
-    if (!state.porAprobar.length) state.gridMode = false;
+    state.inlineCambioId = null;
+    state.activeId = null;
+    selectDefaultItem();
     writeSessionCache(authState.token);
     render();
     showToast('Aprobada · se guarda en Sala', true);
@@ -697,10 +1046,9 @@
     var tid = scheduleDecisionFlush(p, 'no', '');
     saveUndo(tid);
     state.porAprobar.splice(idx, 1);
-    state.dismissedStepsCount += 1;
-    state.activePieceId = state.porAprobar[0] ? state.porAprobar[0].id : null;
-    state.slideIdx = 0;
-    if (!state.porAprobar.length) state.gridMode = false;
+    state.inlineCambioId = null;
+    state.activeId = null;
+    selectDefaultItem();
     writeSessionCache(authState.token);
     render();
     showToast('Marcada como No va', true);
@@ -710,30 +1058,78 @@
     var idx = state.porAprobar.findIndex(function (x) { return x.id === id; });
     if (idx < 0) return;
     var p = state.porAprobar[idx];
-    var tid = scheduleDecisionFlush(p, 'pendiente', note || 'Ajustar detalle');
+    var cleanNote = String(note || '').trim() || 'Ajustar detalle';
+    var tid = scheduleDecisionFlush(p, 'pendiente', cleanNote);
     saveUndo(tid);
     state.porAprobar.splice(idx, 1);
-    state.dismissedStepsCount += 1;
-    state.activePieceId = state.porAprobar[0] ? state.porAprobar[0].id : null;
-    state.slideIdx = 0;
-    if (!state.porAprobar.length) state.gridMode = false;
-    closeSheet();
+    state.inlineCambioId = null;
+    state.activeId = null;
+    selectDefaultItem();
     writeSessionCache(authState.token);
     render();
-    showToast('Nota enviada a taller', true);
+    showToast('Nota enviada a Sala de Edición', true);
+  }
+
+  function markQueuePiece(nombre, mark) {
+    var idx = state.colaListas.findIndex(function (x) { return x.nombre === nombre; });
+    if (idx < 0) return;
+    var item = state.colaListas[idx];
+    var prevMark = item.libroMarca;
+    var nextMark = mark === prevMark ? '' : mark;
+
+    var payload = buildPlanPayload({
+      token: authState.token,
+      role: authState.role,
+      plan: state.salidaPlan,
+      pieza: item.nombre,
+      sello: item.sello,
+      mark: nextMark
+    });
+
+    var epochAtCall = state.fetchEpoch;
+    var tid = setTimeout(function () {
+      if (epochAtCall !== state.fetchEpoch || !authState.token) return;
+      postSalaGas(payload).then(function (res) {
+        if (res && /solo lee/i.test(String(res.error || ''))) {
+          showToast('Acceso de solo lectura en Sala', false);
+        } else if (res && res.error) {
+          showToast('Aviso plan de salida: ' + String(res.error).slice(0, 44), false);
+        } else {
+          writeSessionCache(authState.token);
+        }
+      }).catch(function () {
+        showToast('Sin red al guardar en Sala', false);
+      });
+    }, 1500);
+    state.pendingFlushTimers.push(tid);
+    saveUndo(tid);
+
+    state.salidaPlan = payload.expediente;
+    if (nextMark === 'no') {
+      state.colaListas.splice(idx, 1);
+      state.activeId = null;
+      selectDefaultItem();
+      syncResumenCountLS(state.colaListas.length);
+      showToast('Sacada de tu montón', true);
+    } else {
+      item.libroMarca = nextMark;
+      showToast(nextMark === 'va' ? 'Confirmada: «Va» en tu montón' : 'Marca limpiada', true);
+    }
+    writeSessionCache(authState.token);
+    render();
   }
 
   function publishQueuePiece(nombre, finalCopy, postUrl) {
     var idx = state.colaListas.findIndex(function (x) { return x.nombre === nombre; });
     if (idx < 0) return;
     var item = state.colaListas[idx];
-    saveUndo(null);
     state.colaListas.splice(idx, 1);
-    state.publishedToday = true;
-    state.dismissedStepsCount += 1;
-    writePublicadaLS(item.nombre, postUrl);
+    state.inlinePublishName = null;
+    state.activeId = null;
+    selectDefaultItem();
+    writePublicadaLS(item.nombre, postUrl, item.sello);
+    if (state.expStatus === 'ok') syncResumenCountLS(state.colaListas.length);
     writeSessionCache(authState.token);
-    closeSheet();
     render();
 
     var payload = buildPublishPayload({
@@ -746,59 +1142,13 @@
       role: authState.role
     });
     postSalaGas(payload).then(function (res) {
-      if (res && res.error) showToast('Guardada local · ' + String(res.error).slice(0, 38), false);
-      else showToast('¡Publicada y anotada en Sala!', false);
+      if (res && res.error) {
+        showToast('Guardada local · ' + String(res.error).slice(0, 40), false);
+      } else {
+        showToast('Publicada y anotada en Sala', false);
+      }
     }).catch(function () {
       showToast('Anotada en este dispositivo', false);
-    });
-  }
-
-  function pickIdeaAngle(idx) {
-    var ang = state.generatedAngles[idx];
-    if (!ang) return;
-    var newId = 'idea-' + Date.now().toString(36);
-    var newPiece = {
-      id: newId,
-      titulo: ang.titulo,
-      tipo: ang.tipo,
-      isEje: false,
-      formato: ang.formato,
-      angulo: ang.etiqueta,
-      categoria_creativa: ang.categoria,
-      nota_sayri: '',
-      laminas: [{
-        n: 1,
-        titular: ang.titulo,
-        subtexto: ang.gancho,
-        visual: svgLamina({
-          motif: ang.motif,
-          l1: ang.titulo.slice(0, 22),
-          l2: ang.titulo.slice(22, 44) || 'Plan de Potencial',
-          n: 1,
-          total: 1
-        })
-      }]
-    };
-    saveUndo(null);
-    state.porAprobar.unshift(newPiece);
-    state.activePieceId = newId;
-    state.slideIdx = 0;
-    state.gridMode = false;
-    closeSheet();
-    writeSessionCache(authState.token);
-    render();
-
-    postSalaGas(buildIdeaPayload({
-      token: authState.token,
-      id: newId,
-      titulo: ang.titulo,
-      formato: ang.formato,
-      angulo: ang.etiqueta,
-      fecha: todayIso()
-    })).then(function () {
-      showToast('Idea guardada y puesta al frente', false);
-    }).catch(function () {
-      showToast('Idea puesta al frente de tu pila', true);
     });
   }
 
@@ -806,8 +1156,8 @@
     function done(ok) {
       if (btn) {
         var prev = btn.innerHTML;
-        btn.innerHTML = ok ? ('<i class="ti ti-check"></i> ' + (okLabel || 'Copiado')) : 'Manual';
-        setTimeout(function () { btn.innerHTML = prev; }, 1500);
+        btn.innerHTML = ok ? ('<i class="ti ti-check"></i> ' + esc(okLabel || 'Copiado')) : 'Copiar manual';
+        setTimeout(function () { btn.innerHTML = prev; }, 1600);
       }
       showToast(ok ? 'Copiado al portapapeles' : 'Copia el texto manualmente', false);
     }
@@ -828,674 +1178,611 @@
   }
 
   // ── Renders ────────────────────────────────────────────────────────────
-  function renderApproveStage(p) {
-    if (state.gridMode) {
-      return '<div class="ep-grid-scroll"><div class="ep-grid">' +
-        state.porAprobar.map(function (item) {
-          var cov = item.laminas[0] ? item.laminas[0].visual : '';
-          return '<article class="ep-tile">' +
-            '<div class="ep-tile-img" data-ep-focus="' + esc(item.id) + '"><img src="' + esc(cov) + '" alt="' + esc(item.titulo) + '" data-ep-fallback="1"></div>' +
-            '<div class="ep-tile-foot">' +
-              '<strong>' + esc(item.titulo) + '</strong>' +
-              '<button class="ep-btn ep-btn-success ep-btn-sm ep-btn-full" type="button" data-ep-approve="' + esc(item.id) + '"><i class="ti ti-check"></i> Aprobar</button>' +
-            '</div>' +
-          '</article>';
-        }).join('') +
-      '</div></div>';
-    }
+  function renderKpiStrip() {
+    var loadingExp = state.loadingExp;
+    var hasQueue = state.colaListas.length > 0 || state.expStatus === 'ok';
+    var listasVal = hasQueue
+      ? String(state.colaListas.length)
+      : (state.resumenCount != null ? String(state.resumenCount) : '—');
+    var ritmo = state.salidaPlan.por_semana || 3;
+    var semanas = hasQueue && state.colaListas.length > 0 ? Math.ceil(state.colaListas.length / ritmo) : 0;
+    var listasSub = state.expStatus === 'error' && !hasQueue
+      ? 'Sala sin respuesta'
+      : (loadingExp && !hasQueue
+        ? 'Consultando Sala…'
+        : (semanas ? ('~' + semanas + (semanas === 1 ? ' semana' : ' semanas') + ' · ' + ritmo + '/sem') : 'Cola al día'));
 
-    var slides = p.laminas || [];
+    var sinRevisarListas = state.colaListas.filter(function (x) { return !x.libroMarca; }).length;
+    var porDecidirVal = (state.porAprobar.length + (hasQueue ? sinRevisarListas : 0));
+    var porDecidirTxt = (!state.loadingDia || state.porAprobar.length || hasQueue) ? String(porDecidirVal) : '—';
+    var borTxt = state.porAprobar.length === 1 ? '1 borrador' : (state.porAprobar.length + ' borradores');
+    var porDecidirSub = borTxt + ' · ' + (hasQueue ? (sinRevisarListas + ' de salida') : 'consultando salida');
+
+    var m = state.marketingSummary;
+    var leadsTxt = m && m.leads != null ? String(m.leads) : '—';
+    var leadsSub = m && m.period ? m.period : 'CRM + Meta';
+    var citasCierresTxt = m && m.appointments != null ? (m.appointments + ' citas · ' + m.clients + ' cierres') : '—';
+
+    return '<div class="ep-kpi-strip" aria-label="Resumen del embudo">' +
+      '<div class="ep-kpi">' +
+        '<span>Listas para lanzar</span>' +
+        '<strong class="ep-tnum">' + esc(listasVal) + '</strong>' +
+        '<small>' + esc(listasSub) + '</small>' +
+      '</div>' +
+      '<div class="ep-kpi">' +
+        '<span>Por decidir</span>' +
+        '<strong class="ep-tnum">' + esc(porDecidirTxt) + '</strong>' +
+        '<small>' + esc(porDecidirSub) + '</small>' +
+      '</div>' +
+      '<div class="ep-kpi">' +
+        '<span>Leads del periodo</span>' +
+        '<strong class="ep-tnum">' + esc(leadsTxt) + '</strong>' +
+        '<small>' + esc(leadsSub) + '</small>' +
+      '</div>' +
+      '<div class="ep-kpi">' +
+        '<span>Citas y cierres PPP</span>' +
+        '<strong class="ep-tnum">' + esc(citasCierresTxt) + '</strong>' +
+        '<small>Auto · Calendar, grabaciones, facturas y pagos</small>' +
+      '</div>' +
+    '</div>';
+  }
+
+  function renderSlideViewer(item) {
+    var slides = item.laminas || [];
     if (state.slideIdx >= slides.length) state.slideIdx = 0;
     var sl = slides[state.slideIdx] || slides[0];
-    var isCover = state.slideIdx === 0;
+    var multi = slides.length > 1;
 
-    return '<div class="ep-card-wrap">' +
-        '<div class="ep-stack-back" aria-hidden="true"></div>' +
-        '<article class="ep-story-card" id="epSwipeCard" data-piece-id="' + esc(p.id) + '">' +
-          '<div class="ep-story-art ' + (isCover ? '' : 'slide-detail') + '" data-ep-zoom="' + esc(sl.visual) + '">' +
-            '<img src="' + esc(sl.visual) + '" alt="' + esc(sl.titular) + '" data-ep-fallback="1">' +
-            '<div class="ep-story-scrim"></div>' +
+    if (item.kind === 'approve' && item.isEje && item.videoUrl) {
+      return '<div class="ep-stage ep-stage-video">' +
+        '<div class="ep-video-box">' +
+          '<i class="ti ti-video"></i>' +
+          '<h4>Video listo para revisar</h4>' +
+          (item.porque ? '<p>' + esc(item.porque) + '</p>' : '<p>Revisa imagen, labios, voz y ritmo antes de aprobar.</p>') +
+          '<a class="ep-btn ep-btn-ink" href="' + esc(item.videoUrl) + '" target="_blank" rel="noopener"><i class="ti ti-player-play"></i> Ver video en Drive ↗</a>' +
+        '</div>' +
+      '</div>';
+    }
+
+    return '<div class="ep-stage">' +
+      '<div class="ep-stage-media" data-ep-zoom="' + esc(sl.visual) + '" title="Clic para ampliar">' +
+        '<img src="' + esc(sl.visual) + '" alt="' + esc(sl.titular || item.titulo) + '" data-ep-fallback="1">' +
+      '</div>' +
+      (multi
+        ? '<button class="ep-slide-btn prev" type="button" data-ep-delta="-1" ' + (state.slideIdx === 0 ? 'disabled' : '') + ' aria-label="Lámina anterior"><i class="ti ti-chevron-left"></i></button>' +
+          '<button class="ep-slide-btn next" type="button" data-ep-delta="1" ' + (state.slideIdx === slides.length - 1 ? 'disabled' : '') + ' aria-label="Lámina siguiente"><i class="ti ti-chevron-right"></i></button>'
+        : '') +
+      '<button class="ep-zoom-trigger" type="button" data-ep-zoom="' + esc(sl.visual) + '" aria-label="Ampliar imagen"><i class="ti ti-arrows-maximize"></i></button>' +
+      '<span class="ep-slide-badge ep-tnum">Lám. ' + (state.slideIdx + 1) + ' / ' + slides.length + '</span>' +
+    '</div>' +
+    (multi
+      ? '<div class="ep-dots-bar" role="tablist" aria-label="Láminas de la pieza">' + slides.map(function (_, i) {
+          return '<button type="button" class="ep-dot ' + (i === state.slideIdx ? 'active' : '') + '" data-ep-slide="' + i + '" aria-label="Ir a lámina ' + (i + 1) + '"></button>';
+        }).join('') + '</div>'
+      : '');
+  }
+
+  function renderFocusCard(item) {
+    var list = getVisibleList();
+    var pos = list.findIndex(function (x) { return x.id === item.id; });
+    var hasPrevItem = pos > 0;
+    var hasNextItem = pos >= 0 && pos < list.length - 1;
+    var sl = (item.laminas && item.laminas[state.slideIdx]) || (item.laminas && item.laminas[0]) || {};
+
+    if (item.kind === 'approve') {
+      var cambioOpen = state.inlineCambioId === item.id;
+      return '<article class="ep-focus-card" data-piece-id="' + esc(item.id) + '">' +
+        '<div class="ep-focus-head">' +
+          '<div class="ep-focus-badges">' +
+            '<span class="ep-badge gold">Por aprobar · Borrador</span>' +
+            '<span class="ep-meta-txt">' + esc(item.formato) + '</span>' +
           '</div>' +
-          '<div class="ep-top-badges">' +
-            '<span class="ep-story-pill gold">' + (p.categoria_creativa === 'experimento' ? '30% Experimento' : '70% Ganador') + (slides.length > 1 ? ' · L' + (state.slideIdx + 1) + '/' + slides.length : '') + (state.usingBackup ? ' · Respaldo' : '') + '</span>' +
-            (p.nota_sayri ? '<button type="button" class="ep-story-pill note" data-ep-sayri="' + esc(p.id) + '"><i class="ti ti-message"></i> Consejo</button>' : '') +
+          '<div class="ep-piece-pager">' +
+            '<button class="ep-icon-btn" type="button" data-ep-step-piece="-1" ' + (hasPrevItem ? '' : 'disabled') + ' aria-label="Pieza anterior"><i class="ti ti-chevron-left"></i></button>' +
+            '<span class="ep-tnum">' + (pos >= 0 ? (pos + 1) + ' / ' + list.length : '') + '</span>' +
+            '<button class="ep-icon-btn" type="button" data-ep-step-piece="1" ' + (hasNextItem ? '' : 'disabled') + ' aria-label="Siguiente pieza"><i class="ti ti-chevron-right"></i></button>' +
           '</div>' +
-          '<div class="ep-stamp ok" id="epStampOk"><i class="ti ti-check"></i> Aprobar</div>' +
-          '<div class="ep-stamp no" id="epStampNo"><i class="ti ti-x"></i> No va</div>' +
-          (slides.length > 1
-            ? '<button class="ep-slide-arrow prev" type="button" data-ep-delta="-1" ' + (state.slideIdx === 0 ? 'disabled' : '') + ' aria-label="Anterior"><i class="ti ti-chevron-left"></i></button>' +
-              '<button class="ep-slide-arrow next" type="button" data-ep-delta="1" ' + (state.slideIdx === slides.length - 1 ? 'disabled' : '') + ' aria-label="Siguiente"><i class="ti ti-chevron-right"></i></button>'
+        '</div>' +
+        renderSlideViewer(item) +
+        '<div class="ep-focus-body">' +
+          '<p class="ep-item-eyebrow">' + esc(item.angulo) + '</p>' +
+          '<h3 class="ep-item-title">' + esc(item.titulo) + '</h3>' +
+          (sl.subtexto ? '<p class="ep-item-sub">' + esc(sl.subtexto) + '</p>' : '') +
+          (item.notas && item.notas.length
+            ? '<div class="ep-advice-box"><i class="ti ti-bulb"></i><div><strong>Nota del Consejo</strong><ul>' +
+                item.notas.map(function (n) { return '<li>' + esc(n) + '</li>'; }).join('') +
+              '</ul></div></div>'
             : '') +
-          '<div class="ep-caption">' +
-            (slides.length > 1
-              ? '<div class="ep-dots">' + slides.map(function (_, i) {
-                  return '<button type="button" class="ep-dot ' + (i === state.slideIdx ? 'active' : '') + '" data-ep-slide="' + i + '" aria-label="Lámina ' + (i + 1) + '"></button>';
-                }).join('') + '</div>'
-              : '') +
-            (isCover
-              ? '<span class="ep-eyebrow">' + esc(p.angulo) + '</span>' +
-                '<h3 class="ep-story-title">' + esc(p.titulo) + '</h3>' +
-                '<p class="ep-story-sub">' + esc(p.formato) + '</p>'
-              : '<span class="ep-eyebrow">' + esc(sl.titular) + '</span>' +
-                '<p class="ep-story-sub">' + esc(sl.subtexto || '') + '</p>') +
+          '<div class="ep-actions-row">' +
+            '<button class="ep-btn ep-btn-success" type="button" data-ep-approve="' + esc(item.id) + '"><i class="ti ti-check"></i> Aprobar</button>' +
+            '<button class="ep-btn ep-btn-outline" type="button" data-ep-toggle-cambio="' + esc(item.id) + '"><i class="ti ti-pencil"></i> Pedir cambio</button>' +
+            '<button class="ep-btn ep-btn-danger-ghost" type="button" data-ep-discard="' + esc(item.id) + '"><i class="ti ti-x"></i> No va</button>' +
           '</div>' +
-        '</article>' +
-      '</div>' +
-      '<div class="ep-dock">' +
-        '<button class="ep-circle-red" type="button" data-ep-discard="' + esc(p.id) + '" aria-label="No va" title="No va"><i class="ti ti-x"></i></button>' +
-        '<button class="ep-circle-edit" type="button" data-ep-cambio="' + esc(p.id) + '" aria-label="Pedir cambio" title="Pedir cambio"><i class="ti ti-pencil"></i></button>' +
-        '<button class="ep-approve-pill" type="button" data-ep-approve="' + esc(p.id) + '"><i class="ti ti-check"></i> Aprobar</button>' +
-      '</div>';
-  }
-
-  function renderPublishStage(m) {
-    return '<div class="ep-card-wrap">' +
-        '<div class="ep-stack-back" aria-hidden="true"></div>' +
-        '<article class="ep-story-card">' +
-          '<div class="ep-story-art" data-ep-zoom="' + esc(m.visual) + '">' +
-            '<img src="' + esc(m.visual) + '" alt="' + esc(m.titulo) + '" data-ep-fallback="1">' +
-            '<div class="ep-story-scrim"></div>' +
-          '</div>' +
-          '<div class="ep-top-badges">' +
-            '<span class="ep-story-pill gold">Lista para hoy · #' + state.colaListas.length + ' en cola</span>' +
-            '<button type="button" class="ep-story-pill" id="epOpenColaBadge">Ver cola (' + state.colaListas.length + ')</button>' +
-          '</div>' +
-          '<div class="ep-caption">' +
-            '<span class="ep-eyebrow">Toca publicar hoy</span>' +
-            '<h3 class="ep-story-title">' + esc(m.titulo) + '</h3>' +
-            '<p class="ep-story-sub">' + esc(m.formato) + ' · texto, imágenes en Drive y liga UTM listos</p>' +
-          '</div>' +
-        '</article>' +
-      '</div>' +
-      '<div class="ep-dock">' +
-        '<button class="ep-circle-queue" type="button" id="epOpenColaBtn" aria-label="Ver toda la cola" title="Ver cola"><i class="ti ti-stack-2"></i></button>' +
-        '<button class="ep-publish-pill" type="button" data-ep-launch="' + esc(m.nombre) + '"><i class="ti ti-send"></i> Copiar y publicar →</button>' +
-      '</div>';
-  }
-
-  function renderPppStage() {
-    var m = state.marketingSummary;
-    var emb = state.embudoJson;
-    var postsWeek = emb && emb.corpus && emb.corpus.semana && emb.corpus.semana.actual ? emb.corpus.semana.actual.posts : null;
-    var leadsTxt = m && m.leads != null ? String(m.leads) : '—';
-    var citasTxt = m && m.appointments != null ? String(m.appointments) : '—';
-    var cierresTxt = m && m.clients != null ? String(m.clients) : '—';
-    var citasPct = m && m.appointments != null ? Math.min(100, Math.round((m.appointments / 8) * 100)) : 0;
-    var cierresPct = m && m.clients != null ? Math.min(100, Math.round((m.clients / 3) * 100)) : 0;
-    var winners = readTopWinners(emb);
-    var topPub = winners[0] || null;
-
-    return '<section class="ep-ppp-card">' +
-        '<div class="ep-ppp-hero">' +
-          '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">' +
-            '<span class="ep-eyebrow">Último paso del día · Pulso PPP</span>' +
-            '<span class="ep-pill ok"><i class="ti ti-sparkles"></i> Auto · sin captura manual</span>' +
-          '</div>' +
-          '<div class="ep-ppp-amount ep-tnum">' + esc(leadsTxt === '—' ? '—' : (leadsTxt + ' leads')) + '</div>' +
-          '<p class="ep-ppp-sub">' + (postsWeek != null ? (postsWeek + ' publicaciones recientes · ') : '') + esc(m && m.period ? m.period : 'CRM + Meta en vivo') + '</p>' +
+          (cambioOpen
+            ? '<div class="ep-inline-box">' +
+                '<label for="epCambioNote">¿Qué ajuste necesita esta pieza?</label>' +
+                '<textarea id="epCambioNote" class="ep-textarea" rows="2" placeholder="Ej. Cambia la lámina 2 por un ejemplo numérico…"></textarea>' +
+                '<div class="ep-inline-actions">' +
+                  '<button class="ep-btn ep-btn-ink ep-btn-sm" type="button" data-ep-send-cambio="' + esc(item.id) + '">Enviar cambio a Sala</button>' +
+                  '<button class="ep-btn ep-btn-ghost ep-btn-sm" type="button" id="epCancelCambio">Cancelar</button>' +
+                '</div>' +
+              '</div>'
+            : '') +
         '</div>' +
+      '</article>';
+    }
 
-        '<div class="ep-ppp-stats">' +
-          '<div class="ep-stat-box">' +
-            '<div class="ep-stat-top"><span>Citas PPP</span><b class="ep-tnum">' + esc(citasTxt) + '</b></div>' +
-            '<div class="ep-mini-bar"><i style="width:' + citasPct + '%"></i></div>' +
-            '<p class="ep-auto-note">Auto · Google Calendar, reuniones y resúmenes de grabación</p>' +
-          '</div>' +
-          '<div class="ep-stat-box">' +
-            '<div class="ep-stat-top"><span>Cierres PPP</span><b class="ep-tnum">' + esc(cierresTxt) + '</b></div>' +
-            '<div class="ep-mini-bar"><i style="width:' + cierresPct + '%;background:var(--ep-gold);"></i></div>' +
-            '<p class="ep-auto-note">Auto · Facturas, pagos, cobros y correos conciliados</p>' +
+    // Item de El Montón (Lista para lanzar)
+    var qPos = state.colaListas.findIndex(function (x) { return x.nombre === item.nombre; });
+    var copyVal = Object.prototype.hasOwnProperty.call(state.draftCopies, item.nombre)
+      ? state.draftCopies[item.nombre]
+      : item.copy_texto;
+    var pubOpen = state.inlinePublishName === item.nombre;
+
+    return '<article class="ep-focus-card" data-queue-name="' + esc(item.nombre) + '">' +
+      '<div class="ep-focus-head">' +
+        '<div class="ep-focus-badges">' +
+          '<span class="ep-badge ok">Lista para lanzar · #' + (qPos + 1) + ' de ' + state.colaListas.length + '</span>' +
+          (item.libroMarca === 'va' ? '<span class="ep-badge gold"><i class="ti ti-check"></i> Va</span>' : '') +
+          '<span class="ep-meta-txt">' + esc(item.formato) + '</span>' +
+        '</div>' +
+        '<div class="ep-piece-pager">' +
+          '<button class="ep-icon-btn" type="button" data-ep-step-piece="-1" ' + (hasPrevItem ? '' : 'disabled') + ' aria-label="Pieza anterior"><i class="ti ti-chevron-left"></i></button>' +
+          '<span class="ep-tnum">' + (pos >= 0 ? (pos + 1) + ' / ' + list.length : '') + '</span>' +
+          '<button class="ep-icon-btn" type="button" data-ep-step-piece="1" ' + (hasNextItem ? '' : 'disabled') + ' aria-label="Siguiente pieza"><i class="ti ti-chevron-right"></i></button>' +
+        '</div>' +
+      '</div>' +
+      renderSlideViewer(item) +
+      '<div class="ep-focus-body">' +
+        '<p class="ep-item-eyebrow">Lista en Sala de Edición' + (item.nota_formato ? (' · ' + esc(item.nota_formato)) : '') + '</p>' +
+        '<h3 class="ep-item-title">' + esc(item.titulo) + '</h3>' +
+        (sl.dice ? '<p class="ep-item-sub"><strong>Texto en lámina:</strong> ' + esc(sl.dice) + '</p>' : '') +
+        (item.copy_revision && item.copy_revision.length
+          ? '<div class="ep-advice-box"><i class="ti ti-bulb"></i><div><strong>Revisión del texto</strong><ul>' +
+              item.copy_revision.map(function (r) { return '<li>' + esc(r) + '</li>'; }).join('') +
+            '</ul></div></div>'
+          : '') +
+        '<div class="ep-copy-field">' +
+          '<label for="epCopyText">Texto de la publicación (puedes ajustarlo antes de copiar)</label>' +
+          '<textarea id="epCopyText" class="ep-textarea" rows="4" data-ep-copy-owner="' + esc(item.nombre) + '">' + esc(copyVal) + '</textarea>' +
+          '<div class="ep-copy-bar">' +
+            '<button class="ep-btn ep-btn-outline ep-btn-sm" type="button" id="epCopyIg"><i class="ti ti-brand-instagram"></i> Copiar IG</button>' +
+            '<button class="ep-btn ep-btn-outline ep-btn-sm" type="button" id="epCopyFb"><i class="ti ti-brand-facebook"></i> Copiar FB</button>' +
+            '<button class="ep-btn ep-btn-outline ep-btn-sm" type="button" id="epCopyUtm"><i class="ti ti-link"></i> Liga primer comentario</button>' +
+            (item.drive_url ? '<a class="ep-btn ep-btn-outline ep-btn-sm" href="' + esc(item.drive_url) + '" target="_blank" rel="noopener"><i class="ti ti-brand-google-drive"></i> Drive ↗</a>' : '') +
+            (item.doc_url ? '<a class="ep-btn ep-btn-ghost ep-btn-sm" href="' + esc(item.doc_url) + '" target="_blank" rel="noopener">Doc copy ↗</a>' : '') +
           '</div>' +
         '</div>' +
-
-        '<button class="ep-event-row" type="button" id="epOpenAutoDetail">' +
-          '<span class="ep-event-ico"><i class="ti ti-calendar-check"></i></span>' +
-          '<div style="flex:1;min-width:0;">' +
-            '<strong style="display:block;font-size:13px;">Medición automática en segundo plano</strong>' +
-            '<small style="display:block;color:var(--ep-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Calendar + grabaciones (citas) · facturas/pagos/correos (cierres)</small>' +
-          '</div>' +
-          '<i class="ti ti-chevron-right" style="color:var(--ep-muted);flex:none;"></i>' +
-        '</button>' +
-
-        (topPub
-          ? '<div class="ep-winner-card">' +
-              '<div style="flex:1;min-width:0;">' +
-                '<span class="ep-pill ok" style="margin-bottom:3px;">Top · ' + esc(topPub.formato) + (topPub.er != null ? (' · ' + topPub.er + '% ER') : '') + '</span>' +
-                '<div style="font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + esc(topPub.titulo) + '</div>' +
+        '<div class="ep-actions-row">' +
+          '<button class="ep-btn ep-btn-success" type="button" data-ep-toggle-publish="' + esc(item.nombre) + '"><i class="ti ti-send"></i> Ya la publiqué</button>' +
+          '<button class="ep-btn ep-btn-outline ' + (item.libroMarca === 'va' ? 'active-va' : '') + '" type="button" data-ep-book="' + esc(item.nombre) + ':va"><i class="ti ti-check"></i> ' + (item.libroMarca === 'va' ? 'Confirmada (Va)' : 'Va') + '</button>' +
+          '<button class="ep-btn ep-btn-danger-ghost" type="button" data-ep-book="' + esc(item.nombre) + ':no"><i class="ti ti-x"></i> No va</button>' +
+        '</div>' +
+        (pubOpen
+          ? '<div class="ep-inline-box">' +
+              '<label for="epPostUrl">Liga del post ya publicado (opcional)</label>' +
+              '<input id="epPostUrl" class="ep-input" type="url" placeholder="https://www.instagram.com/p/...">'+
+              '<div class="ep-inline-actions">' +
+                '<button class="ep-btn ep-btn-success ep-btn-sm" type="button" data-ep-confirm-publish="' + esc(item.nombre) + '"><i class="ti ti-check"></i> Confirmar publicación</button>' +
+                '<button class="ep-btn ep-btn-ghost ep-btn-sm" type="button" id="epCancelPublish">Cancelar</button>' +
               '</div>' +
-              '<button class="ep-btn ep-btn-sm" style="flex:none;" type="button" data-ep-repeat="' + esc(topPub.titulo) + '">Repetir ↻</button>' +
             '</div>'
           : '') +
-      '</section>' +
-      '<div class="ep-dock">' +
-        '<button class="ep-circle-queue" type="button" data-ep-idea="1" aria-label="Grabar idea" title="Grabar idea"><i class="ti ti-microphone"></i></button>' +
-        '<button class="ep-approve-pill" type="button" id="epCloseDayBtn"><i class="ti ti-check"></i> Todo visto · Cerrar día</button>' +
-      '</div>';
+      '</div>' +
+    '</article>';
   }
 
-  function renderVictoryStage() {
-    var m = state.marketingSummary;
-    var emb = state.embudoJson;
-    var postsWeek = emb && emb.corpus && emb.corpus.semana && emb.corpus.semana.actual ? emb.corpus.semana.actual.posts : null;
-    var score = computeScore({
-      leads: m ? m.leads : null,
-      appointments: m ? m.appointments : null,
-      clients: m ? m.clients : null,
-      postsWeek: postsWeek,
-      pppClosedToday: state.pppClosedToday,
-      doneCount: state.dismissedStepsCount
-    });
-
-    var pubLabel = state.publishedToday ? 'Publicada hoy ✓' : 'Cola lista (' + state.colaListas.length + ')';
-    var aprLabel = state.approvedTodayCount > 0 ? ('Aprobadas (+' + state.approvedTodayCount + ' hoy)') : 'Sala revisada hoy';
-    var autoTxt = m && m.appointments != null ? (m.appointments + ' citas · ' + (m.clients != null ? m.clients + ' cierres' : 'en línea')) : 'Auto · en línea';
-
-    return '<section class="ep-victory">' +
-        '<div class="ep-victory-top">' +
-          '<h3 class="ep-victory-title">¡Día ganado!</h3>' +
-          '<p class="ep-victory-score ep-tnum">' + esc(score != null ? String(score) : '✓') + '</p>' +
-          '<p class="ep-victory-sub">Tracción Yo Desarrollo</p>' +
-        '</div>' +
-
-        '<div class="ep-checks">' +
-          '<button class="ep-check-row" type="button" id="epVicCola">' +
-            '<span class="ep-check-left"><i class="ti ti-check ep-tick"></i><span>' + esc(pubLabel) + '</span></span>' +
-            '<small>Cola (' + state.colaListas.length + ')</small>' +
+  function renderGridCol() {
+    var list = getVisibleList();
+    if (!list.length) return '';
+    return '<div class="ep-grid-cards">' +
+      list.map(function (item, idx) {
+        var isApprove = item.kind === 'approve';
+        var cov = (item.laminas && item.laminas[0] && item.laminas[0].visual) || item.visual || '';
+        return '<article class="ep-grid-tile ' + (item.id === state.activeId ? 'selected' : '') + '">' +
+          '<button class="ep-grid-thumb" type="button" data-ep-focus="' + esc(item.id) + '">' +
+            '<img src="' + esc(cov) + '" alt="' + esc(item.titulo) + '" loading="lazy" data-ep-fallback="1">' +
+            '<span class="ep-grid-pill ' + (isApprove ? 'gold' : 'ok') + '">' + (isApprove ? 'Por aprobar' : ('#' + (idx + 1))) + '</span>' +
           '</button>' +
-          '<button class="ep-check-row" type="button" id="epVicRefresh">' +
-            '<span class="ep-check-left"><i class="ti ti-check ep-tick"></i><span>' + esc(aprLabel) + '</span></span>' +
-            '<small>' + (state.porAprobar.length ? (state.porAprobar.length + ' pend.') : 'Al día') + '</small>' +
-          '</button>' +
-          '<button class="ep-check-row" type="button" id="epVicAuto">' +
-            '<span class="ep-check-left"><i class="ti ti-check ep-tick"></i><span>Citas y cierres al día (Auto)</span></span>' +
-            '<small>' + esc(autoTxt) + '</small>' +
-          '</button>' +
-        '</div>' +
-
-        '<div class="ep-victory-actions">' +
-          '<button class="ep-btn-idea" type="button" data-ep-idea="1"><i class="ti ti-plus"></i> Grabar idea</button>' +
-          '<div class="ep-victory-links">' +
-            '<button type="button" id="epVicRepeat"><i class="ti ti-refresh"></i> Repetir ganadora</button>' +
-            '<button type="button" id="epVicClassic"><i class="ti ti-chart-funnel"></i> Abrir métricas</button>' +
+          '<div class="ep-grid-foot">' +
+            '<small>' + esc(item.formato) + '</small>' +
+            '<strong>' + esc(item.titulo) + '</strong>' +
+            '<div class="ep-grid-btns">' +
+              '<button class="ep-btn ep-btn-outline ep-btn-sm" type="button" data-ep-focus="' + esc(item.id) + '">Revisar</button>' +
+              (isApprove
+                ? '<button class="ep-btn ep-btn-success ep-btn-sm" type="button" data-ep-approve="' + esc(item.id) + '">Aprobar</button>'
+                : '<button class="ep-btn ep-btn-success ep-btn-sm" type="button" data-ep-focus="' + esc(item.id) + '">Publicar</button>') +
+            '</div>' +
           '</div>' +
-        '</div>' +
-      '</section>';
+        '</article>';
+      }).join('') +
+    '</div>';
   }
 
-  // ── Render Global en el contenedor ─────────────────────────────────────
+  function renderSideCol() {
+    var hasBoth = state.porAprobar.length > 0 && state.colaListas.length > 0;
+    var list = getVisibleList();
+    var limitMobile = state.showAllQueueMobile ? list.length : 8;
+    var winners = readTopWinners(state.embudoJson);
+
+    var queueHtml = '';
+    if (state.expStatus === 'error' && !state.colaListas.length && !state.porAprobar.length) {
+      queueHtml = '<p class="ep-side-empty">No se pudo leer tu montón de la Sala.</p>';
+    } else if (!list.length && (state.loadingExp || state.loadingDia)) {
+      queueHtml = '<p class="ep-side-empty"><i class="ti ti-loader-2 spin"></i> Leyendo piezas de la Sala…</p>';
+    } else if (!list.length) {
+      queueHtml = '<p class="ep-side-empty">No hay piezas pendientes en tu cola ahora.</p>';
+    } else {
+      queueHtml = '<div class="ep-queue-list">' +
+        list.map(function (item, idx) {
+          var isSelected = item.id === state.activeId;
+          var cov = (item.laminas && item.laminas[0] && item.laminas[0].visual) || item.visual || '';
+          var badge = item.kind === 'approve'
+            ? '<span class="ep-row-tag gold">Por aprobar</span>'
+            : (item.libroMarca === 'va' ? '<span class="ep-row-tag ok">✓ Va</span>' : '');
+          var hiddenMob = idx >= limitMobile ? ' ep-mob-extra' : '';
+          return '<button class="ep-queue-row' + (isSelected ? ' active' : '') + hiddenMob + '" type="button" data-ep-focus="' + esc(item.id) + '">' +
+            '<span class="ep-queue-thumb"><img src="' + esc(cov) + '" alt=""' + (idx >= 8 ? ' loading="lazy"' : '') + ' data-ep-fallback="1"></span>' +
+            '<span class="ep-queue-meta">' +
+              '<strong>' + (item.kind === 'queue' ? ('#' + (idx + 1) + ' · ') : '') + esc(item.titulo) + '</strong>' +
+              '<small>' + esc(item.formato) + '</small>' +
+            '</span>' +
+            badge +
+          '</button>';
+        }).join('') +
+      '</div>' +
+      (list.length > 8
+        ? '<button class="ep-btn ep-btn-ghost ep-btn-sm ep-mob-more" type="button" id="epToggleMobQueue">' +
+            (state.showAllQueueMobile ? 'Mostrar menos' : ('Ver las ' + list.length + ' piezas')) +
+          '</button>'
+        : '');
+    }
+
+    var winnersHtml = winners.length
+      ? '<div class="ep-winners-list">' +
+          winners.map(function (w) {
+            var meta = [w.formato, w.alcance != null ? (w.alcance + ' alcance') : '', w.er != null ? (w.er + '% ER') : ''].filter(Boolean).join(' · ');
+            var tagOpen = w.permalink ? '<a class="ep-winner-row" href="' + esc(w.permalink) + '" target="_blank" rel="noopener">' : '<div class="ep-winner-row">';
+            var tagClose = w.permalink ? '<i class="ti ti-arrow-up-right ep-winner-ext"></i></a>' : '</div>';
+            return tagOpen +
+              (w.cover
+                ? '<span class="ep-winner-thumb"><img src="' + esc(w.cover) + '" alt="" loading="lazy"></span>'
+                : '<span class="ep-winner-ico"><i class="ti ti-trophy"></i></span>') +
+              '<span class="ep-winner-meta"><strong>' + esc(w.titulo) + '</strong><small>' + esc(meta) + '</small></span>' +
+            tagClose;
+          }).join('') +
+        '</div>'
+      : '<p class="ep-side-empty">Consultando publicaciones destacadas…</p>';
+
+    return '<aside class="ep-side-col" aria-label="Cola y desempeño">' +
+      '<section class="ep-side-card">' +
+        '<header class="ep-side-head">' +
+          '<div><h3>En tu mesa</h3><small>' + (state.enCambioCount ? (state.enCambioCount + ' en ajuste aparte') : 'Orden de salida') + '</small></div>' +
+          (hasBoth
+            ? '<div class="ep-filter-pills">' +
+                '<button type="button" class="' + (state.activeKind !== 'queue' ? 'on' : '') + '" data-ep-filter="approve">Por aprobar (' + state.porAprobar.length + ')</button>' +
+                '<button type="button" class="' + (state.activeKind === 'queue' ? 'on' : '') + '" data-ep-filter="queue">Listas (' + state.colaListas.length + ')</button>' +
+              '</div>'
+            : '<span class="ep-tnum ep-side-count">' + esc(String(list.length)) + '</span>') +
+        '</header>' +
+        queueHtml +
+      '</section>' +
+
+      '<section class="ep-side-card">' +
+        '<header class="ep-side-head">' +
+          '<div><h3>Lo que mejor respondió</h3><small>Histórico real Yo Desarrollo</small></div>' +
+          '<button class="section-link ep-btn-link" type="button" id="epOpenMetricsBtn">Métricas <i class="ti ti-arrow-up-right"></i></button>' +
+        '</header>' +
+        winnersHtml +
+      '</section>' +
+    '</aside>';
+  }
+
   function render() {
     if (!hostEl) return;
 
     if (!authState.profileReady) {
-      hostEl.innerHTML = '<div class="ep-studio" data-ep-theme="' + esc(state.theme) + '"><div class="ep-phone"><div class="ep-state-box"><i class="ti ti-loader-2 spin"></i><h3>Validando tu acceso…</h3><p>Confirmando sesión con Portero antes de abrir Embudo comercial.</p></div></div></div>';
+      hostEl.innerHTML =
+        '<div class="ep-shell"><div class="ep-gate-card">' +
+          '<i class="ti ti-loader-2 spin"></i>' +
+          '<h3>Validando tu acceso…</h3>' +
+          '<p>Confirmando tu sesión con Portero antes de consultar el Embudo comercial.</p>' +
+        '</div></div>';
       return;
     }
 
     if (!authState.canOpenMarketing) {
-      hostEl.innerHTML = '<div class="ep-studio" data-ep-theme="' + esc(state.theme) + '"><div class="ep-phone"><div class="ep-state-box"><i class="ti ti-shield-lock"></i><h3>Sin permiso</h3><p>Embudo comercial no está incluida en los permisos de esta cuenta.</p></div></div></div>';
+      hostEl.innerHTML =
+        '<div class="ep-shell"><div class="ep-gate-card">' +
+          '<i class="ti ti-shield-lock"></i>' +
+          '<h3>Sin permiso</h3>' +
+          '<p>Embudo comercial no está incluido en los permisos de esta cuenta.</p>' +
+        '</div></div>';
       return;
     }
 
-    var stack = buildStack();
-    var totalSegs = stack.length ? (state.dismissedStepsCount + stack.length) : 3;
-    var activeIdx = stack.length ? Math.min(totalSegs - 1, state.dismissedStepsCount) : totalSegs;
-    var segsHtml = '';
-    for (var i = 0; i < totalSegs; i++) {
-      var cls = 'ep-seg';
-      if (!stack.length || i < activeIdx) cls += ' done';
-      else if (i === activeIdx) cls += ' active';
-      segsHtml += '<div class="' + cls + '"></div>';
-    }
+    var isLoading = state.loadingDia || state.loadingExp;
+    var activeItem = getActiveItem();
+    var hasItems = getAllItems().length > 0;
 
-    var stepLabel = !stack.length
-      ? ('Día completo · ' + state.colaListas.length + ' en cola')
-      : (Math.min(totalSegs, state.dismissedStepsCount + 1) + ' de ' + totalSegs + ' hoy');
-    var showGridToggle = stack.length && stack[0].kind === 'approve' && state.porAprobar.length > 0;
-
-    var mainHtml = '';
-    if (state.loading && !state.porAprobar.length && !state.colaListas.length && !state.marketingSummary) {
-      mainHtml = '<div class="ep-state-box"><i class="ti ti-loader-2 spin"></i><h3>Cargando tu pila…</h3><p>Consultando Sala de Edición, cola lista y métricas en línea.</p></div>';
-    } else if (!stack.length) {
-      mainHtml = renderVictoryStage();
-    } else if (stack[0].kind === 'approve') {
-      mainHtml = renderApproveStage(getActivePiece());
-    } else if (stack[0].kind === 'publish') {
-      mainHtml = renderPublishStage(stack[0].piece);
+    var statusPill = '';
+    if (isLoading) {
+      statusPill = '<span class="ep-status-pill loading"><i class="ti ti-loader-2 spin"></i> Actualizando Sala…</span>';
+    } else if (state.expStatus === 'error') {
+      statusPill = '<button class="ep-status-pill warn" type="button" id="epRetryBtn"><i class="ti ti-cloud-off"></i> Sala sin respuesta · Reintentar</button>';
+    } else if (state.usingBackup) {
+      statusPill = '<button class="ep-status-pill warn" type="button" id="epRetryBtn"><i class="ti ti-history"></i> Respaldo · Reintentar Sala</button>';
     } else {
-      mainHtml = renderPppStage();
+      statusPill = '<span class="ep-status-pill ok"><i class="ti ti-circle-check"></i> Sala en línea</span>';
     }
 
-    var prevSheetHidden = !state.sheetMode;
+    var mainColHtml = '';
+    if (!hasItems && state.expStatus === 'error') {
+      mainColHtml =
+        '<div class="ep-empty-card">' +
+          '<i class="ti ti-cloud-off"></i>' +
+          '<h3>La Sala no contestó a tiempo</h3>' +
+          '<p>Cuando Apps Script tarda en despertar no inventamos un cero ni borramos tu cola. Reintenta aquí o abre la Sala completa abajo.</p>' +
+          '<div class="ep-inline-actions">' +
+            '<button class="ep-btn ep-btn-ink" type="button" id="epEmptyRetryBtn"><i class="ti ti-refresh"></i> Reintentar ahora</button>' +
+            '<button class="ep-btn ep-btn-outline" type="button" id="epEmptySalaBtn">Abrir Sala completa ↗</button>' +
+          '</div>' +
+        '</div>';
+    } else if (!hasItems && isLoading) {
+      mainColHtml =
+        '<div class="ep-empty-card">' +
+          '<i class="ti ti-loader-2 spin"></i>' +
+          '<h3>Cargando tus publicaciones…</h3>' +
+          '<p>Consultando Sala de Edición, catálogo de imágenes y métricas reales.</p>' +
+        '</div>';
+    } else if (!activeItem) {
+      mainColHtml =
+        '<div class="ep-empty-card">' +
+          '<i class="ti ti-check"></i>' +
+          '<h3>Todo al día</h3>' +
+          '<p>No hay borradores pendientes ni piezas por lanzar en este momento.</p>' +
+        '</div>';
+    } else if (state.viewMode === 'grid') {
+      mainColHtml = renderGridCol();
+    } else {
+      mainColHtml = renderFocusCard(activeItem);
+    }
+
     hostEl.innerHTML =
-      '<div class="ep-studio" data-ep-theme="' + esc(state.theme) + '">' +
-        '<div class="ep-phone" id="epPhone">' +
-          '<div class="ep-header" role="banner">' +
-            '<div class="ep-stories-bar">' + segsHtml + '</div>' +
-            '<div class="ep-top-meta">' +
-              '<div class="ep-top-left">' +
-                '<span class="ep-step-label ep-tnum">' + esc(stepLabel) + '</span>' +
-                (showGridToggle
-                  ? '<button class="ep-icon-mini ' + (state.gridMode ? 'active' : '') + '" id="epGridBtn" type="button" aria-label="Alternar cuadrícula" title="Alternar 1 a la vez / cuadrícula"><i class="ti ti-' + (state.gridMode ? 'square' : 'layout-grid') + '"></i></button>'
-                  : '') +
-              '</div>' +
-              '<div class="ep-top-right">' +
-                '<button class="ep-streak-pill ep-tnum" id="epRachaBtn" type="button" title="Metas y detección automática PPP"><i class="ti ti-flame"></i><span>' + esc(state.colaListas.length + ' listas') + '</span></button>' +
-                '<button class="ep-icon-mini" id="epSettingsBtn" type="button" aria-label="Ajustes y vistas clásicas" title="Ajustes y vistas clásicas"><i class="ti ti-settings"></i></button>' +
-              '</div>' +
+      '<div class="ep-shell">' +
+        '<div class="ep-head">' +
+          '<div>' +
+            '<p class="eyebrow">Embudo comercial</p>' +
+            '<h2>Publicaciones y demanda</h2>' +
+          '</div>' +
+          '<div class="ep-head-controls">' +
+            statusPill +
+            '<div class="ep-mode-switch" role="group" aria-label="Vista de piezas">' +
+              '<button type="button" class="' + (state.viewMode === 'focus' ? 'on' : '') + '" id="epViewFocus">1 a la vez</button>' +
+              '<button type="button" class="' + (state.viewMode === 'grid' ? 'on' : '') + '" id="epViewGrid">Cuadrícula</button>' +
             '</div>' +
+            '<button class="icon-button" type="button" id="epRefreshBtn" title="Actualizar Sala y métricas" aria-label="Actualizar datos"' + (isLoading ? ' disabled' : '') + '><i class="ti ti-refresh' + (isLoading ? ' spin' : '') + '"></i></button>' +
           '</div>' +
+        '</div>' +
 
-          '<div class="ep-stage-main">' + mainHtml + '</div>' +
+        renderKpiStrip() +
 
-          '<div class="ep-toast" id="epToast" hidden role="status" aria-live="polite">' +
-            '<span id="epToastMsg">Listo</span>' +
-            '<button class="ep-toast-undo" id="epToastUndo" type="button" hidden>Deshacer</button>' +
-          '</div>' +
+        '<div class="ep-workspace">' +
+          '<div class="ep-main-col">' + mainColHtml + '</div>' +
+          renderSideCol() +
+        '</div>' +
 
-          '<div class="ep-sheet-backdrop" id="epSheetBackdrop" ' + (prevSheetHidden ? 'hidden' : '') + '>' +
-            '<section class="ep-sheet-panel" id="epSheetPanel" role="dialog" aria-modal="true" aria-labelledby="epSheetTitle">' +
-              '<div class="ep-sheet-handle" aria-hidden="true"></div>' +
-              '<div class="ep-sheet-head">' +
-                '<div><p class="ep-eyebrow" id="epSheetSub" style="margin:0;"></p><h3 class="ep-serif ep-sheet-title" id="epSheetTitle"></h3></div>' +
-                '<button class="ep-icon-mini" id="epSheetClose" type="button" aria-label="Cerrar"><i class="ti ti-x"></i></button>' +
-              '</div>' +
-              '<div class="ep-sheet-body" id="epSheetBody"></div>' +
-            '</section>' +
-          '</div>' +
+        '<div class="ep-toast" id="epToast" hidden role="status" aria-live="polite">' +
+          '<span id="epToastMsg">Listo</span>' +
+          '<button class="ep-toast-undo" id="epToastUndo" type="button" hidden>Deshacer</button>' +
+        '</div>' +
 
-          '<div class="ep-zoom" id="epZoomOverlay" hidden>' +
-            '<div class="ep-zoom-box">' +
-              '<button class="ep-zoom-close" id="epZoomClose" type="button" aria-label="Cerrar zoom"><i class="ti ti-x"></i></button>' +
-              '<img id="epZoomImg" src="" alt="Lámina ampliada">' +
-            '</div>' +
+        '<div class="ep-zoom" id="epZoomOverlay" hidden role="dialog" aria-modal="true" aria-label="Lámina ampliada">' +
+          '<div class="ep-zoom-box">' +
+            '<button class="ep-zoom-close" id="epZoomClose" type="button" aria-label="Cerrar imagen"><i class="ti ti-x"></i></button>' +
+            '<img id="epZoomImg" src="" alt="Lámina ampliada">' +
           '</div>' +
         '</div>' +
       '</div>';
 
     wireEvents();
-    if (!prevSheetHidden && state.sheetMode) {
-      openSheet(state.sheetMode, state.sheetPayload);
-    }
+  }
+
+  function stepActivePiece(delta) {
+    var list = getVisibleList();
+    if (!list.length) return;
+    var pos = list.findIndex(function (x) { return x.id === state.activeId; });
+    var next = pos + delta;
+    if (next < 0 || next >= list.length) return;
+    state.activeId = list[next].id;
+    state.slideIdx = 0;
+    state.inlineCambioId = null;
+    state.inlinePublishName = null;
+    render();
   }
 
   function wireEvents() {
     if (!hostEl) return;
     hostEl.querySelectorAll('img[data-ep-fallback]').forEach(function (img) {
       img.addEventListener('error', function () {
-        img.src = svgLamina({ motif: 'horizon', l1: img.alt || 'Yo Desarrollo', l2: 'Sala de Edición' });
+        img.src = svgLamina({ l1: img.alt || 'Yo Desarrollo', l2: 'Vista previa no disponible' });
       }, { once: true });
     });
 
-    if (q('epToastUndo')) q('epToastUndo').onclick = undoLast;
-    if (q('epGridBtn')) q('epGridBtn').onclick = function () { state.gridMode = !state.gridMode; render(); };
-    if (q('epRachaBtn')) q('epRachaBtn').onclick = function () { openSheet('racha'); };
-    if (q('epSettingsBtn')) q('epSettingsBtn').onclick = function () { openSheet('ajustes'); };
-    if (q('epOpenColaBtn')) q('epOpenColaBtn').onclick = function () { openSheet('cola'); };
-    if (q('epOpenColaBadge')) q('epOpenColaBadge').onclick = function () { openSheet('cola'); };
-    if (q('epOpenAutoDetail')) q('epOpenAutoDetail').onclick = function () { openSheet('racha'); };
-    if (q('epCloseDayBtn')) q('epCloseDayBtn').onclick = function () {
-      saveUndo(null);
-      state.pppClosedToday = true;
-      state.dismissedStepsCount += 1;
-      render();
-      showToast('¡Día ganado!', true);
+    if (q('epRefreshBtn')) q('epRefreshBtn').onclick = function () { loadLiveData(true); };
+    if (q('epRetryBtn')) q('epRetryBtn').onclick = function () { loadLiveData(true); };
+    if (q('epEmptyRetryBtn')) q('epEmptyRetryBtn').onclick = function () { loadLiveData(true); };
+    if (q('epEmptySalaBtn')) q('epEmptySalaBtn').onclick = function () {
+      if (typeof authState.onOpenClassic === 'function') authState.onOpenClassic('sala');
     };
-    if (q('epVicCola')) q('epVicCola').onclick = function () { openSheet('cola'); };
-    if (q('epVicRefresh')) q('epVicRefresh').onclick = function () { loadLiveData(true); };
-    if (q('epVicAuto')) q('epVicAuto').onclick = function () { openSheet('racha'); };
-    if (q('epVicRepeat')) q('epVicRepeat').onclick = function () {
-      var w = readTopWinners(state.embudoJson)[0];
-      openSheet('idea', w ? w.titulo : state.sparkText);
-    };
-    if (q('epVicClassic')) q('epVicClassic').onclick = function () {
+    if (q('epOpenMetricsBtn')) q('epOpenMetricsBtn').onclick = function () {
       if (typeof authState.onOpenClassic === 'function') authState.onOpenClassic('metricas');
     };
-    if (q('epSheetClose')) q('epSheetClose').onclick = closeSheet;
-    if (q('epSheetBackdrop')) q('epSheetBackdrop').onclick = function (e) { if (e.target === q('epSheetBackdrop')) closeSheet(); };
+    if (q('epViewFocus')) q('epViewFocus').onclick = function () { state.viewMode = 'focus'; render(); };
+    if (q('epViewGrid')) q('epViewGrid').onclick = function () { state.viewMode = 'grid'; render(); };
+    if (q('epToastUndo')) q('epToastUndo').onclick = undoLast;
+    if (q('epToggleMobQueue')) q('epToggleMobQueue').onclick = function () {
+      state.showAllQueueMobile = !state.showAllQueueMobile;
+      render();
+    };
     if (q('epZoomClose')) q('epZoomClose').onclick = function () { q('epZoomOverlay').hidden = true; };
-    if (q('epZoomOverlay')) q('epZoomOverlay').onclick = function (e) { if (e.target === q('epZoomOverlay')) q('epZoomOverlay').hidden = true; };
+    if (q('epZoomOverlay')) q('epZoomOverlay').onclick = function (e) {
+      if (e.target === q('epZoomOverlay')) q('epZoomOverlay').hidden = true;
+    };
 
-    attachSwipe();
-  }
-
-  function attachSwipe() {
-    var card = q('epSwipeCard');
-    if (!card) return;
-    var pid = card.getAttribute('data-piece-id');
-    var stampOk = q('epStampOk');
-    var stampNo = q('epStampNo');
-    var startX = 0, startY = 0, curX = 0, tracking = false, horizontal = false, moved = false;
-
-    card.addEventListener('pointerdown', function (e) {
-      if (e.target.closest('button')) return;
-      startX = e.clientX;
-      startY = e.clientY;
-      curX = 0;
-      tracking = true;
-      horizontal = false;
-      moved = false;
-    });
-
-    function onMove(e) {
-      if (!tracking || !q('epSwipeCard')) return;
-      var dx = e.clientX - startX;
-      var dy = e.clientY - startY;
-      if (!horizontal) {
-        if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy)) {
-          horizontal = true;
-          card.classList.add('dragging');
-        } else if (Math.abs(dy) > 16) {
-          tracking = false;
-          return;
-        }
-      }
-      if (!horizontal) return;
-      moved = true;
-      curX = dx;
-      card.style.transform = 'translateX(' + dx + 'px) rotate(' + (dx * 0.038).toFixed(2) + 'deg)';
-      if (stampOk) stampOk.style.opacity = dx > 18 ? String(Math.min(1, dx / 90)) : '0';
-      if (stampNo) stampNo.style.opacity = dx < -18 ? String(Math.min(1, -dx / 90)) : '0';
-    }
-
-    function onEnd() {
-      if (!tracking) return;
-      tracking = false;
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onEnd);
-      window.removeEventListener('pointercancel', onEnd);
-      if (!card.parentNode) return;
-      card.classList.remove('dragging');
-      if (horizontal && Math.abs(curX) > 88) {
-        var dir = curX > 0 ? 1 : -1;
-        card.style.transform = 'translateX(' + (dir * 420) + 'px) rotate(' + (dir * 16) + 'deg)';
-        card.style.opacity = '0';
-        setTimeout(function () {
-          if (dir > 0) approvePiece(pid);
-          else discardPiece(pid);
-        }, 160);
-      } else {
-        card.style.transform = '';
-        if (stampOk) stampOk.style.opacity = '0';
-        if (stampNo) stampNo.style.opacity = '0';
-        if (moved) {
-          card.dataset.justDragged = '1';
-          setTimeout(function () { delete card.dataset.justDragged; }, 80);
-        }
-      }
-    }
-
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onEnd);
-    window.addEventListener('pointercancel', onEnd);
-  }
-
-  // ── Bottom Sheets dentro de .ep-phone ──────────────────────────────────
-  function openSheet(mode, payload) {
-    state.sheetMode = mode;
-    state.sheetPayload = payload;
-    var sub = '', title = '', html = '';
-
-    if (mode === 'launch') {
-      var m = state.colaListas.find(function (x) { return x.nombre === payload; }) || state.colaListas[0];
-      if (!m) return;
-      sub = 'Publicar hoy · ' + state.colaListas.length + ' en cola';
-      title = m.titulo;
-      html =
-        '<div>' +
-          '<label style="display:block;font-size:12px;color:var(--ep-muted);margin-bottom:5px;">1. Texto de la publicación (editable)</label>' +
-          '<textarea id="epShCopy" class="ep-textarea" rows="4">' + esc(m.copy_texto) + '</textarea>' +
-          '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px;">' +
-            '<button class="ep-btn ep-btn-sm" type="button" id="epCopyIg"><i class="ti ti-brand-instagram"></i> Copiar IG</button>' +
-            '<button class="ep-btn ep-btn-sm" type="button" id="epCopyFb"><i class="ti ti-brand-facebook"></i> Copiar FB</button>' +
-          '</div>' +
-          '<button class="ep-btn ep-btn-soft ep-btn-sm ep-btn-full" style="margin-top:6px;" type="button" id="epCopyUtm"><i class="ti ti-link"></i> Copiar liga primer comentario</button>' +
-        '</div>' +
-        (m.drive_url ? '<a class="ep-btn ep-btn-full" href="' + esc(m.drive_url) + '" target="_blank" rel="noopener"><i class="ti ti-brand-google-drive"></i> 2. Abrir imágenes en Drive ↗</a>' : '') +
-        '<div><label style="display:block;font-size:11.5px;color:var(--ep-muted);margin-bottom:4px;">Liga del post publicado (opcional)</label><input id="epShPostUrl" class="ep-input" type="url" placeholder="https://www.instagram.com/p/..."></div>' +
-        '<button class="ep-btn ep-btn-success ep-btn-full" type="button" id="epShPublish"><i class="ti ti-check"></i> 3. Ya la publiqué</button>';
-      setTimeout(function () {
-        if (!q('epShCopy')) return;
-        q('epCopyIg').onclick = function (ev) {
-          var tail = m.copy_ig.indexOf(m.copy_texto) === 0 ? m.copy_ig.slice(m.copy_texto.length) : '';
-          copyClip(q('epShCopy').value.trim() + tail, ev.currentTarget, 'Copiado IG');
-        };
-        q('epCopyFb').onclick = function (ev) {
-          var tail = m.copy_fb.indexOf(m.copy_texto) === 0 ? m.copy_fb.slice(m.copy_texto.length) : '';
-          copyClip(q('epShCopy').value.trim() + tail, ev.currentTarget, 'Copiado FB');
-        };
-        q('epCopyUtm').onclick = function (ev) { copyClip(m.copy_comentario, ev.currentTarget, 'Liga copiada'); };
-        q('epShPublish').onclick = function () {
-          var postUrl = String((q('epShPostUrl') && q('epShPostUrl').value) || '').trim();
-          if (postUrl && !HTTP_URL_RE.test(postUrl)) {
-            showToast('La liga debe empezar con https://', false);
-            return;
-          }
-          publishQueuePiece(m.nombre, q('epShCopy').value, postUrl);
-        };
-      }, 0);
-    } else if (mode === 'idea') {
-      if (payload && typeof payload === 'string') {
-        state.sparkText = payload;
-        state.generatedAngles = buildAnglesFromSpark(state.sparkText);
-      }
-      sub = 'Grabar idea · 70% Ganador / 30% Experimento';
-      title = 'Nueva idea en 3 ángulos';
-      html =
-        '<div style="display:flex;gap:8px;min-width:0;align-items:center;">' +
-          '<button class="ep-mic-btn" type="button" id="epMicBtn" aria-label="Dictar por voz" title="Dictar por voz"><i class="ti ti-microphone"></i></button>' +
-          '<input id="epSparkIn" class="ep-input" style="flex:1;min-width:0;" type="text" value="' + esc(state.sparkText) + '" placeholder="Dicta o escribe una duda...">' +
-          '<button class="ep-btn ep-btn-gold" style="flex:none;" type="button" id="epSparkGo">Ver 3</button>' +
-        '</div>' +
-        '<div style="display:flex;gap:6px;flex-wrap:wrap;min-width:0;">' +
-          CHISPA_EJEMPLOS.slice(0, 2).map(function (c) {
-            return '<button type="button" class="ep-pill" style="border:1px solid var(--ep-line);cursor:pointer;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" data-ep-chip="' + esc(c) + '">' + esc(c.slice(0, 34)) + '…</button>';
-          }).join('') +
-        '</div>' +
-        '<div id="epAnglesWrap" style="display:grid;grid-template-columns:minmax(0,1fr);gap:8px;min-width:0;">' + renderAnglesHtml() + '</div>';
-      setTimeout(function () {
-        if (!q('epSparkGo')) return;
-        q('epSparkGo').onclick = function () {
-          state.sparkText = q('epSparkIn').value.trim() || state.sparkText;
-          state.generatedAngles = buildAnglesFromSpark(state.sparkText);
-          q('epAnglesWrap').innerHTML = renderAnglesHtml();
-        };
-        q('epMicBtn').onclick = triggerVoice;
-      }, 0);
-    } else if (mode === 'cola') {
-      sub = 'Listas en Sala de Edición · ' + state.colaListas.length + ' piezas';
-      title = 'Tu Cola programada';
-      html = state.colaListas.length
-        ? state.colaListas.map(function (m, idx) {
-            return '<button class="ep-cola-row" type="button" data-ep-launch="' + esc(m.nombre) + '">' +
-              '<div class="ep-cola-thumb"><img src="' + esc(m.visual) + '" alt=""></div>' +
-              '<div style="flex:1;min-width:0;overflow:hidden;">' +
-                '<strong style="display:block;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">#' + (idx + 1) + ' · ' + esc(m.titulo) + '</strong>' +
-                '<small style="display:block;color:var(--ep-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + esc(m.formato) + '</small>' +
-              '</div>' +
-              '<i class="ti ti-chevron-right" style="color:var(--ep-muted);flex:none;"></i>' +
-            '</button>';
-          }).join('')
-        : '<div class="ep-card-box">No hay piezas pendientes en tu cola ahora.</div>';
-    } else if (mode === 'racha') {
-      var mkt = state.marketingSummary;
-      var emb = state.embudoJson;
-      var winners = readTopWinners(emb);
-      sub = 'Auto · ' + (mkt && mkt.period ? mkt.period : 'Datos reales en línea');
-      title = 'Metas y Detección Automática PPP';
-      html =
-        '<div class="ep-card-box">' +
-          '<div style="display:flex;justify-content:space-between;font-size:13px;color:var(--ep-muted);"><span>Leads detectados</span><b class="ep-tnum" style="color:var(--ep-ink);">' + esc(mkt && mkt.leads != null ? String(mkt.leads) : '—') + '</b></div>' +
-          '<div style="display:flex;justify-content:space-between;font-size:13px;color:var(--ep-muted);"><span>Citas PPP</span><b class="ep-tnum" style="color:var(--ep-ink);">' + esc(mkt && mkt.appointments != null ? String(mkt.appointments) : '—') + '</b></div>' +
-          '<div style="display:flex;justify-content:space-between;font-size:13px;color:var(--ep-muted);"><span>Cierres PPP</span><b class="ep-tnum" style="color:var(--ep-ink);">' + esc(mkt && mkt.clients != null ? String(mkt.clients) : '—') + '</b></div>' +
-        '</div>' +
-        '<div class="ep-card-box">' +
-          '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;"><span class="ep-eyebrow">Medición automática (0 captura manual)</span><span class="ep-pill ok">En línea</span></div>' +
-          '<div style="font-size:13px;line-height:1.45;"><b>Citas PPP:</b> se alimentan de Google Calendar, reuniones tenidas y resúmenes de grabación.</div>' +
-          '<div style="font-size:13px;line-height:1.45;padding-top:8px;border-top:1px solid var(--ep-line);"><b>Cierres PPP:</b> se concilian en segundo plano con facturas, pagos, flujo de cobros y correos.</div>' +
-        '</div>' +
-        '<div class="ep-card-box">' +
-          '<span class="ep-eyebrow">Lo que sí funcionó · Repite</span>' +
-          (winners.length
-            ? winners.map(function (w) {
-                return '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:6px;border-top:1px solid var(--ep-line);min-width:0;">' +
-                  '<div style="min-width:0;flex:1;"><strong style="display:block;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + esc(w.titulo) + '</strong><small style="color:var(--ep-muted);">' + esc(w.formato) + (w.er != null ? (' · ' + w.er + '% ER') : '') + (w.alcance != null ? (' · ' + w.alcance + ' alc.') : '') + '</small></div>' +
-                  '<button class="ep-btn ep-btn-sm" style="flex:none;" type="button" data-ep-repeat="' + esc(w.titulo) + '">Repetir ↻</button>' +
-                '</div>';
-              }).join('')
-            : '<small style="color:var(--ep-muted);">Cargando historial de publicaciones ganadoras…</small>') +
-        '</div>';
-    } else if (mode === 'cambio') {
-      var pc = state.porAprobar.find(function (x) { return x.id === payload; });
-      if (!pc) return;
-      sub = 'Mandar ajuste a taller';
-      title = pc.titulo;
-      html =
-        '<textarea id="epShCambioNote" class="ep-textarea" rows="3" placeholder="Una línea basta: ej. Cambia la L2 por un ejemplo numérico…"></textarea>' +
-        '<button class="ep-btn ep-btn-gold ep-btn-full" type="button" id="epShCambioSend">Enviar cambio a Sala</button>';
-      setTimeout(function () {
-        if (!q('epShCambioSend')) return;
-        q('epShCambioSend').onclick = function () { sendChangeNote(pc.id, q('epShCambioNote').value.trim()); };
-        q('epShCambioNote').focus();
-      }, 0);
-    } else if (mode === 'sayri') {
-      var ps = state.porAprobar.find(function (x) { return x.id === payload; });
-      if (!ps) return;
-      sub = 'Consejo · Sala de Edición';
-      title = 'Nota editorial';
-      html = '<div class="ep-card-box" style="border-color:var(--ep-gold);">' + esc(ps.nota_sayri) + '</div>';
-    } else if (mode === 'ajustes') {
-      sub = 'Pila Diaria y vistas clásicas';
-      title = 'Ajustes del Embudo';
-      html =
-        '<div class="ep-card-box">' +
-          '<div style="display:flex;justify-content:space-between;align-items:center;"><span>Tema editorial oscuro</span><button class="ep-switch" type="button" role="switch" aria-checked="' + (state.theme === 'dark') + '" id="epDarkToggle"></button></div>' +
-          '<button class="ep-btn ep-btn-sm ep-btn-full" type="button" id="epForceRefresh"><i class="ti ti-refresh"></i> Actualizar datos en vivo ahora</button>' +
-        '</div>' +
-        '<div class="ep-card-box">' +
-          '<span class="ep-eyebrow">Vistas clásicas completas</span>' +
-          '<button class="ep-btn ep-btn-sm ep-btn-full" type="button" data-ep-classic="sala"><i class="ti ti-photo-edit"></i> Abrir Sala clásica</button>' +
-          '<button class="ep-btn ep-btn-sm ep-btn-full" type="button" data-ep-classic="metricas"><i class="ti ti-chart-funnel"></i> Abrir Métricas completas</button>' +
-          '<button class="ep-btn ep-btn-sm ep-btn-full" type="button" data-ep-classic="ppp"><i class="ti ti-map-2"></i> Ver Plan de Potencial</button>' +
-        '</div>';
-      setTimeout(function () {
-        if (q('epDarkToggle')) q('epDarkToggle').onclick = function () {
-          state.theme = state.theme === 'dark' ? 'light' : 'dark';
-          try { localStorage.setItem(THEME_KEY, state.theme); } catch (_e) {}
+    var copyTa = q('epCopyText');
+    if (copyTa) {
+      copyTa.addEventListener('input', function () {
+        var owner = copyTa.getAttribute('data-ep-copy-owner');
+        if (owner) state.draftCopies[owner] = copyTa.value;
+      });
+      copyTa.addEventListener('blur', function () {
+        if (state.deferredRender && !hasPendingEdit()) {
+          state.deferredRender = false;
           render();
-        };
-        if (q('epForceRefresh')) q('epForceRefresh').onclick = function () {
-          closeSheet();
-          loadLiveData(true);
-        };
-      }, 0);
-    }
-
-    q('epSheetSub').textContent = sub;
-    q('epSheetTitle').textContent = title;
-    q('epSheetBody').innerHTML = html;
-    q('epSheetPanel').scrollTop = 0;
-    q('epSheetBackdrop').hidden = false;
-  }
-
-  function renderAnglesHtml() {
-    return state.generatedAngles.map(function (ang, i) {
-      return '<div class="ep-card-box" style="padding:11px 12px;gap:6px;">' +
-        '<div style="display:flex;justify-content:space-between;gap:8px;font-size:11px;">' +
-          '<span class="ep-pill ' + (ang.categoria === 'experimento' ? 'warn' : 'gold') + '">' + esc(ang.badge) + '</span>' +
-          '<span style="color:var(--ep-muted);">' + esc(ang.formato) + '</span>' +
-        '</div>' +
-        '<strong style="font-size:13.5px;">' + esc(ang.titulo) + '</strong>' +
-        '<button class="ep-btn ep-btn-gold ep-btn-sm ep-btn-full" type="button" data-ep-pick="' + i + '">Elegir esta →</button>' +
-      '</div>';
-    }).join('');
-  }
-
-  function triggerVoice() {
-    var btn = q('epMicBtn'), inp = q('epSparkIn');
-    if (!btn || !inp) return;
-    var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) {
-      inp.focus();
-      showToast('Escribe tu idea en el campo de texto', false);
-      return;
-    }
-    try {
-      var rec = new SR();
-      rec.lang = 'es-MX';
-      rec.interimResults = false;
-      btn.classList.add('recording');
-      rec.onresult = function (ev) {
-        var txt = (ev.results && ev.results[0] && ev.results[0][0] && ev.results[0][0].transcript) || '';
-        if (txt) {
-          inp.value = txt;
-          state.sparkText = txt;
-          state.generatedAngles = buildAnglesFromSpark(txt);
-          q('epAnglesWrap').innerHTML = renderAnglesHtml();
         }
-      };
-      rec.onerror = rec.onend = function () { btn.classList.remove('recording'); };
-      rec.start();
-    } catch (_e) {
-      inp.focus();
+      });
     }
-  }
 
-  function closeSheet() {
-    state.sheetMode = null;
-    if (q('epSheetBackdrop')) q('epSheetBackdrop').hidden = true;
+    if (q('epCopyIg')) q('epCopyIg').onclick = function (ev) {
+      var item = getActiveItem();
+      if (!item || item.kind !== 'queue') return;
+      var txt = q('epCopyText') ? q('epCopyText').value.trim() : item.copy_texto;
+      var tail = item.copy_ig.indexOf(item.copy_texto) === 0 ? item.copy_ig.slice(item.copy_texto.length) : '';
+      copyClip(txt + tail, ev.currentTarget, 'Copiado IG');
+    };
+    if (q('epCopyFb')) q('epCopyFb').onclick = function (ev) {
+      var item = getActiveItem();
+      if (!item || item.kind !== 'queue') return;
+      var txt = q('epCopyText') ? q('epCopyText').value.trim() : item.copy_texto;
+      var tail = item.copy_fb.indexOf(item.copy_texto) === 0 ? item.copy_fb.slice(item.copy_texto.length) : '';
+      copyClip(txt + tail, ev.currentTarget, 'Copiado FB');
+    };
+    if (q('epCopyUtm')) q('epCopyUtm').onclick = function (ev) {
+      var item = getActiveItem();
+      if (!item || item.kind !== 'queue') return;
+      copyClip(item.copy_comentario, ev.currentTarget, 'Liga copiada');
+    };
+
+    if (q('epCancelCambio')) q('epCancelCambio').onclick = function () { state.inlineCambioId = null; render(); };
+    if (q('epCancelPublish')) q('epCancelPublish').onclick = function () { state.inlinePublishName = null; render(); };
   }
 
   // Delegación global de clics dentro de #seccionEmbudo
   document.addEventListener('click', function (e) {
     if (!hostEl || !hostEl.contains(e.target)) return;
     var t;
+
+    if ((t = e.target.closest('[data-ep-filter]'))) {
+      var k = t.getAttribute('data-ep-filter');
+      state.activeKind = k === 'queue' ? 'queue' : 'approve';
+      var list = getVisibleList();
+      if (list[0]) {
+        state.activeId = list[0].id;
+        state.slideIdx = 0;
+      }
+      render();
+      return;
+    }
+
     if ((t = e.target.closest('[data-ep-focus]'))) {
-      state.activePieceId = t.getAttribute('data-ep-focus');
+      state.activeId = t.getAttribute('data-ep-focus');
       state.slideIdx = 0;
-      state.gridMode = false;
+      state.viewMode = 'focus';
+      state.inlineCambioId = null;
+      state.inlinePublishName = null;
       render();
+      var focusCard = hostEl.querySelector('.ep-focus-card');
+      if (focusCard && typeof focusCard.scrollIntoView === 'function' && window.innerWidth < 960) {
+        focusCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
       return;
     }
+
+    if ((t = e.target.closest('[data-ep-step-piece]'))) {
+      stepActivePiece(Number(t.getAttribute('data-ep-step-piece')) || 0);
+      return;
+    }
+
     if ((t = e.target.closest('[data-ep-delta]'))) {
-      var p = getActivePiece();
-      if (!p) return;
-      state.slideIdx = Math.max(0, Math.min(p.laminas.length - 1, state.slideIdx + Number(t.getAttribute('data-ep-delta'))));
+      var item = getActiveItem();
+      if (!item || !item.laminas) return;
+      state.slideIdx = Math.max(0, Math.min(item.laminas.length - 1, state.slideIdx + Number(t.getAttribute('data-ep-delta'))));
       render();
       return;
     }
+
     if ((t = e.target.closest('[data-ep-slide]'))) {
       state.slideIdx = Number(t.getAttribute('data-ep-slide')) || 0;
       render();
       return;
     }
+
     if ((t = e.target.closest('[data-ep-zoom]'))) {
-      var card = q('epSwipeCard');
-      if (card && card.dataset.justDragged) return;
-      q('epZoomImg').src = t.getAttribute('data-ep-zoom');
-      q('epZoomOverlay').hidden = false;
+      if (q('epZoomImg') && q('epZoomOverlay')) {
+        q('epZoomImg').src = t.getAttribute('data-ep-zoom');
+        q('epZoomOverlay').hidden = false;
+      }
       return;
     }
-    if ((t = e.target.closest('[data-ep-approve]'))) { approvePiece(t.getAttribute('data-ep-approve')); return; }
-    if ((t = e.target.closest('[data-ep-discard]'))) { discardPiece(t.getAttribute('data-ep-discard')); return; }
-    if ((t = e.target.closest('[data-ep-cambio]'))) { openSheet('cambio', t.getAttribute('data-ep-cambio')); return; }
-    if ((t = e.target.closest('[data-ep-sayri]'))) { openSheet('sayri', t.getAttribute('data-ep-sayri')); return; }
-    if ((t = e.target.closest('[data-ep-launch]'))) { openSheet('launch', t.getAttribute('data-ep-launch')); return; }
-    if ((t = e.target.closest('[data-ep-idea]'))) { openSheet('idea'); return; }
-    if ((t = e.target.closest('[data-ep-repeat]'))) { openSheet('idea', t.getAttribute('data-ep-repeat')); return; }
-    if ((t = e.target.closest('[data-ep-chip]'))) {
-      var v = t.getAttribute('data-ep-chip');
-      state.sparkText = v;
-      if (q('epSparkIn')) q('epSparkIn').value = v;
-      state.generatedAngles = buildAnglesFromSpark(v);
-      if (q('epAnglesWrap')) q('epAnglesWrap').innerHTML = renderAnglesHtml();
+
+    if ((t = e.target.closest('[data-ep-approve]'))) {
+      approvePiece(t.getAttribute('data-ep-approve'));
       return;
     }
-    if ((t = e.target.closest('[data-ep-pick]'))) { pickIdeaAngle(Number(t.getAttribute('data-ep-pick'))); return; }
-    if ((t = e.target.closest('[data-ep-classic]'))) {
-      var view = t.getAttribute('data-ep-classic');
-      closeSheet();
-      if (typeof authState.onOpenClassic === 'function') authState.onOpenClassic(view);
+
+    if ((t = e.target.closest('[data-ep-discard]'))) {
+      discardPiece(t.getAttribute('data-ep-discard'));
       return;
+    }
+
+    if ((t = e.target.closest('[data-ep-toggle-cambio]'))) {
+      var cid = t.getAttribute('data-ep-toggle-cambio');
+      state.inlineCambioId = state.inlineCambioId === cid ? null : cid;
+      render();
+      if (state.inlineCambioId && q('epCambioNote')) q('epCambioNote').focus();
+      return;
+    }
+
+    if ((t = e.target.closest('[data-ep-send-cambio]'))) {
+      var noteVal = q('epCambioNote') ? q('epCambioNote').value : '';
+      sendChangeNote(t.getAttribute('data-ep-send-cambio'), noteVal);
+      return;
+    }
+
+    if ((t = e.target.closest('[data-ep-toggle-publish]'))) {
+      var pname = t.getAttribute('data-ep-toggle-publish');
+      state.inlinePublishName = state.inlinePublishName === pname ? null : pname;
+      render();
+      if (state.inlinePublishName && q('epPostUrl')) q('epPostUrl').focus();
+      return;
+    }
+
+    if ((t = e.target.closest('[data-ep-confirm-publish]'))) {
+      var pubName = t.getAttribute('data-ep-confirm-publish');
+      var postUrl = String((q('epPostUrl') && q('epPostUrl').value) || '').trim();
+      if (postUrl && !HTTP_URL_RE.test(postUrl)) {
+        showToast('La liga debe empezar con https://', false);
+        return;
+      }
+      var finalCopy = q('epCopyText') ? q('epCopyText').value : (state.draftCopies[pubName] || '');
+      publishQueuePiece(pubName, finalCopy, postUrl);
+      return;
+    }
+
+    if ((t = e.target.closest('[data-ep-book]'))) {
+      var spec = t.getAttribute('data-ep-book') || '';
+      var sep = spec.lastIndexOf(':');
+      if (sep > 0) {
+        markQueuePiece(spec.slice(0, sep), spec.slice(sep + 1));
+      }
+      return;
+    }
+  });
+
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && q('epZoomOverlay') && !q('epZoomOverlay').hidden) {
+      q('epZoomOverlay').hidden = true;
     }
   });
 
@@ -1505,23 +1792,25 @@
     var prevReady = authState.profileReady && authState.canOpenMarketing;
     var prevToken = authState.token;
     authState.token = String(nextAuth.token || '');
+    authState.altToken = String(nextAuth.altToken || '');
     authState.role = String(nextAuth.role || 'vista');
     authState.profileReady = !!nextAuth.profileReady;
     authState.canOpenMarketing = !!nextAuth.canOpenMarketing;
     authState.salaGas = String(nextAuth.salaGas || authState.salaGas || '');
     if (typeof nextAuth.onOpenClassic === 'function') authState.onOpenClassic = nextAuth.onOpenClassic;
+    if (typeof nextAuth.onListasUpdated === 'function') authState.onListasUpdated = nextAuth.onListasUpdated;
     if (nextAuth.marketingSummary) state.marketingSummary = nextAuth.marketingSummary;
 
     if (!authState.profileReady || !authState.canOpenMarketing || !authState.token) {
       if (prevReady) purge();
-      else if (state.mounted) render();
+      else safeReRender();
       return;
     }
 
     if (prevToken !== authState.token || !prevReady) {
       if (state.mounted) loadLiveData(false);
-    } else if (state.mounted) {
-      render();
+    } else {
+      safeReRender();
     }
   }
 
@@ -1529,7 +1818,7 @@
     hostEl = el || hostEl;
     state.mounted = true;
     applyAuth(initialAuth || authState);
-    if (authState.profileReady && authState.canOpenMarketing && authState.token && !state.loading && !state.porAprobar.length && !state.colaListas.length) {
+    if (authState.profileReady && authState.canOpenMarketing && authState.token && !state.loadingDia && !state.loadingExp && !state.porAprobar.length && !state.colaListas.length) {
       loadLiveData(false);
     } else {
       render();
@@ -1538,7 +1827,6 @@
 
   function unmount() {
     state.mounted = false;
-    state.sheetMode = null;
   }
 
   function updateAuth(nextAuth) {
@@ -1548,7 +1836,7 @@
   function setMarketing(summary) {
     if (!summary || typeof summary !== 'object') return;
     state.marketingSummary = summary;
-    if (state.mounted) render();
+    safeReRender();
   }
 
   root.YodEmbudoPila = Object.freeze({
