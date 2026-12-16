@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "revision": "2026-11-23.arbol-ppp.2",
-  "checked_at": "2026-11-23",
+  "revision": "2026-12-15.embudo-pila.1",
+  "checked_at": "2026-12-15",
   "priorities": [
     "vender_mas",
     "margen_y_control",
@@ -17225,6 +17225,31 @@
         "Portero, códigos, roles, precios y menú de YOD OS sin cambios.",
         "Datos reales de proyectos y llaves fuera de repositorios públicos."
       ]
+    },
+    {
+      "id": "CHG-EMBUDO-PILA-20261215",
+      "components": [
+        "SYS-YOD-OS",
+        "SYS-MARKETING",
+        "SYS-SALA",
+        "GAS-PORTERO",
+        "SYS-DESPACHO"
+      ],
+      "proposal": "Integrar Concepto 1 (Pila Diaria · 1 Gesto) dentro de la sección #/embudo de YOD OS con lectura y escritura reales contra Sala de Edición y métricas automáticas PPP, conservando intactos el menú lateral, permisos, El Despacho y las puertas clásicas colapsables.",
+      "approval": "Autorizado por Dirección el 15-dic-2026 cambiando únicamente Embudo comercial y con detección automática de citas/cierres sin captura manual.",
+      "status": "verificado",
+      "tests": [
+        "node --test tests/*.cjs",
+        "node verify-os.cjs && node verify-portal.cjs && node verify-accesos.cjs && node verify-obra-app.cjs",
+        "node scripts/versiones.cjs --check && node scripts/arquitectura.cjs --check",
+        "Chrome headless (390x844 y 1280x800) sobre os/#/embudo"
+      ],
+      "deployment": "Despliegue en frontend de YOD OS por Pull Request a main (Pages). No modifica Scripts de Apps Script, Sala de Edición ni otros módulos del portal.",
+      "invariants": [
+        "Sólo cambia #seccionEmbudo y su enrutamiento directo en os/app.js.",
+        "Fail-closed ante falta de sesión o permiso SYS-MARKETING; caché purgada al cerrar sesión.",
+        "Cero captura manual de citas o cierres PPP y cero exposición de saldo de Flujo o MOAC."
+      ]
     }
   ],
   "data_contracts": [
@@ -22821,6 +22846,33 @@
         "SYS-POTENCIALES",
         "GAS-PPP2",
         "SHEET-PPP-MAESTRO"
+      ]
+    },
+    {
+      "repo": "yodesarrollomx/yod-portal",
+      "prefix": "os/embudo-pila.css",
+      "components": [
+        "SYS-YOD-OS",
+        "SYS-MARKETING",
+        "SYS-SALA"
+      ]
+    },
+    {
+      "repo": "yodesarrollomx/yod-portal",
+      "prefix": "os/embudo-pila.js",
+      "components": [
+        "SYS-YOD-OS",
+        "SYS-MARKETING",
+        "SYS-SALA"
+      ]
+    },
+    {
+      "repo": "yodesarrollomx/yod-portal",
+      "prefix": "tests/embudo-pila.test.cjs",
+      "components": [
+        "SYS-YOD-OS",
+        "SYS-MARKETING",
+        "SYS-SALA"
       ]
     }
   ],

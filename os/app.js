@@ -376,13 +376,13 @@
   // Etiqueta del tablero embebido (caché de 10 min de Pages). No se edita aquí: la escribe
   // node scripts/versiones.cjs --aplicar desde os/versiones.json, igual que todos los ?v=.
   var TABLERO_V='20261117-jarvis-native1';
-  var state={modules:[],rawRows:[],role:'vista',boards:'',profileReady:false,loading:false,opsScope:'mias',allTasks:[],sesionEpoch:0,sessionToken:'',identityRequest:0,pulseCache:{},opsCache:null,verifiedAt:0};
+  var state={modules:[],rawRows:[],role:'vista',boards:'',profileReady:false,loading:false,opsScope:'mias',allTasks:[],sesionEpoch:0,sessionToken:'',identityRequest:0,pulseCache:{},opsCache:null,marketingSummary:null,verifiedAt:0};
   var $=function(id){return document.getElementById(id);};
   // ¿hay clave guardada? distingue «sin sesión» de «sesión validándose»
   function hayToken(){try{return !!localStorage.getItem(TOKEN_KEY);}catch(_e){return false;}}
   // Higiene de sesión en equipos compartidos: purga los datos sensibles cacheados
   // (la lista de tareas de todos los responsables) y, al cerrar sesión, el token del Portero.
-  var SENSITIVE_CACHES=['aurum-cache-v5','yod_ops_me','yod_pulse_v1','yod_portal_cat_v1','codeyod-cache-v1'];
+  var SENSITIVE_CACHES=['aurum-cache-v5','yod_ops_me','yod_pulse_v1','yod_portal_cat_v1','codeyod-cache-v1','yod_embudo_pila_cache_v1'];
   // Las llaves de la Sala SOLO se borran al cerrar sesión a propósito: un rechazo pasajero del
   // Portero no debe tirar la llave propia de la Sala ni la cola de decisiones sin subir.
   var LLAVES_SALA=['sala_clave','sala_gas','sala_rol','sala_resumen_v1','sala_salida_local_v1','sala_salida_plan_v1'];   // 9-nov: también lo que la Sala guarda de su montón
@@ -392,9 +392,10 @@
   function rechazoAcceso(error){return ['liga','clave','expirado','revocado','sin_sesion','sin_acceso','sin acceso','denegado','no autorizado','unauthorized','forbidden','http 401','http 403'].includes(String(error&&error.message||error||'').trim().toLowerCase());}
   function mismaSesion(token,ep){return state.profileReady&&state.sessionToken===token&&tokenActual()===token&&state.sesionEpoch===ep;}
   function purgarDatosSensibles(){
-    state.sesionEpoch++;state.pulseCache={};state.opsCache=null;state.allTasks=[];
+    state.sesionEpoch++;state.pulseCache={};state.opsCache=null;state.marketingSummary=null;state.allTasks=[];
     if(state.loadPlan)state.loadPlan.revoke();
     if(window.cerrarDespachoPrivado)window.cerrarDespachoPrivado();
+    if(window.YodEmbudoPila&&window.YodEmbudoPila.purge)window.YodEmbudoPila.purge();
     SENSITIVE_CACHES.forEach(function(k){try{localStorage.removeItem(k);}catch(_e){}});
     try{sessionStorage.removeItem('yod_id_v1');}catch(_e){}
   }
@@ -459,9 +460,9 @@
   // se abre en pestana nueva: si no, el clic reemplaza YOD OS y se pierde el menu.
   function esPropio(u){return /^#\//.test(String(u||''))||/^https:\/\/(yodesarrollomx\.github\.io|tableros\.yodesarrollo\.mx|alexpueblag\.github\.io|aurumarquitectos\.github\.io)\//.test(String(u||''));}
   function hrefDe(url){
-    // el embudo se abre DENTRO del OS: su enlace es la propia ruta de la mascara
+    // el embudo se abre DENTRO del OS en su cabina nativa (#/embudo)
     if(window.PortalCore.safeUrl(url,'SYS-DESPACHO'))return '#/despacho';
-    return esEmbudo(url) ? '#/embudo/'+vistaDe(url) : url;
+    return esEmbudo(url) ? '#/embudo' : url;
   }  function moduleNode(row){
     var url=hrefDe(window.PortalCore.resolveUrl(row));if(!url)return null;
     // Control Maestro gobierna la disponibilidad: si el estado no es Activo, la tarjeta
@@ -783,6 +784,17 @@
       if(!silencioso) history.replaceState({},'','#/embudo');
       pintarSeccionEmbudo();
     }
+    function embudoAuth(){
+      var sg=SALA_GAS;try{sg=localStorage.getItem('sala_gas')||SALA_GAS;}catch(_e){}
+      return {token:tokenActual(),role:state.role,profileReady:state.profileReady,canOpenMarketing:mkOK(),salaGas:sg,marketingSummary:state.marketingSummary,onOpenClassic:function(v){if(window.abrirEmbudo)window.abrirEmbudo(v);}};
+    }
+    function syncEmbudoPila(){
+      var ep=window.YodEmbudoPila,mountEl=document.getElementById('embudoPilaMount');
+      if(!ep||!mountEl)return;
+      var en=/^#\/embudo(\/|$)/.test(location.hash||'');
+      if(en&&!rutaDe())ep.mount(mountEl,embudoAuth());
+      else{ep.updateAuth(embudoAuth());if(!en)ep.unmount();}
+    }
     // el candado de Métricas se aplica también cuando la identidad llega tarde
     window.revisarPuertaEmbudo=function(){
       if(!state.profileReady&&mask.classList.contains('open')){cerrar(true);}
@@ -793,8 +805,9 @@
       // si se llegó por la ruta #/embudo/… y la máscara no quedó abierta, se abre ya
       var rv=rutaDe(); if(state.profileReady&&rv&&!mask.classList.contains('open'))window.abrirEmbudo(rv,true);
       mkPrev=ok;
+      syncEmbudoPila();
     };
-    // la sección del embudo: tarjeta clara con las tres puertas, como las decisiones del día
+    // la sección del embudo: Pila Diaria arriba + puertas clásicas colapsables
     function pintarSeccionEmbudo(){
       var host=document.getElementById('seccionEmbudo'); if(!host) return;
       var enEmbudo=/^#\/embudo(\/|$)/.test(location.hash||'');
@@ -813,6 +826,7 @@
       });
       if(enEmbudo) window.scrollTo(0,0);
       pintarSalaListas();
+      syncEmbudoPila();
       if(window.revisarPuertaDespacho)window.revisarPuertaDespacho();
     }
     window.pintarSeccionEmbudo=pintarSeccionEmbudo;
@@ -838,12 +852,12 @@
     var pendiente=null;
     function baja(e){var a=e.target.closest('a[href]');if(a)pendiente=a.href;}
     function sube(e){if(!pendiente)return;var h=pendiente;pendiente=null;e.preventDefault();
-      if(esEmbudo(h)&&window.abrirEmbudo){window.abrirEmbudo(vistaDe(h));return;}
+      if(esEmbudo(h)){location.hash='#/embudo';return;}
       location.assign(h);}
     box.addEventListener('pointerdown',baja);box.addEventListener('mousedown',baja);box.addEventListener('touchstart',baja,{passive:true});
     box.addEventListener('pointerup',sube);box.addEventListener('mouseup',sube);
     box.addEventListener('click',function(e){var a=e.target.closest('a[href]');if(!a)return;e.preventDefault();
-      if(esEmbudo(a.href)&&window.abrirEmbudo){window.abrirEmbudo(vistaDe(a.href));return;}
+      if(esEmbudo(a.href)){location.hash='#/embudo';return;}
       if(!pendiente)location.assign(a.href);});
   })();
   function renderSidebarModules(){
@@ -1311,7 +1325,7 @@
   function sinSaldo(result){return !!(result&&result.data)&&!(result.data.saldo&&result.data.saldo.monto!=null&&result.data.saldo.monto!=='');}
   function renderFinance(result){var card=$('finance-card'),panel=$('finance-panel'),s=result.summary,vacio=sinSaldo(result);card.setAttribute('aria-busy','false');panel.replaceChildren();var grid=document.createElement('div');grid.className='pulse-metrics';grid.append(pulseMetric('Saldo actual',vacio?'—':money(s.balance),vacio?'sin saldo registrado':(s.updatedAt||'Fuente: Flujo YOD')),pulseMetric('Pagos pendientes',money(s.payments),s.paymentsCount+' registrados'),pulseMetric('Ingresos esperados',money(s.income),s.incomeCount+' registrados'),pulseMetric('Saldo proyectado',vacio?'—':money(s.projected),vacio?'falta el saldo para calcularlo':'Saldo + ingresos − pagos',vacio?'':(s.projected<0?'negative':'positive')));panel.appendChild(grid);}
   function sinKpis(result){return !!(result&&result.data)&&!(result.data.kpis&&Object.keys(result.data.kpis).length);}
-  function renderMarketing(result){var card=$('marketing-card'),panel=$('marketing-panel'),s=result.summary,vacio=sinKpis(result);card.setAttribute('aria-busy','false');panel.replaceChildren();if(vacio){panel.innerHTML='<div class="pulse-message"><i class="ti ti-help-circle"></i><span>El CRM contestó sin cifras del periodo. No hay números que mostrar todavía.</span></div>';return;}var grid=document.createElement('div');grid.className='pulse-metrics';grid.append(pulseMetric('Leads',String(s.leads),s.period||'Periodo activo'),pulseMetric('Citas',String(s.appointments),percent(s.appointmentRate)+' de leads'),pulseMetric('Clientes',String(s.clients),percent(s.clientRate)+' de leads'),pulseMetric('Sin tocar 24 h',String(s.untouched24h),'Requieren seguimiento',s.untouched24h>0?'alert':''));panel.appendChild(grid);}
+  function renderMarketing(result){var card=$('marketing-card'),panel=$('marketing-panel'),s=result.summary,vacio=sinKpis(result);state.marketingSummary=vacio?null:s;if(window.YodEmbudoPila&&window.YodEmbudoPila.setMarketing)window.YodEmbudoPila.setMarketing(state.marketingSummary);card.setAttribute('aria-busy','false');panel.replaceChildren();if(vacio){panel.innerHTML='<div class="pulse-message"><i class="ti ti-help-circle"></i><span>El CRM contestó sin cifras del periodo. No hay números que mostrar todavía.</span></div>';return;}var grid=document.createElement('div');grid.className='pulse-metrics';grid.append(pulseMetric('Leads',String(s.leads),s.period||'Periodo activo'),pulseMetric('Citas',String(s.appointments),percent(s.appointmentRate)+' de leads'),pulseMetric('Clientes',String(s.clients),percent(s.clientRate)+' de leads'),pulseMetric('Sin tocar 24 h',String(s.untouched24h),'Requieren seguimiento',s.untouched24h>0?'alert':''));panel.appendChild(grid);}
   async function loadFinance(token){
     var ep=state.sesionEpoch;var readRevision=state.loadPlan?state.loadPlan.revision():null;if(!mismaSesion(token,ep)||(state.loadPlan&&state.loadPlan.revision()!==readRevision))return;
     var c=pulseCacheRead('finance',token);
@@ -1426,7 +1440,7 @@
     var a=e.target.closest('a[href]');if(!a)return;
     if(a.closest('#despacho-card')&&window.PortalCore.safeUrl(a.href,'SYS-DESPACHO')){e.preventDefault();location.hash='#/despacho';return;}
     if(a.closest('#embudoMask')||a.target==='_blank')return;
-    if(esEmbudo(a.href)&&window.abrirEmbudo){e.preventDefault();window.abrirEmbudo(vistaDe(a.href));}
+    if(esEmbudo(a.href)){e.preventDefault();if(a.closest('#funnelMenu')&&window.abrirEmbudo)window.abrirEmbudo(vistaDe(a.href));else location.hash='#/embudo';}
   },true);
 })();
 
