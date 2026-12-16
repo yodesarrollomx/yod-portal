@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "revision": "2026-12-15.embudo-pila.1",
-  "checked_at": "2026-12-15",
+  "revision": "2026-12-16.embudo-responsive.1",
+  "checked_at": "2026-12-16",
   "priorities": [
     "vender_mas",
     "margen_y_control",
@@ -17249,6 +17249,38 @@
         "Sólo cambia #seccionEmbudo y su enrutamiento directo en os/app.js.",
         "Fail-closed ante falta de sesión o permiso SYS-MARKETING; caché purgada al cerrar sesión.",
         "Cero captura manual de citas o cierres PPP y cero exposición de saldo de Flujo o MOAC."
+      ]
+    },
+    {
+      "id": "CHG-EMBUDO-RESPONSIVE-20261216",
+      "components": [
+        "GAS-CATALOGO",
+        "GAS-PORTERO",
+        "SYS-CONTROL",
+        "SYS-DESPACHO",
+        "SYS-MARKETING",
+        "SYS-MERCADO",
+        "SYS-OBRA",
+        "SYS-OBRA-CLIENTE",
+        "SYS-POTENCIALES",
+        "SYS-SALA",
+        "SYS-TRACK",
+        "SYS-YOD-OS"
+      ],
+      "proposal": "Rediseñar #seccionEmbudo (os/embudo-pila.css, os/embudo-pila.js, os/index.html, os/app.js) como sección web 100% responsive integrada en el lenguaje visual claro y dorado de YOD OS (sin maqueta de teléfono ni tema oscuro), aislando #miInicio y #maquinas dentro de #/embudo, resolviendo medios de Sala desde datos/medios-publicos.json, ampliando timeout de SALA_GAS a 30 s con relevo pyod_clave_v1/sala_clave y actualizando os/versiones.json (?v=) para invalidar caché en navegadores.",
+      "approval": "Solicitado por Dirección el 16-dic-2026 tras revisión en vivo en escritorio (#/embudo).",
+      "status": "verificado",
+      "tests": [
+        "node --test tests/*.cjs",
+        "node verify-os.cjs && node verify-portal.cjs && node verify-accesos.cjs && node verify-obra-app.cjs",
+        "node scripts/versiones.cjs --check && node scripts/arquitectura.cjs --check",
+        "Chrome headless (1280x800 escritorio y 390x844 móvil) con datos reales de sala-edicion y flujos interactivos"
+      ],
+      "deployment": "Despliegue en frontend de yod-portal por Pull Request a main (GitHub Pages), con etiqueta ?v= actualizada vía os/versiones.json para los activos cacheados del portal.",
+      "invariants": [
+        "Comportamiento funcional modificado únicamente en #seccionEmbudo (#/embudo); el resto de módulos sólo recibe la etiqueta ?v= de caché.",
+        "No contestó nunca es cero listas: espera tolerante con caché/aviso honesto y botón Reintentar.",
+        "Cero captura manual de citas o cierres PPP y cero exposición de Flujo general o MOAC."
       ]
     }
   ],

@@ -11,98 +11,158 @@ const { _internals } = require('../os/embudo-pila.js');
 const css = fs.readFileSync(path.join(root, 'os/embudo-pila.css'), 'utf8');
 const js = fs.readFileSync(path.join(root, 'os/embudo-pila.js'), 'utf8');
 const html = fs.readFileSync(path.join(root, 'os/index.html'), 'utf8');
+const appJs = fs.readFileSync(path.join(root, 'os/app.js'), 'utf8');
 const versiones = JSON.parse(fs.readFileSync(path.join(root, 'os/versiones.json'), 'utf8'));
 
-test('buildAnglesFromSpark bloquea muletilla «¿Y si...?» y arma 2 ganadores + 1 experimento', () => {
-  const angles = _internals.buildAnglesFromSpark('¿Y si un dueño pregunta cuánto cuesta construir su terreno?');
-  assert.equal(angles.length, 3);
-  assert.equal(angles.filter(a => a.categoria === 'ganador').length, 2);
-  assert.equal(angles.filter(a => a.categoria === 'experimento').length, 1);
-  for (const a of angles) {
-    assert.doesNotMatch(a.titulo, /^¿?\s*y\s+si\b/i);
-  }
+test('parseMediaManifest y resolveAssetUrl prefieren .jpg en Releases y rechazan URLs ajenas', () => {
+  const validJpg = 'https://github.com/yodesarrollomx/sala-edicion/releases/download/sala-media-abc/foto.jpg';
+  const validPng = 'https://github.com/yodesarrollomx/sala-edicion/releases/download/sala-media-abc/foto.png';
+  const map = _internals.parseMediaManifest({
+    schema: 1,
+    repo: 'yodesarrollomx/sala-edicion',
+    entries: {
+      'laminas/pieza/L1-1.jpg': { url: validJpg },
+      'laminas/pieza/L1-1.png': { url: validPng },
+      'laminas/pieza/evil.jpg': { url: 'https://evil.example/evil.jpg' }
+    }
+  });
+  assert.equal(_internals.resolveAssetUrl('laminas/pieza/L1-1.png', map), validJpg);
+  assert.equal(_internals.resolveAssetUrl('./laminas/pieza/L1-1.jpg', map), validJpg);
+  assert.equal(_internals.resolveAssetUrl('laminas/pieza/evil.jpg', map), 'https://yodesarrollomx.github.io/sala-edicion/laminas/pieza/evil.jpg');
 });
 
-test('extractPendingProposals filtra cerradas y normaliza rutas relativas e idiomas', () => {
+test('extractPendingProposals filtra cerradas y soporta eje con objeto {porque, candidatas} + video', () => {
+  const relUrl = 'https://github.com/yodesarrollomx/sala-edicion/releases/download/sala-media-abc/l1.jpg';
+  const mediaMap = { 'laminas/b/L1.jpg': relUrl };
   const pending = _internals.extractPendingProposals({
-    fecha: '2026-12-15',
+    fecha: '2026-12-16',
     propuestas: [
       { id: 'done-1', titulo: 'Ya cerrada', tipo: 'laminas', laminas: ['laminas/a/L1.jpg'] },
+      { id: 'done-eje', titulo: 'Eje cerrado', tipo: 'eje', opciones: { porque: 'x', candidatas: [{ titulo: 'Ok' }] } },
       { id: 'pend-1', titulo: 'Abierta', tipo: 'laminas', laminas: ['laminas/b/L1.jpg', 'laminas/b/L2.jpg'] },
-      { id: 'eje-1', titulo: 'Eje abierto', tipo: 'eje', opciones: [{ titulo: 'Op A', texto: 'Txt A' }, { titulo: 'Op B', texto: 'Txt B' }] }
+      {
+        id: 'vid-eje',
+        titulo: 'Video por revisar',
+        tipo: 'eje',
+        laminas: [],
+        video: 'https://drive.google.com/file/d/abc123/preview',
+        opciones: { porque: 'Revisa labios y voz', candidatas: [{ titulo: 'Conservar corte', texto: 'Bien' }] }
+      }
     ],
     decisiones: {
       propuestas: {
         'done-1': { laminas: ['si'] },
+        'done-eje': { firmas: [[{ quien: 'Alejandro', marca: 'no', nota: '' }]] },
         'pend-1': { laminas: ['si', ''] }
       }
     }
-  });
-  assert.deepEqual(pending.map(p => p.id), ['pend-1', 'eje-1']);
-  assert.equal(pending[0].laminas[0].visual, 'https://yodesarrollomx.github.io/sala-edicion/laminas/b/L1.jpg');
+  }, mediaMap);
+
+  assert.deepEqual(pending.map(p => p.id), ['pend-1', 'vid-eje']);
+  assert.equal(pending[0].laminas[0].visual, relUrl);
   assert.equal(pending[1].isEje, true);
-  assert.equal(pending[1].laminas.length, 2);
+  assert.equal(pending[1].videoUrl, 'https://drive.google.com/file/d/abc123/preview');
+  assert.equal(pending[1].porque, 'Revisa labios y voz');
 });
 
-test('extractReadyQueue excluye publicadas y conserva carpeta Drive', () => {
-  const q = _internals.extractReadyQueue({
+test('extractReadyQueue respeta orden, excluye publicadas/vetadas/en cambio y conserva Drive y revisión', () => {
+  const res = _internals.extractReadyQueue({
     expedientes: {
-      'Pieza Uno': {
-        paquete: {
-          orden: 2,
-          slug: 'pieza-uno',
-          formato: 'Carrusel',
-          url: 'https://drive.google.com/drive/folders/abc',
-          imagenes: [{ n: 1, src: 'laminas/x/L1.jpg' }]
-        },
-        copy: { texto: 'Texto base', comentario: 'https://yodesarrollomx.github.io/plan-potencial/?utm_source=ig' }
+      'v4:mundo:1': { foo: true },
+      'salida:plan': {
+        v: 1,
+        orden: ['Pieza B', 'Pieza A'],
+        por_semana: 4,
+        visto: {
+          'Pieza B': { m: 'va', sello: 'sello-b' },
+          'Pieza Vetada': { m: 'no', sello: 'sello-v' }
+        }
+      },
+      'cambio:pieza-cambio': {
+        v: 1,
+        pieza: 'Pieza Cambio',
+        tira: 'tira-c',
+        ordenes: [{ n: 1, nota: 'Cambiar título' }]
+      },
+      'Pieza A': {
+        paquete: { orden: 1, id: 'tira-a', slug: 'pieza-a', sello: 'sello-a', formato: 'Carrusel', url: 'https://drive.google.com/drive/folders/aaa', imagenes: [{ n: 1, src: 'laminas/a/1.jpg', dice: 'Hola' }] },
+        copy: { texto: 'Copy A', instagram: 'Copy A #yod', comentario: 'https://yodesarrollomx.github.io/plan-potencial/?utm_source=instagram', revision: ['Buena portada'] }
+      },
+      'Pieza B': {
+        paquete: { orden: 2, id: 'tira-b', slug: 'pieza-b', sello: 'sello-b', formato: 'Lámina', url: 'https://drive.google.com/drive/folders/bbb', imagenes: [{ n: 1, src: 'laminas/b/1.jpg' }] },
+        copy: { texto: 'Copy B' }
+      },
+      'Pieza Vetada': {
+        paquete: { orden: 1, id: 'tira-v', slug: 'pieza-vetada', sello: 'sello-v', imagenes: [{ n: 1, src: 'laminas/v/1.jpg' }] }
+      },
+      'Pieza Cambio': {
+        paquete: { orden: 1, id: 'tira-c', slug: 'pieza-cambio', sello: 'sello-c', imagenes: [{ n: 1, src: 'laminas/c/1.jpg' }] }
       },
       'Pieza Publicada': {
-        paquete: { orden: 1, slug: 'pub', imagenes: [{ n: 1, src: 'laminas/y/L1.jpg' }] }
+        paquete: { orden: 1, id: 'tira-p', slug: 'pub', imagenes: [{ n: 1, src: 'laminas/p/1.jpg' }] }
       }
     },
     publicadas: ['Pieza Publicada']
-  }, {});
-  assert.equal(q.length, 1);
-  assert.equal(q[0].nombre, 'Pieza Uno');
-  assert.equal(q[0].drive_url, 'https://drive.google.com/drive/folders/abc');
+  }, {}, { 'laminas/b/1.jpg': 'https://github.com/yodesarrollomx/sala-edicion/releases/download/sala-media-1/b1.jpg' });
+
+  assert.deepEqual(res.items.map(x => x.nombre), ['Pieza B', 'Pieza A']);
+  assert.equal(res.items[0].libroMarca, 'va');
+  assert.equal(res.items[0].visual, 'https://github.com/yodesarrollomx/sala-edicion/releases/download/sala-media-1/b1.jpg');
+  assert.equal(res.items[1].drive_url, 'https://drive.google.com/drive/folders/aaa');
+  assert.deepEqual(res.items[1].copy_revision, ['Buena portada']);
+  assert.equal(res.enCambioCount, 1);
+  assert.equal(res.vetadasCount, 1);
+  assert.equal(res.plan.por_semana, 4);
 });
 
-test('payloads POST compatibles con GAS Sala (decidir, produccion, ideas)', () => {
+test('readTopWinners enlaza portadas del catálogo y devuelve máximo 3 ganadoras', () => {
+  const w = _internals.readTopWinners({
+    aprendizaje: [
+      { titulo: 'Top 1', formato: 'Reel', alcance: 176, er: 9.66, permalink: 'https://www.instagram.com/reel/abc/', cuenta: 'Yo Desarrollo' }
+    ],
+    catalogo: [
+      { permalinks: { IG: 'https://www.instagram.com/reel/abc/' }, cover: 'https://yodesarrollomx.github.io/aurum-board/covers/1.jpg' },
+      { pieza: 'Extra', titulo: 'Extra 2', formato: 'Carrusel', permalinks: { IG: 'https://www.instagram.com/p/def/' }, cover: 'https://yodesarrollomx.github.io/aurum-board/covers/2.jpg', kpis: { IG: { reach: 80, er: 5.5 } } }
+    ]
+  });
+  assert.equal(w.length, 2);
+  assert.equal(w[0].cover, 'https://yodesarrollomx.github.io/aurum-board/covers/1.jpg');
+  assert.equal(w[1].titulo, 'Extra');
+});
+
+test('payloads POST compatibles con GAS Sala (decidir, produccion, expediente salida:plan)', () => {
   const dec = _internals.buildDecisionPayload({
-    token: 'tok-1', fecha: '2026-12-15', role: 'admin', pieceId: 'p-1', laminaCount: 3, mark: 'si'
+    token: 'tok-1', fecha: '2026-12-16', role: 'admin', pieceId: 'p-1', laminaCount: 2, mark: 'si'
   });
   assert.equal(dec.accion, 'decidir');
-  assert.deepEqual(dec.propuestas['p-1'].laminas, ['si', 'si', 'si']);
+  assert.deepEqual(dec.propuestas['p-1'].laminas, ['si', 'si']);
 
   const pub = _internals.buildPublishPayload({
-    token: 'tok-1', fecha: '2026-12-15', pieza: 'Mi Pieza', finalCopy: 'Editado', originalCopy: 'Orig',
+    token: 'tok-1', fecha: '2026-12-16', pieza: 'Mi Pieza', finalCopy: 'Editado', originalCopy: 'Orig',
     postUrl: 'https://instagram.com/p/123', role: 'admin'
   });
   assert.equal(pub.accion, 'produccion');
   assert.equal(pub.estado, 'publicada');
   assert.equal(JSON.parse(pub.detalle).texto_final, 'Editado');
 
-  const idea = _internals.buildIdeaPayload({
-    token: 'tok-1', id: 'i-1', titulo: '3 cifras', formato: 'Carrusel', angulo: 'Dato duro', fecha: '2026-12-15'
+  const plan = _internals.buildPlanPayload({
+    token: 'tok-1', role: 'admin', plan: { v: 1, por_semana: 3 }, pieza: 'Mi Pieza', sello: 's1', mark: 'va'
   });
-  assert.equal(idea.accion, 'ideas');
-  assert.equal(idea.forzar, 1);
-  assert.equal(idea.filas[0].origen, 'yod-os-pila');
+  assert.equal(plan.accion, 'expediente');
+  assert.equal(plan.pieza, 'salida:plan');
+  assert.equal(plan.expediente.visto['Mi Pieza'].m, 'va');
+  assert.equal(plan.expediente.visto['Mi Pieza'].sello, 's1');
 });
 
 test('guardia fail-closed en navegador sin sesión y sin permiso SYS-MARKETING', () => {
-  const renders = [];
   const fakeHost = {
-    innerHTML: '',
+    _h: '',
+    set innerHTML(v) { this._h = v; },
+    get innerHTML() { return this._h; },
     contains: () => false,
     querySelector: () => null,
     querySelectorAll: () => []
   };
-  Object.defineProperty(fakeHost, 'innerHTML', {
-    set(v) { renders.push(v); this._h = v; },
-    get() { return this._h || ''; }
-  });
   const ctxObj = {
     document: {
       addEventListener() {},
@@ -128,7 +188,6 @@ test('guardia fail-closed en navegador sin sesión y sin permiso SYS-MARKETING',
   assert.match(fakeHost.innerHTML, /Validando tu acceso/);
   ctx.YodEmbudoPila.updateAuth({ token: 't', role: 'vista', profileReady: true, canOpenMarketing: false });
   assert.match(fakeHost.innerHTML, /Sin permiso/);
-  assert.ok(renders.length >= 2);
 });
 
 test('cero captura manual de citas/cierres y cero exposición de Flujo general o MOAC', () => {
@@ -136,7 +195,7 @@ test('cero captura manual de citas/cierres y cero exposición de Flujo general o
   assert.doesNotMatch(js, /482[,.]?500|MOAC|tareas vencidas/i);
 });
 
-test('CSS encapsulado dentro de #seccionEmbudo y os/index.html integrado con versiones vigentes', () => {
+test('CSS nativo encapsulado dentro de #seccionEmbudo sin maqueta de teléfono e integración limpia en YOD OS', () => {
   const cleaned = css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/@media[^{]*\{|@keyframes[^{]*\{/g, '');
   for (const line of cleaned.split('\n')) {
     const t = line.trim();
@@ -144,8 +203,12 @@ test('CSS encapsulado dentro de #seccionEmbudo y os/index.html integrado con ver
     const sel = t.split('{')[0].trim();
     assert.ok(sel.startsWith('#seccionEmbudo'), 'Regla fuera de #seccionEmbudo: ' + sel);
   }
+  assert.doesNotMatch(css, /ep-phone|#12100E|412px/);
   assert.ok(html.includes('href="embudo-pila.css?v=' + versiones.propia + '"'));
   assert.ok(html.includes('src="embudo-pila.js?v=' + versiones.propia + '"'));
   assert.match(html, /id="embudoPilaMount"/);
   assert.match(html, /id="embClassicDoors"[\s\S]*<a class="emb-card destacada" href="#\/embudo\/sala">/);
+  assert.doesNotMatch(html, /<details[^>]*id="embClassicDoors"/);
+  assert.match(appJs, /#miInicio[\s\S]*#maquinas/);
+  assert.match(appJs, /altToken/);
 });

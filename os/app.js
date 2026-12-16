@@ -375,7 +375,7 @@
   };
   // Etiqueta del tablero embebido (caché de 10 min de Pages). No se edita aquí: la escribe
   // node scripts/versiones.cjs --aplicar desde os/versiones.json, igual que todos los ?v=.
-  var TABLERO_V='20261117-jarvis-native1';
+  var TABLERO_V='20261216-embudo-responsive';
   var state={modules:[],rawRows:[],role:'vista',boards:'',profileReady:false,loading:false,opsScope:'mias',allTasks:[],sesionEpoch:0,sessionToken:'',identityRequest:0,pulseCache:{},opsCache:null,marketingSummary:null,verifiedAt:0};
   var $=function(id){return document.getElementById(id);};
   // ¿hay clave guardada? distingue «sin sesión» de «sesión validándose»
@@ -548,7 +548,7 @@
     }
     if(!tarjetas){box.hidden=true;return;}
     box.innerHTML='<div class="section-head"><div><p class="eyebrow">Tu inicio</p><h2>'+titulo+'</h2></div></div><div class="mi-grid">'+tarjetas+'</div>';
-    box.hidden=false;pintarSalaListas();
+    box.hidden=/^#\/embudo(\/|$)/.test(location.hash||'');pintarSalaListas();
     if(sube&&sube.parentNode===cont&&sube.nextElementSibling!==tab)cont.insertBefore(sube,tab);
   }
   function moduleTitle(row){return row.system_id==='SYS-INVERSION'?(state.role==='admin'?'Master Developer':'Master Broker'):(safeText(row.titulo_portal)||safeText(row.system_id));}
@@ -657,7 +657,7 @@
         write:function(intent){return window.YODCaseTransport.writeTeam(intent);},
         lookupReceipt:function(requestId){return window.YODCaseTransport.lookupTeamReceipt({request_id:requestId});}
       },
-      loadMount:function(){return import('../despacho3d/equipo.mjs?v=20261117-jarvis-native1').then(function(module){return module.mountTeamDesk;});},
+      loadMount:function(){return import('../despacho3d/equipo.mjs?v=20261216-embudo-responsive').then(function(module){return module.mountTeamDesk;});},
       onError:function(){var status=$('despachoEquipoEstado');if(status)status.textContent='No se pudo abrir Equipo. Puedes volver a validar tu acceso.';}
     });
   }
@@ -785,8 +785,19 @@
       pintarSeccionEmbudo();
     }
     function embudoAuth(){
-      var sg=SALA_GAS;try{sg=localStorage.getItem('sala_gas')||SALA_GAS;}catch(_e){}
-      return {token:tokenActual(),role:state.role,profileReady:state.profileReady,canOpenMarketing:mkOK(),salaGas:sg,marketingSummary:state.marketingSummary,onOpenClassic:function(v){if(window.abrirEmbudo)window.abrirEmbudo(v);}};
+      var sg=SALA_GAS,sk='';try{sg=localStorage.getItem('sala_gas')||SALA_GAS;sk=localStorage.getItem('sala_clave')||'';}catch(_e){}
+      var tk=tokenActual();
+      return {
+        token:tk,
+        altToken:(sk&&sk!==tk)?sk:'',
+        role:state.role,
+        profileReady:state.profileReady,
+        canOpenMarketing:mkOK(),
+        salaGas:sg,
+        marketingSummary:state.marketingSummary,
+        onListasUpdated:function(){pintarSalaListas();},
+        onOpenClassic:function(v){if(window.abrirEmbudo)window.abrirEmbudo(v);}
+      };
     }
     function syncEmbudoPila(){
       var ep=window.YodEmbudoPila,mountEl=document.getElementById('embudoPilaMount');
@@ -807,13 +818,15 @@
       mkPrev=ok;
       syncEmbudoPila();
     };
-    // la sección del embudo: Pila Diaria arriba + puertas clásicas colapsables
+    // la sección del embudo: tablero integrado arriba + puertas clásicas debajo
     function pintarSeccionEmbudo(){
       var host=document.getElementById('seccionEmbudo'); if(!host) return;
       var enEmbudo=/^#\/embudo(\/|$)/.test(location.hash||'');
       host.hidden=!enEmbudo;
-      document.querySelectorAll('.hero,.status-strip,#tablero,#pulso,#operacion,#modulos,#reconcile,#quick-section').forEach(function(sec){
-        if(sec) sec.hidden=enEmbudo;
+      document.querySelectorAll('.hero,.status-strip,#miInicio,#tablero,#pulso,#operacion,#modulos,#reconcile,#maquinas,#quick-section').forEach(function(sec){
+        if(!sec)return;
+        if(sec.id==='miInicio'){sec.hidden=enEmbudo||!sec.childElementCount;return;}
+        sec.hidden=enEmbudo;
       });
       document.querySelectorAll('#nav-modules a').forEach(function(a){
         a.classList.toggle('activo', enEmbudo && /#\/embudo/.test(a.getAttribute('href')||''));

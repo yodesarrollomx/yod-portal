@@ -1,20 +1,27 @@
 {
-  "model_revision": "2026-12-15.embudo-pila.1",
-  "proposal_id": "CHG-EMBUDO-PILA-20261215",
-  "summary": "Reemplazar la vista de aterrizaje de Embudo comercial (#/embudo) en YOD OS por la cabina móvil Concepto 1 (Pila Diaria · 1 Gesto) en os/embudo-pila.css y os/embudo-pila.js, manteniendo las herramientas clásicas colapsables debajo y el resto del portal intacto. Conexión directa a SALA_GAS (propuestas, cola lista, decidir, produccion, ideas), YodMarketing y embudo.json; citas y cierres PPP exclusivamente por medición automática (Google Calendar, grabaciones, facturas, pagos y correos), sin botones manuales ni exposición de Flujo/MOAC.",
+  "model_revision": "2026-12-16.embudo-responsive.1",
+  "proposal_id": "CHG-EMBUDO-RESPONSIVE-20261216",
+  "summary": "Convertir Embudo comercial (#/embudo) en una sección web 100% responsive integrada en el lenguaje visual claro/dorado de YOD OS (sin maqueta móvil 412px ni tema oscuro), aislar #miInicio y #maquinas dentro de #/embudo, resolver imágenes reales vía datos/medios-publicos.json, dar 30 s reales al arranque frío de SALA_GAS con relevo pyod_clave_v1/sala_clave y subir os/versiones.json (?v=20261216-embudo-responsive) para invalidar caché sin dejar versiones viejas.",
   "components": [
-    "SYS-YOD-OS",
-    "SYS-MARKETING",
-    "SYS-SALA",
+    "GAS-CATALOGO",
     "GAS-PORTERO",
-    "SYS-DESPACHO"
+    "SYS-CONTROL",
+    "SYS-DESPACHO",
+    "SYS-MARKETING",
+    "SYS-MERCADO",
+    "SYS-OBRA",
+    "SYS-OBRA-CLIENTE",
+    "SYS-POTENCIALES",
+    "SYS-SALA",
+    "SYS-TRACK",
+    "SYS-YOD-OS"
   ],
   "tests": [
-    "node --test tests/embudo-pila.test.cjs: pruebas unitarias de ángulos, filtros de Sala/cola, payloads GAS, guardia fail-closed y encapsulamiento CSS.",
-    "node --test tests/*.cjs: toda la suite del portal incluyendo os-sala-listas.test.cjs, despacho-section.test.cjs y arquitectura.test.cjs.",
+    "node --test tests/embudo-pila.test.cjs: parseMediaManifest, resolveAssetUrl, extractReadyQueue con plan/cambios/medios, extractPendingProposals eje+video, payloads SALA_GAS, guardia fail-closed y encapsulamiento CSS.",
+    "node --test tests/*.cjs: toda la suite del portal (os-sala-listas, despacho-section, arquitectura, versiones).",
     "node verify-os.cjs && node verify-portal.cjs && node verify-accesos.cjs && node verify-obra-app.cjs.",
     "node scripts/versiones.cjs --check && node scripts/arquitectura.cjs --check && node scripts/verificar-impacto.cjs --repo yodesarrollomx/yod-portal.",
-    "Chrome headless (390x844 móvil y 1280x800 escritorio) sobre os/#/embudo con sesión mockeada en CDP y 0 errores de consola."
+    "Evaluación interactiva en Chrome headless (1280x800 escritorio y 390x844 móvil) sobre os/#/embudo con datos reales de sala-edicion y revisión visual de capturas."
   ],
-  "rollback": "Revertir el merge commit de este PR en yodesarrollomx/yod-portal (git revert -m 1 <merge_sha>) y desplegar vía GitHub Pages: os/index.html y os/app.js regresan de inmediato a abrir #embudoMask clásico sin tocar datos de Sheets ni la Sala de Edición."
+  "rollback": "Revertir el merge commit de este PR en yodesarrollomx/yod-portal (git revert -m 1 <merge_sha>) para restaurar el estado previo en main vía GitHub Pages sin tocar Sheets ni Sala de Edición."
 }
