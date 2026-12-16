@@ -213,12 +213,109 @@ test('CSS nativo encapsulado dentro de #seccionEmbudo sin maqueta de teléfono e
   assert.match(appJs, /altToken/);
 });
 
-test('resolveEdgeBaseUrl sólo acepta hosts de Cloudflare Workers o api.yodesarrollo.mx', () => {
-  assert.equal(_internals.resolveEdgeBaseUrl({ YOD_EMBUDO_EDGE_URL: 'https://yod-embudo-edge.yodesarrollo.workers.dev/' }, null), 'https://yod-embudo-edge.yodesarrollo.workers.dev');
-  assert.equal(_internals.resolveEdgeBaseUrl(null, { getItem: () => 'https://api.yodesarrollo.mx/embudo/' }), 'https://api.yodesarrollo.mx/embudo');
-  assert.equal(_internals.resolveEdgeBaseUrl({ YOD_EMBUDO_EDGE_URL: 'http://yod-embudo-edge.workers.dev' }, null), '');
-  assert.equal(_internals.resolveEdgeBaseUrl({ YOD_EMBUDO_EDGE_URL: 'https://evil.example/snapshot' }, null), '');
-  assert.equal(_internals.resolveEdgeBaseUrl({ YOD_EMBUDO_EDGE_URL: 'https://yod-embudo-edge.workers.dev?k=1' }, null), '');
+test('resolveEdgeBaseUrl restringe a hosts oficiales de Yo Desarrollo y rechaza localStorage o *.workers.dev genérico', () => {
+  assert.equal(_internals.resolveEdgeBaseUrl({ YOD_EMBUDO_EDGE_URL: 'https://yod-embudo-edge.yodesarrollo.workers.dev/' }), 'https://yod-embudo-edge.yodesarrollo.workers.dev');
+  assert.equal(_internals.resolveEdgeBaseUrl({ YOD_EMBUDO_EDGE_URL: 'https://api.yodesarrollo.mx/embudo/' }), 'https://api.yodesarrollo.mx/embudo');
+  // Rechaza override via localStorage (segundo argumento ignorado) y hosts terceros *.workers.dev
+  assert.equal(_internals.resolveEdgeBaseUrl(null, { getItem: () => 'https://api.yodesarrollo.mx/embudo/' }), '');
+  assert.equal(_internals.resolveEdgeBaseUrl({ YOD_EMBUDO_EDGE_URL: 'https://atacante.workers.dev' }), '');
+  assert.equal(_internals.resolveEdgeBaseUrl({ YOD_EMBUDO_EDGE_URL: 'https://otro-worker.cuenta.workers.dev' }), '');
+  assert.equal(_internals.resolveEdgeBaseUrl({ YOD_EMBUDO_EDGE_URL: 'http://yod-embudo-edge.yodesarrollo.workers.dev' }), '');
+  assert.equal(_internals.resolveEdgeBaseUrl({ YOD_EMBUDO_EDGE_URL: 'https://evil.example/snapshot' }), '');
+  assert.equal(_internals.resolveEdgeBaseUrl({ YOD_EMBUDO_EDGE_URL: 'https://yod-embudo-edge.yodesarrollo.workers.dev?k=1' }), '');
+});
+
+test('isReadOnlyError y stripClaveForEdge alinean el contrato Edge <-> Portal', () => {
+  assert.equal(_internals.isReadOnlyError('rol_solo_lectura'), true);
+  assert.equal(_internals.isReadOnlyError('Esta clave solo lee'), true);
+  assert.equal(_internals.isReadOnlyError('error_red'), false);
+  const clean = _internals.stripClaveForEdge({ accion: 'decidir', clave: 'secreto', fecha: '2026-12-16' });
+  assert.equal('clave' in clean, false);
+  assert.equal(clean.accion, 'decidir');
+  assert.equal(clean.fecha, '2026-12-16');
+});
+
+test('Edge con snapshot parcial dispara fallback selectivo por fuente faltante y purge limpia yod_embudo_edge_url', async () => {
+  const fetched = [];
+  const removedKeys = [];
+  let mktLoadCalls = 0;
+  const fakeHost = {
+    _h: '',
+    set innerHTML(v) { this._h = v; },
+    get innerHTML() { return this._h; },
+    contains: () => false,
+    querySelector: () => null,
+    querySelectorAll: () => []
+  };
+  const ctxObj = {
+    YOD_EMBUDO_EDGE_URL: 'https://yod-embudo-edge.yodesarrollo.workers.dev',
+    YodMarketing: {
+      summarize: (raw) => ({ leads: raw.kpis.leads, appointments: raw.kpis.citas, clients: raw.kpis.clientes, autoPpp: null }),
+      load: async () => {
+        mktLoadCalls++;
+        return { summary: { leads: 7, appointments: 2, clients: 1, autoPpp: null } };
+      }
+    },
+    document: {
+      addEventListener() {},
+      body: { appendChild() {} },
+      createElement: () => ({ style: {}, select() {}, remove() {} })
+    },
+    localStorage: {
+      getItem: () => null,
+      setItem() {},
+      removeItem(k) { removedKeys.push(k); }
+    },
+    fetch: async (url) => {
+      fetched.push(String(url));
+      if (String(url).includes('/snapshot')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            expedientes: { expedientes: { 'Pieza 1': { paquete: { orden: 1, id: 't1', slug: 'p1', imagenes: [{ n: 1, src: 'laminas/p1/1.jpg' }] }, copy: { texto: 'Hola' } } }, publicadas: [] },
+            dia: null,
+            medios: null,
+            embudo: null,
+            marketing: null,
+            auto_ppp: null
+          })
+        };
+      }
+      if (String(url).includes('recurso=dia')) {
+        return { ok: true, status: 200, json: async () => ({ fecha: '2026-12-16', propuestas: [], decisiones: { propuestas: {} } }) };
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    },
+    AbortController,
+    Date,
+    Math,
+    JSON,
+    URLSearchParams,
+    encodeURIComponent,
+    setTimeout,
+    clearTimeout
+  };
+  ctxObj.window = ctxObj;
+  const ctx = vm.createContext(ctxObj);
+  vm.runInContext(js, ctx);
+  ctx.YodEmbudoPila.mount(fakeHost, {
+    token: 'tok-live',
+    role: 'admin',
+    profileReady: true,
+    canOpenMarketing: true,
+    salaGas: 'https://script.google.com/macros/s/fake/exec'
+  });
+  await new Promise((r) => setTimeout(r, 40));
+  assert.ok(fetched.some((u) => u.startsWith('https://yod-embudo-edge.yodesarrollo.workers.dev/snapshot')));
+  assert.ok(fetched.some((u) => u.includes('recurso=dia')), 'Debe hacer fallback directo para dia faltante');
+  assert.ok(fetched.some((u) => u.includes('medios-publicos.json')), 'Debe hacer fallback directo para medios faltante');
+  assert.ok(fetched.some((u) => u.includes('embudo.json')), 'Debe hacer fallback directo para embudo faltante');
+  assert.equal(fetched.some((u) => u.includes('recurso=expedientes')), false, 'No debe recargar expedientes si Edge ya los trajo');
+  assert.equal(mktLoadCalls, 1, 'Debe hacer fallback a YodMarketing.load cuando snap.marketing es null');
+
+  ctx.YodEmbudoPila.purge();
+  assert.ok(removedKeys.includes('yod_embudo_edge_url'), 'purge() debe limpiar yod_embudo_edge_url');
 });
 
 test('formatAutoPppKpi y YodMarketing.summarize reflejan estado real de auto_ppp sin simular conexión', () => {

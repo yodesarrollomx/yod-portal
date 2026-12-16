@@ -23,7 +23,7 @@
   var DOC_URL_RE = /^https:\/\/docs\.google\.com\//;
   var HTTP_URL_RE = /^https?:\/\/[^\s"<>]{4,350}$/;
   var ID_TIRA_RE = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,199}$/;
-  var EDGE_URL_RE = /^https:\/\/(?:(?:[a-z0-9-]+\.)+workers\.dev|api\.yodesarrollo\.mx)(?:\/[a-z0-9/_-]*)?$/i;
+  var EDGE_URL_RE = /^https:\/\/(?:yod-embudo-edge\.[a-z0-9-]+\.workers\.dev|api\.yodesarrollo\.mx)(?:\/[a-z0-9/_-]*)?$/i;
   var EDGE_TIMEOUT_MS = 4500;
   var EDGE_LS_KEY = 'yod_embudo_edge_url';
 
@@ -542,17 +542,25 @@
     };
   }
 
-  function resolveEdgeBaseUrl(win, storage) {
+  function resolveEdgeBaseUrl(win) {
     var raw = '';
     try {
       if (win && typeof win.YOD_EMBUDO_EDGE_URL === 'string' && win.YOD_EMBUDO_EDGE_URL.trim()) {
         raw = win.YOD_EMBUDO_EDGE_URL.trim();
-      } else if (storage && typeof storage.getItem === 'function') {
-        raw = String(storage.getItem(EDGE_LS_KEY) || '').trim();
       }
     } catch (_e) { raw = ''; }
     if (!raw || !EDGE_URL_RE.test(raw)) return '';
     return raw.replace(/\/+$/, '');
+  }
+
+  function isReadOnlyError(msg) {
+    return /solo lee|rol_solo_lectura/i.test(String(msg || ''));
+  }
+
+  function stripClaveForEdge(payload) {
+    var out = Object.assign({}, payload || {});
+    delete out.clave;
+    return out;
   }
 
   function formatAutoPppKpi(m) {
@@ -583,6 +591,8 @@
     planLimpio: planLimpio,
     cambioLimpio: cambioLimpio,
     resolveEdgeBaseUrl: resolveEdgeBaseUrl,
+    isReadOnlyError: isReadOnlyError,
+    stripClaveForEdge: stripClaveForEdge,
     formatAutoPppKpi: formatAutoPppKpi,
     svgLamina: svgLamina
   };
@@ -751,6 +761,7 @@
     state.draftCopies = Object.create(null);
     state.historyStack = [];
     try { localStorage.removeItem(CACHE_KEY); } catch (_e) {}
+    try { localStorage.removeItem(EDGE_LS_KEY); } catch (_e) {}
     if (state.mounted) render();
   }
 
@@ -795,7 +806,7 @@
   function postSalaGas(payload) {
     var gas = authState.salaGas;
     var keys = getCandidateKeys();
-    var edgeBase = resolveEdgeBaseUrl(root, typeof localStorage !== 'undefined' ? localStorage : null);
+    var edgeBase = resolveEdgeBaseUrl(root);
     var edgeAllowed = payload && (payload.accion === 'decidir' || payload.accion === 'produccion' || payload.accion === 'expediente');
 
     function postDirect() {
@@ -835,7 +846,7 @@
           'Content-Type': 'application/json',
           'Authorization': 'Bearer ' + authState.token
         },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(stripClaveForEdge(payload)),
         signal: ctlE ? ctlE.signal : undefined
       }).then(function (r) {
         return r.json().then(function (j) {
@@ -933,81 +944,96 @@
     state.sourceMode = 'direct';
     render();
 
-    var edgeBase = resolveEdgeBaseUrl(root, typeof localStorage !== 'undefined' ? localStorage : null);
-    function runDirectLoads() {
-      var mediosPromise = fetchJsonTimeout(MEDIOS_URL + '?v=' + Date.now(), STATIC_TIMEOUT_MS)
-        .then(function (raw) {
-          if (myEpoch !== state.fetchEpoch || token !== authState.token) return;
-          state.mediaMap = parseMediaManifest(raw);
-          upgradeItemsMedia();
-          safeReRender();
-        })
-        .catch(function () {});
+    var edgeBase = resolveEdgeBaseUrl(root);
+    function runDirectLoads(only) {
+      var wantMedios = !only || !!only.medios;
+      var wantExp = !only || !!only.expedientes;
+      var wantDia = !only || !!only.dia;
+      var wantEmb = !only || !!only.embudo;
+      var wantMkt = !only || !!only.marketing;
+      var tasks = [];
 
-      var expPromise = fetchSalaResource('expedientes')
-        .then(function (expJson) {
-          if (myEpoch !== state.fetchEpoch || token !== authState.token) return;
-          state.loadingExp = false;
-          state.expStatus = 'ok';
-          var parsed = extractReadyQueue(expJson, readPublicadasLS(), state.mediaMap);
-          state.colaListas = parsed.items;
-          state.salidaPlan = parsed.plan;
-          state.enCambioCount = parsed.enCambioCount;
-          syncResumenCountLS(parsed.items.length);
-          selectDefaultItem();
-          writeSessionCache(token);
-          safeReRender();
-        })
-        .catch(function () {
-          if (myEpoch !== state.fetchEpoch || token !== authState.token) return;
-          state.loadingExp = false;
-          if (!state.colaListas.length) state.expStatus = 'error';
-          safeReRender();
-        });
+      if (wantMedios) {
+        tasks.push(fetchJsonTimeout(MEDIOS_URL + '?v=' + Date.now(), STATIC_TIMEOUT_MS)
+          .then(function (raw) {
+            if (myEpoch !== state.fetchEpoch || token !== authState.token) return;
+            state.mediaMap = parseMediaManifest(raw);
+            upgradeItemsMedia();
+            safeReRender();
+          })
+          .catch(function () {}));
+      }
 
-      var diaPromise = fetchSalaResource('dia')
-        .then(function (j) {
-          if (!Array.isArray(j.propuestas)) throw new Error('dia_invalido');
-          return { data: j, backup: false };
-        })
-        .catch(function () {
-          return fetchJsonTimeout(MANIFIESTO_URL + '?v=' + Date.now(), STATIC_TIMEOUT_MS)
-            .then(function (m) { return { data: m, backup: true }; })
-            .catch(function () { return null; });
-        })
-        .then(function (diaRes) {
-          if (myEpoch !== state.fetchEpoch || token !== authState.token) return;
-          state.loadingDia = false;
-          if (diaRes && diaRes.data) {
-            state.usingBackup = !!diaRes.backup;
-            state.fechaSala = diaRes.data.fecha || todayIso();
-            state.porAprobar = extractPendingProposals(diaRes.data, state.mediaMap);
+      if (wantExp) {
+        tasks.push(fetchSalaResource('expedientes')
+          .then(function (expJson) {
+            if (myEpoch !== state.fetchEpoch || token !== authState.token) return;
+            state.loadingExp = false;
+            state.expStatus = 'ok';
+            var parsed = extractReadyQueue(expJson, readPublicadasLS(), state.mediaMap);
+            state.colaListas = parsed.items;
+            state.salidaPlan = parsed.plan;
+            state.enCambioCount = parsed.enCambioCount;
+            syncResumenCountLS(parsed.items.length);
             selectDefaultItem();
             writeSessionCache(token);
-          }
-          safeReRender();
-        });
-
-      var embPromise = fetchJsonTimeout(EMBUDO_JSON_URL + '?v=' + Date.now(), STATIC_TIMEOUT_MS)
-        .then(function (emb) {
-          if (myEpoch !== state.fetchEpoch || token !== authState.token) return;
-          state.embudoJson = emb;
-          writeSessionCache(token);
-          safeReRender();
-        })
-        .catch(function () {});
-
-      var mktPromise = !state.marketingSummary && root.YodMarketing && typeof root.YodMarketing.load === 'function'
-        ? root.YodMarketing.load(token).then(function (r) {
+            safeReRender();
+          })
+          .catch(function () {
             if (myEpoch !== state.fetchEpoch || token !== authState.token) return;
-            if (r && r.summary) {
-              state.marketingSummary = r.summary;
-              safeReRender();
-            }
-          }).catch(function () {})
-        : Promise.resolve();
+            state.loadingExp = false;
+            if (!state.colaListas.length) state.expStatus = 'error';
+            safeReRender();
+          }));
+      }
 
-      return Promise.allSettled([mediosPromise, expPromise, diaPromise, embPromise, mktPromise]);
+      if (wantDia) {
+        tasks.push(fetchSalaResource('dia')
+          .then(function (j) {
+            if (!Array.isArray(j.propuestas)) throw new Error('dia_invalido');
+            return { data: j, backup: false };
+          })
+          .catch(function () {
+            return fetchJsonTimeout(MANIFIESTO_URL + '?v=' + Date.now(), STATIC_TIMEOUT_MS)
+              .then(function (m) { return { data: m, backup: true }; })
+              .catch(function () { return null; });
+          })
+          .then(function (diaRes) {
+            if (myEpoch !== state.fetchEpoch || token !== authState.token) return;
+            state.loadingDia = false;
+            if (diaRes && diaRes.data) {
+              state.usingBackup = !!diaRes.backup;
+              state.fechaSala = diaRes.data.fecha || todayIso();
+              state.porAprobar = extractPendingProposals(diaRes.data, state.mediaMap);
+              selectDefaultItem();
+              writeSessionCache(token);
+            }
+            safeReRender();
+          }));
+      }
+
+      if (wantEmb) {
+        tasks.push(fetchJsonTimeout(EMBUDO_JSON_URL + '?v=' + Date.now(), STATIC_TIMEOUT_MS)
+          .then(function (emb) {
+            if (myEpoch !== state.fetchEpoch || token !== authState.token) return;
+            state.embudoJson = emb;
+            writeSessionCache(token);
+            safeReRender();
+          })
+          .catch(function () {}));
+      }
+
+      if (wantMkt && !state.marketingSummary && root.YodMarketing && typeof root.YodMarketing.load === 'function') {
+        tasks.push(root.YodMarketing.load(token).then(function (r) {
+          if (myEpoch !== state.fetchEpoch || token !== authState.token) return;
+          if (r && r.summary) {
+            state.marketingSummary = r.summary;
+            safeReRender();
+          }
+        }).catch(function () {}));
+      }
+
+      return Promise.allSettled(tasks);
     }
 
     if (edgeBase) {
@@ -1028,8 +1054,14 @@
           throw new Error('edge_empty');
         }
         state.sourceMode = 'edge';
-        if (snap.medios) state.mediaMap = parseMediaManifest(snap.medios);
-        if (snap.expedientes) {
+        var hasMedios = !!(snap.medios && typeof snap.medios === 'object');
+        var hasExp = !!(snap.expedientes && typeof snap.expedientes === 'object');
+        var hasDia = !!(snap.dia && Array.isArray(snap.dia.propuestas));
+        var hasEmb = !!(snap.embudo && typeof snap.embudo === 'object');
+        var hasMkt = !!(snap.marketing && typeof snap.marketing === 'object' && root.YodMarketing && typeof root.YodMarketing.summarize === 'function');
+
+        if (hasMedios) state.mediaMap = parseMediaManifest(snap.medios);
+        if (hasExp) {
           state.loadingExp = false;
           state.expStatus = 'ok';
           var parsedE = extractReadyQueue(snap.expedientes, readPublicadasLS(), state.mediaMap);
@@ -1037,25 +1069,31 @@
           state.salidaPlan = parsedE.plan;
           state.enCambioCount = parsedE.enCambioCount;
           syncResumenCountLS(parsedE.items.length);
-        } else {
-          state.loadingExp = false;
         }
-        if (snap.dia && Array.isArray(snap.dia.propuestas)) {
+        if (hasDia) {
           state.loadingDia = false;
           state.usingBackup = false;
           state.fechaSala = snap.dia.fecha || todayIso();
           state.porAprobar = extractPendingProposals(snap.dia, state.mediaMap);
-        } else {
-          state.loadingDia = false;
         }
-        if (snap.embudo) state.embudoJson = snap.embudo;
-        if (snap.marketing && root.YodMarketing && typeof root.YodMarketing.summarize === 'function') {
+        if (hasEmb) state.embudoJson = snap.embudo;
+        if (hasMkt) {
           var mergedMkt = snap.auto_ppp ? Object.assign({}, snap.marketing, { auto_ppp: snap.auto_ppp }) : snap.marketing;
           state.marketingSummary = root.YodMarketing.summarize(mergedMkt);
         }
         selectDefaultItem();
         writeSessionCache(token);
         safeReRender();
+
+        if (!hasMedios || !hasExp || !hasDia || !hasEmb || !hasMkt) {
+          return runDirectLoads({
+            medios: !hasMedios,
+            expedientes: !hasExp,
+            dia: !hasDia,
+            embudo: !hasEmb,
+            marketing: !hasMkt
+          });
+        }
       }).catch(function () {
         if (myEpoch !== state.fetchEpoch || token !== authState.token) return;
         return runDirectLoads();
@@ -1131,7 +1169,7 @@
         note: note || ''
       });
       postSalaGas(payload).then(function (res) {
-        if (res && /solo lee/i.test(String(res.error || ''))) {
+        if (res && isReadOnlyError(res.error)) {
           showToast('Tu cuenta es de solo lectura en Sala', false);
         } else if (res && res.error) {
           showToast('Aviso Sala: ' + String(res.error).slice(0, 48), false);
@@ -1212,7 +1250,7 @@
     var tid = setTimeout(function () {
       if (epochAtCall !== state.fetchEpoch || !authState.token) return;
       postSalaGas(payload).then(function (res) {
-        if (res && /solo lee/i.test(String(res.error || ''))) {
+        if (res && isReadOnlyError(res.error)) {
           showToast('Acceso de solo lectura en Sala', false);
         } else if (res && res.error) {
           showToast('Aviso plan de salida: ' + String(res.error).slice(0, 44), false);
@@ -1264,7 +1302,9 @@
       role: authState.role
     });
     postSalaGas(payload).then(function (res) {
-      if (res && res.error) {
+      if (res && isReadOnlyError(res.error)) {
+        showToast('Acceso de solo lectura en Sala', false);
+      } else if (res && res.error) {
         showToast('Guardada local · ' + String(res.error).slice(0, 40), false);
       } else {
         showToast('Publicada y anotada en Sala', false);
