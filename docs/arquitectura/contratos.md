@@ -1,6 +1,6 @@
 # Contratos de datos e identidad
 
-> Generado desde modelo.json. No editar a mano. Revisión 2026-12-16.embudo-auto.1 · 2026-12-16.
+> Generado desde modelo.json. No editar a mano. Revisión 2026-12-16.sala-auto.1 · 2026-12-16.
 
 Estos contratos no contienen registros reales. Su alcance de evidencia se indica individualmente.
 

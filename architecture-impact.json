@@ -1,26 +1,16 @@
 {
-  "model_revision": "2026-12-16.embudo-auto.1",
-  "proposal_id": "CHG-EMBUDO-AUTO-20261216",
-  "summary": "Conectar os/adapters/marketing.js y os/embudo-pila.js al contrato auto_ppp (Citas PPP por Calendar/grabaciones y Cierres PPP por Flujo/facturas, mostrando honestamente cuando falta activar el colector Workspace) y agregar lectura/escritura opcional acelerada contra el Worker Edge de Cloudflare con lista blanca estricta (*.workers.dev / api.yodesarrollo.mx) y caída transparente a SALA_GAS directo; actualizar os/versiones.json a 20261216-embudo-auto.",
+  "model_revision": "2026-12-16.sala-auto.1",
+  "proposal_id": "CHG-SALA-AUTO-20261216",
+  "summary": "Registrar en el atlas central (docs/arquitectura/modelo.json) la propuesta CHG-SALA-AUTO-20261216 y la propiedad de rutas de sala-edicion para destrabar Publicar la Sala (reintentos + caché SHA-256 en snapshots_online.py), integrar el autopublicador IG/FB en dry-run y alojar el Worker Cloudflare Edge.",
   "components": [
-    "GAS-CATALOGO",
-    "GAS-PORTERO",
-    "SYS-CONTROL",
-    "SYS-DESPACHO",
-    "SYS-MARKETING",
-    "SYS-MERCADO",
-    "SYS-OBRA",
-    "SYS-OBRA-CLIENTE",
-    "SYS-POTENCIALES",
+    "SYS-YOD-OS",
     "SYS-SALA",
-    "SYS-TRACK",
-    "SYS-YOD-OS"
+    "EXT-ACTIONS"
   ],
   "tests": [
-    "node --test tests/embudo-pila.test.cjs: resolveEdgeBaseUrl (lista blanca Cloudflare/api), formatAutoPppKpi y YodMarketing.summarize con auto_ppp activo/inactivo.",
-    "node --test tests/*.cjs: toda la suite de yod-portal.",
-    "node verify-os.cjs && node verify-portal.cjs && node verify-accesos.cjs && node verify-obra-app.cjs.",
-    "node scripts/versiones.cjs --check && node scripts/arquitectura.cjs --check && node scripts/verificar-impacto.cjs --repo yodesarrollomx/yod-portal."
+    "node scripts/arquitectura.cjs --check",
+    "node scripts/verificar-impacto.cjs --repo yodesarrollomx/yod-portal",
+    "node verify-os.cjs && node verify-portal.cjs && node verify-accesos.cjs"
   ],
-  "rollback": "Revertir el merge commit de este PR en yodesarrollomx/yod-portal (git revert -m 1 <merge_sha>) para regresar al estado previo sin tocar Sheets, Sala ni credenciales."
+  "rollback": "Revertir el merge commit de este PR en yodesarrollomx/yod-portal."
 }

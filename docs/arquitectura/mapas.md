@@ -1,6 +1,6 @@
 # Conexiones de YOD OS
 
-> Generado desde modelo.json. No editar a mano. Revisión 2026-12-16.embudo-auto.1 · 2026-12-16.
+> Generado desde modelo.json. No editar a mano. Revisión 2026-12-16.sala-auto.1 · 2026-12-16.
 
 Línea continua: conexión observada en código o ejecución. Discontinua: manual, declarada, propuesta o pendiente. Una conexión observada en código no acredita el despliegue.
 
