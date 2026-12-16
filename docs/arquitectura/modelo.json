@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "revision": "2026-12-16.embudo-responsive.1",
+  "revision": "2026-12-16.embudo-auto.1",
   "checked_at": "2026-12-16",
   "priorities": [
     "vender_mas",
@@ -17281,6 +17281,38 @@
         "Comportamiento funcional modificado únicamente en #seccionEmbudo (#/embudo); el resto de módulos sólo recibe la etiqueta ?v= de caché.",
         "No contestó nunca es cero listas: espera tolerante con caché/aviso honesto y botón Reintentar.",
         "Cero captura manual de citas o cierres PPP y cero exposición de Flujo general o MOAC."
+      ]
+    },
+    {
+      "id": "CHG-EMBUDO-AUTO-20261216",
+      "components": [
+        "GAS-CATALOGO",
+        "GAS-PORTERO",
+        "SYS-CONTROL",
+        "SYS-DESPACHO",
+        "SYS-MARKETING",
+        "SYS-MERCADO",
+        "SYS-OBRA",
+        "SYS-OBRA-CLIENTE",
+        "SYS-POTENCIALES",
+        "SYS-SALA",
+        "SYS-TRACK",
+        "SYS-YOD-OS"
+      ],
+      "proposal": "Preparar Embudo comercial en YOD OS (os/adapters/marketing.js y os/embudo-pila.js) para consumir el contrato auto_ppp (Calendar, grabaciones, Flujo y facturas) con transparencia cuando aún no está autorizado en Workspace, y habilitar lectura/escritura opcional acelerada contra el Worker Edge de Cloudflare (*.workers.dev o api.yodesarrollo.mx) con caída transparente a SALA_GAS directo.",
+      "approval": "Autorizado por Dirección el 16-dic-2026 en operación multiagente para conectar los motores automáticos del Embudo comercial.",
+      "status": "verificado",
+      "tests": [
+        "node --test tests/embudo-pila.test.cjs",
+        "node --test tests/*.cjs",
+        "node verify-os.cjs && node verify-portal.cjs && node verify-accesos.cjs && node verify-obra-app.cjs",
+        "node scripts/versiones.cjs --check && node scripts/arquitectura.cjs --check && node scripts/verificar-impacto.cjs"
+      ],
+      "deployment": "Frontend de yod-portal por PR a main (GitHub Pages) con etiqueta ?v=20261216-embudo-auto; sin alterar permisos ni el resto de tableros.",
+      "invariants": [
+        "resolveEdgeBaseUrl sólo acepta hosts https://*.workers.dev o https://api.yodesarrollo.mx y cae a SALA_GAS directo si no está configurado o falla.",
+        "formatAutoPppKpi jamás simula conexión de Calendar/facturas si auto_ppp.activo no es true.",
+        "Cero captura manual de citas/cierres PPP y cero exposición de saldo de Flujo o MOAC."
       ]
     }
   ],

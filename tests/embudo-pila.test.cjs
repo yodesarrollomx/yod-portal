@@ -212,3 +212,43 @@ test('CSS nativo encapsulado dentro de #seccionEmbudo sin maqueta de teléfono e
   assert.match(appJs, /#miInicio[\s\S]*#maquinas/);
   assert.match(appJs, /altToken/);
 });
+
+test('resolveEdgeBaseUrl sólo acepta hosts de Cloudflare Workers o api.yodesarrollo.mx', () => {
+  assert.equal(_internals.resolveEdgeBaseUrl({ YOD_EMBUDO_EDGE_URL: 'https://yod-embudo-edge.yodesarrollo.workers.dev/' }, null), 'https://yod-embudo-edge.yodesarrollo.workers.dev');
+  assert.equal(_internals.resolveEdgeBaseUrl(null, { getItem: () => 'https://api.yodesarrollo.mx/embudo/' }), 'https://api.yodesarrollo.mx/embudo');
+  assert.equal(_internals.resolveEdgeBaseUrl({ YOD_EMBUDO_EDGE_URL: 'http://yod-embudo-edge.workers.dev' }, null), '');
+  assert.equal(_internals.resolveEdgeBaseUrl({ YOD_EMBUDO_EDGE_URL: 'https://evil.example/snapshot' }, null), '');
+  assert.equal(_internals.resolveEdgeBaseUrl({ YOD_EMBUDO_EDGE_URL: 'https://yod-embudo-edge.workers.dev?k=1' }, null), '');
+});
+
+test('formatAutoPppKpi y YodMarketing.summarize reflejan estado real de auto_ppp sin simular conexión', () => {
+  require('../os/adapters/marketing.js');
+  const mOff = globalThis.YodMarketing.summarize({ meta: { periodo: 'Semana 51' }, kpis: { leads: 4, citas: 1, clientes: 0 } });
+  assert.equal(mOff.autoPpp, null);
+  const kpiOff = _internals.formatAutoPppKpi(mOff);
+  assert.equal(kpiOff.autoActive, false);
+  assert.equal(kpiOff.value, '1 citas · 0 cierres');
+  assert.match(kpiOff.sub, /pendiente activar Calendar y pagos/i);
+
+  const mOn = globalThis.YodMarketing.summarize({
+    meta: { periodo: 'Semana 51' },
+    kpis: { leads: 10, citas: 3, clientes: 1 },
+    auto_ppp: {
+      activo: true,
+      periodo: 'Semana 51',
+      citas_total: 4,
+      citas_calendar: 4,
+      citas_con_grabacion: 3,
+      cierres_total: 2,
+      cierres_flujo: 2,
+      cierres_facturas: 1,
+      ultima_sincronizacion: '2026-12-16T16:00:00Z',
+      fuentes: ['Google Calendar', 'Grabaciones y notas Meet']
+    }
+  });
+  assert.equal(mOn.autoPpp.activo, true);
+  const kpiOn = _internals.formatAutoPppKpi(mOn);
+  assert.equal(kpiOn.autoActive, true);
+  assert.equal(kpiOn.value, '4 citas · 2 cierres');
+  assert.match(kpiOn.sub, /4 Cal \(3 grab\.\) · 2 Flujo \/ 1 fact\./);
+});

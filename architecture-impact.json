@@ -1,7 +1,7 @@
 {
-  "model_revision": "2026-12-16.embudo-responsive.1",
-  "proposal_id": "CHG-EMBUDO-RESPONSIVE-20261216",
-  "summary": "Convertir Embudo comercial (#/embudo) en una sección web 100% responsive integrada en el lenguaje visual claro/dorado de YOD OS (sin maqueta móvil 412px ni tema oscuro), aislar #miInicio y #maquinas dentro de #/embudo, resolver imágenes reales vía datos/medios-publicos.json, dar 30 s reales al arranque frío de SALA_GAS con relevo pyod_clave_v1/sala_clave y subir os/versiones.json (?v=20261216-embudo-responsive) para invalidar caché sin dejar versiones viejas.",
+  "model_revision": "2026-12-16.embudo-auto.1",
+  "proposal_id": "CHG-EMBUDO-AUTO-20261216",
+  "summary": "Conectar os/adapters/marketing.js y os/embudo-pila.js al contrato auto_ppp (Citas PPP por Calendar/grabaciones y Cierres PPP por Flujo/facturas, mostrando honestamente cuando falta activar el colector Workspace) y agregar lectura/escritura opcional acelerada contra el Worker Edge de Cloudflare con lista blanca estricta (*.workers.dev / api.yodesarrollo.mx) y caída transparente a SALA_GAS directo; actualizar os/versiones.json a 20261216-embudo-auto.",
   "components": [
     "GAS-CATALOGO",
     "GAS-PORTERO",
@@ -17,11 +17,10 @@
     "SYS-YOD-OS"
   ],
   "tests": [
-    "node --test tests/embudo-pila.test.cjs: parseMediaManifest, resolveAssetUrl, extractReadyQueue con plan/cambios/medios, extractPendingProposals eje+video, payloads SALA_GAS, guardia fail-closed y encapsulamiento CSS.",
-    "node --test tests/*.cjs: toda la suite del portal (os-sala-listas, despacho-section, arquitectura, versiones).",
+    "node --test tests/embudo-pila.test.cjs: resolveEdgeBaseUrl (lista blanca Cloudflare/api), formatAutoPppKpi y YodMarketing.summarize con auto_ppp activo/inactivo.",
+    "node --test tests/*.cjs: toda la suite de yod-portal.",
     "node verify-os.cjs && node verify-portal.cjs && node verify-accesos.cjs && node verify-obra-app.cjs.",
-    "node scripts/versiones.cjs --check && node scripts/arquitectura.cjs --check && node scripts/verificar-impacto.cjs --repo yodesarrollomx/yod-portal.",
-    "Evaluación interactiva en Chrome headless (1280x800 escritorio y 390x844 móvil) sobre os/#/embudo con datos reales de sala-edicion y revisión visual de capturas."
+    "node scripts/versiones.cjs --check && node scripts/arquitectura.cjs --check && node scripts/verificar-impacto.cjs --repo yodesarrollomx/yod-portal."
   ],
-  "rollback": "Revertir el merge commit de este PR en yodesarrollomx/yod-portal (git revert -m 1 <merge_sha>) para restaurar el estado previo en main vía GitHub Pages sin tocar Sheets ni Sala de Edición."
+  "rollback": "Revertir el merge commit de este PR en yodesarrollomx/yod-portal (git revert -m 1 <merge_sha>) para regresar al estado previo sin tocar Sheets, Sala ni credenciales."
 }

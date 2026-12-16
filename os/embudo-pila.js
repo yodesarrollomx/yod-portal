@@ -23,6 +23,9 @@
   var DOC_URL_RE = /^https:\/\/docs\.google\.com\//;
   var HTTP_URL_RE = /^https?:\/\/[^\s"<>]{4,350}$/;
   var ID_TIRA_RE = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,199}$/;
+  var EDGE_URL_RE = /^https:\/\/(?:(?:[a-z0-9-]+\.)+workers\.dev|api\.yodesarrollo\.mx)(?:\/[a-z0-9/_-]*)?$/i;
+  var EDGE_TIMEOUT_MS = 4500;
+  var EDGE_LS_KEY = 'yod_embudo_edge_url';
 
   // ── Helpers puros (también expuestos para pruebas unitarias en Node) ────
   function esc(v) {
@@ -539,6 +542,34 @@
     };
   }
 
+  function resolveEdgeBaseUrl(win, storage) {
+    var raw = '';
+    try {
+      if (win && typeof win.YOD_EMBUDO_EDGE_URL === 'string' && win.YOD_EMBUDO_EDGE_URL.trim()) {
+        raw = win.YOD_EMBUDO_EDGE_URL.trim();
+      } else if (storage && typeof storage.getItem === 'function') {
+        raw = String(storage.getItem(EDGE_LS_KEY) || '').trim();
+      }
+    } catch (_e) { raw = ''; }
+    if (!raw || !EDGE_URL_RE.test(raw)) return '';
+    return raw.replace(/\/+$/, '');
+  }
+
+  function formatAutoPppKpi(m) {
+    if (!m || typeof m !== 'object') {
+      return { value: '—', sub: 'Consultando CRM y conectores…', autoActive: false };
+    }
+    var ap = m.autoPpp && typeof m.autoPpp === 'object' ? m.autoPpp : null;
+    if (ap && ap.activo === true) {
+      var citas = Number.isFinite(ap.citas_total) ? ap.citas_total : (m.appointments || 0);
+      var cierres = Number.isFinite(ap.cierres_total) ? ap.cierres_total : (m.clients || 0);
+      var sub = 'Auto · ' + (ap.citas_calendar || 0) + ' Cal (' + (ap.citas_con_grabacion || 0) + ' grab.) · ' + (ap.cierres_flujo || 0) + ' Flujo / ' + (ap.cierres_facturas || 0) + ' fact.';
+      return { value: citas + ' citas · ' + cierres + ' cierres', sub: sub, autoActive: true };
+    }
+    var val = m.appointments != null ? (m.appointments + ' citas · ' + (m.clients != null ? m.clients : 0) + ' cierres') : '—';
+    return { value: val, sub: 'CRM en vivo · pendiente activar Calendar y pagos', autoActive: false };
+  }
+
   var _internals = {
     parseMediaManifest: parseMediaManifest,
     resolveAssetUrl: resolveAssetUrl,
@@ -551,6 +582,8 @@
     buildUtm: buildUtm,
     planLimpio: planLimpio,
     cambioLimpio: cambioLimpio,
+    resolveEdgeBaseUrl: resolveEdgeBaseUrl,
+    formatAutoPppKpi: formatAutoPppKpi,
     svgLamina: svgLamina
   };
 
@@ -577,6 +610,7 @@
     loadingDia: false,
     loadingExp: false,
     expStatus: 'idle', // 'idle' | 'ok' | 'error'
+    sourceMode: 'direct', // 'direct' | 'edge'
     usingBackup: false,
     workingKey: '',
     fechaSala: todayIso(),
@@ -761,32 +795,62 @@
   function postSalaGas(payload) {
     var gas = authState.salaGas;
     var keys = getCandidateKeys();
-    if (!gas || !keys.length) return Promise.resolve({ skipped: true });
+    var edgeBase = resolveEdgeBaseUrl(root, typeof localStorage !== 'undefined' ? localStorage : null);
+    var edgeAllowed = payload && (payload.accion === 'decidir' || payload.accion === 'produccion' || payload.accion === 'expediente');
 
-    function tryIndex(i) {
-      var bodyPayload = Object.assign({}, payload, { clave: keys[i] });
-      var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      var t = ctl ? setTimeout(function () { ctl.abort(); }, SALA_TIMEOUT_MS) : null;
-      return fetch(gas, {
+    function postDirect() {
+      if (!gas || !keys.length) return Promise.resolve({ skipped: true });
+      function tryIndex(i) {
+        var bodyPayload = Object.assign({}, payload, { clave: keys[i] });
+        var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        var t = ctl ? setTimeout(function () { ctl.abort(); }, SALA_TIMEOUT_MS) : null;
+        return fetch(gas, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain' },
+          body: JSON.stringify(bodyPayload),
+          signal: ctl ? ctl.signal : undefined
+        }).then(function (r) {
+          return r.text().then(function (txt) {
+            try { return JSON.parse(txt); } catch (_e) { return { ok: r.ok }; }
+          });
+        }).finally(function () {
+          if (t) clearTimeout(t);
+        }).then(function (res) {
+          if (res && res.error && isKeyRejection(res.error) && i + 1 < keys.length) {
+            return tryIndex(i + 1);
+          }
+          if (res && !res.error) state.workingKey = keys[i];
+          return res;
+        });
+      }
+      return tryIndex(0);
+    }
+
+    if (edgeBase && edgeAllowed && authState.token) {
+      var ctlE = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      var tE = ctlE ? setTimeout(function () { ctlE.abort(); }, 15000) : null;
+      return fetch(edgeBase + '/accion', {
         method: 'POST',
-        headers: { 'Content-Type': 'text/plain' },
-        body: JSON.stringify(bodyPayload),
-        signal: ctl ? ctl.signal : undefined
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer ' + authState.token
+        },
+        body: JSON.stringify(payload),
+        signal: ctlE ? ctlE.signal : undefined
       }).then(function (r) {
-        return r.text().then(function (txt) {
-          try { return JSON.parse(txt); } catch (_e) { return { ok: r.ok }; }
+        return r.json().then(function (j) {
+          if (r.status === 401 || r.status === 403 || r.status === 400) return j;
+          if (!r.ok || !j || j.ok === false) throw new Error((j && j.error) || 'edge_fail');
+          return j.upstream || j;
         });
       }).finally(function () {
-        if (t) clearTimeout(t);
-      }).then(function (res) {
-        if (res && res.error && isKeyRejection(res.error) && i + 1 < keys.length) {
-          return tryIndex(i + 1);
-        }
-        if (res && !res.error) state.workingKey = keys[i];
-        return res;
+        if (tE) clearTimeout(tE);
+      }).catch(function () {
+        return postDirect();
       });
     }
-    return tryIndex(0);
+
+    return postDirect();
   }
 
   function selectDefaultItem() {
@@ -866,81 +930,139 @@
 
     state.loadingDia = true;
     state.loadingExp = true;
+    state.sourceMode = 'direct';
     render();
 
-    var mediosPromise = fetchJsonTimeout(MEDIOS_URL + '?v=' + Date.now(), STATIC_TIMEOUT_MS)
-      .then(function (raw) {
-        if (myEpoch !== state.fetchEpoch || token !== authState.token) return;
-        state.mediaMap = parseMediaManifest(raw);
-        upgradeItemsMedia();
-        safeReRender();
-      })
-      .catch(function () {});
+    var edgeBase = resolveEdgeBaseUrl(root, typeof localStorage !== 'undefined' ? localStorage : null);
+    function runDirectLoads() {
+      var mediosPromise = fetchJsonTimeout(MEDIOS_URL + '?v=' + Date.now(), STATIC_TIMEOUT_MS)
+        .then(function (raw) {
+          if (myEpoch !== state.fetchEpoch || token !== authState.token) return;
+          state.mediaMap = parseMediaManifest(raw);
+          upgradeItemsMedia();
+          safeReRender();
+        })
+        .catch(function () {});
 
-    var expPromise = fetchSalaResource('expedientes')
-      .then(function (expJson) {
+      var expPromise = fetchSalaResource('expedientes')
+        .then(function (expJson) {
+          if (myEpoch !== state.fetchEpoch || token !== authState.token) return;
+          state.loadingExp = false;
+          state.expStatus = 'ok';
+          var parsed = extractReadyQueue(expJson, readPublicadasLS(), state.mediaMap);
+          state.colaListas = parsed.items;
+          state.salidaPlan = parsed.plan;
+          state.enCambioCount = parsed.enCambioCount;
+          syncResumenCountLS(parsed.items.length);
+          selectDefaultItem();
+          writeSessionCache(token);
+          safeReRender();
+        })
+        .catch(function () {
+          if (myEpoch !== state.fetchEpoch || token !== authState.token) return;
+          state.loadingExp = false;
+          if (!state.colaListas.length) state.expStatus = 'error';
+          safeReRender();
+        });
+
+      var diaPromise = fetchSalaResource('dia')
+        .then(function (j) {
+          if (!Array.isArray(j.propuestas)) throw new Error('dia_invalido');
+          return { data: j, backup: false };
+        })
+        .catch(function () {
+          return fetchJsonTimeout(MANIFIESTO_URL + '?v=' + Date.now(), STATIC_TIMEOUT_MS)
+            .then(function (m) { return { data: m, backup: true }; })
+            .catch(function () { return null; });
+        })
+        .then(function (diaRes) {
+          if (myEpoch !== state.fetchEpoch || token !== authState.token) return;
+          state.loadingDia = false;
+          if (diaRes && diaRes.data) {
+            state.usingBackup = !!diaRes.backup;
+            state.fechaSala = diaRes.data.fecha || todayIso();
+            state.porAprobar = extractPendingProposals(diaRes.data, state.mediaMap);
+            selectDefaultItem();
+            writeSessionCache(token);
+          }
+          safeReRender();
+        });
+
+      var embPromise = fetchJsonTimeout(EMBUDO_JSON_URL + '?v=' + Date.now(), STATIC_TIMEOUT_MS)
+        .then(function (emb) {
+          if (myEpoch !== state.fetchEpoch || token !== authState.token) return;
+          state.embudoJson = emb;
+          writeSessionCache(token);
+          safeReRender();
+        })
+        .catch(function () {});
+
+      var mktPromise = !state.marketingSummary && root.YodMarketing && typeof root.YodMarketing.load === 'function'
+        ? root.YodMarketing.load(token).then(function (r) {
+            if (myEpoch !== state.fetchEpoch || token !== authState.token) return;
+            if (r && r.summary) {
+              state.marketingSummary = r.summary;
+              safeReRender();
+            }
+          }).catch(function () {})
+        : Promise.resolve();
+
+      return Promise.allSettled([mediosPromise, expPromise, diaPromise, embPromise, mktPromise]);
+    }
+
+    if (edgeBase) {
+      var ctlSnap = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      var tSnap = ctlSnap ? setTimeout(function () { ctlSnap.abort(); }, EDGE_TIMEOUT_MS) : null;
+      return fetch(edgeBase + '/snapshot', {
+        cache: 'no-store',
+        headers: { 'Authorization': 'Bearer ' + token },
+        signal: ctlSnap ? ctlSnap.signal : undefined
+      }).then(function (r) {
+        if (!r.ok) throw new Error('edge_http_' + r.status);
+        return r.json();
+      }).finally(function () {
+        if (tSnap) clearTimeout(tSnap);
+      }).then(function (snap) {
         if (myEpoch !== state.fetchEpoch || token !== authState.token) return;
-        state.loadingExp = false;
-        state.expStatus = 'ok';
-        var parsed = extractReadyQueue(expJson, readPublicadasLS(), state.mediaMap);
-        state.colaListas = parsed.items;
-        state.salidaPlan = parsed.plan;
-        state.enCambioCount = parsed.enCambioCount;
-        syncResumenCountLS(parsed.items.length);
+        if (!snap || typeof snap !== 'object' || (!snap.expedientes && !snap.dia)) {
+          throw new Error('edge_empty');
+        }
+        state.sourceMode = 'edge';
+        if (snap.medios) state.mediaMap = parseMediaManifest(snap.medios);
+        if (snap.expedientes) {
+          state.loadingExp = false;
+          state.expStatus = 'ok';
+          var parsedE = extractReadyQueue(snap.expedientes, readPublicadasLS(), state.mediaMap);
+          state.colaListas = parsedE.items;
+          state.salidaPlan = parsedE.plan;
+          state.enCambioCount = parsedE.enCambioCount;
+          syncResumenCountLS(parsedE.items.length);
+        } else {
+          state.loadingExp = false;
+        }
+        if (snap.dia && Array.isArray(snap.dia.propuestas)) {
+          state.loadingDia = false;
+          state.usingBackup = false;
+          state.fechaSala = snap.dia.fecha || todayIso();
+          state.porAprobar = extractPendingProposals(snap.dia, state.mediaMap);
+        } else {
+          state.loadingDia = false;
+        }
+        if (snap.embudo) state.embudoJson = snap.embudo;
+        if (snap.marketing && root.YodMarketing && typeof root.YodMarketing.summarize === 'function') {
+          var mergedMkt = snap.auto_ppp ? Object.assign({}, snap.marketing, { auto_ppp: snap.auto_ppp }) : snap.marketing;
+          state.marketingSummary = root.YodMarketing.summarize(mergedMkt);
+        }
         selectDefaultItem();
         writeSessionCache(token);
         safeReRender();
-      })
-      .catch(function () {
+      }).catch(function () {
         if (myEpoch !== state.fetchEpoch || token !== authState.token) return;
-        state.loadingExp = false;
-        if (!state.colaListas.length) state.expStatus = 'error';
-        safeReRender();
+        return runDirectLoads();
       });
+    }
 
-    var diaPromise = fetchSalaResource('dia')
-      .then(function (j) {
-        if (!Array.isArray(j.propuestas)) throw new Error('dia_invalido');
-        return { data: j, backup: false };
-      })
-      .catch(function () {
-        return fetchJsonTimeout(MANIFIESTO_URL + '?v=' + Date.now(), STATIC_TIMEOUT_MS)
-          .then(function (m) { return { data: m, backup: true }; })
-          .catch(function () { return null; });
-      })
-      .then(function (diaRes) {
-        if (myEpoch !== state.fetchEpoch || token !== authState.token) return;
-        state.loadingDia = false;
-        if (diaRes && diaRes.data) {
-          state.usingBackup = !!diaRes.backup;
-          state.fechaSala = diaRes.data.fecha || todayIso();
-          state.porAprobar = extractPendingProposals(diaRes.data, state.mediaMap);
-          selectDefaultItem();
-          writeSessionCache(token);
-        }
-        safeReRender();
-      });
-
-    var embPromise = fetchJsonTimeout(EMBUDO_JSON_URL + '?v=' + Date.now(), STATIC_TIMEOUT_MS)
-      .then(function (emb) {
-        if (myEpoch !== state.fetchEpoch || token !== authState.token) return;
-        state.embudoJson = emb;
-        writeSessionCache(token);
-        safeReRender();
-      })
-      .catch(function () {});
-
-    var mktPromise = !state.marketingSummary && root.YodMarketing && typeof root.YodMarketing.load === 'function'
-      ? root.YodMarketing.load(token).then(function (r) {
-          if (myEpoch !== state.fetchEpoch || token !== authState.token) return;
-          if (r && r.summary) {
-            state.marketingSummary = r.summary;
-            safeReRender();
-          }
-        }).catch(function () {})
-      : Promise.resolve();
-
-    return Promise.allSettled([mediosPromise, expPromise, diaPromise, embPromise, mktPromise]);
+    return runDirectLoads();
   }
 
   // ── Toast & Undo ───────────────────────────────────────────────────────
@@ -1201,7 +1323,7 @@
     var m = state.marketingSummary;
     var leadsTxt = m && m.leads != null ? String(m.leads) : '—';
     var leadsSub = m && m.period ? m.period : 'CRM + Meta';
-    var citasCierresTxt = m && m.appointments != null ? (m.appointments + ' citas · ' + m.clients + ' cierres') : '—';
+    var autoPppKpi = formatAutoPppKpi(m);
 
     return '<div class="ep-kpi-strip" aria-label="Resumen del embudo">' +
       '<div class="ep-kpi">' +
@@ -1221,8 +1343,8 @@
       '</div>' +
       '<div class="ep-kpi">' +
         '<span>Citas y cierres PPP</span>' +
-        '<strong class="ep-tnum">' + esc(citasCierresTxt) + '</strong>' +
-        '<small>Auto · Calendar, grabaciones, facturas y pagos</small>' +
+        '<strong class="ep-tnum">' + esc(autoPppKpi.value) + '</strong>' +
+        '<small>' + esc(autoPppKpi.sub) + '</small>' +
       '</div>' +
     '</div>';
   }
@@ -1513,7 +1635,7 @@
     } else if (state.usingBackup) {
       statusPill = '<button class="ep-status-pill warn" type="button" id="epRetryBtn"><i class="ti ti-history"></i> Respaldo · Reintentar Sala</button>';
     } else {
-      statusPill = '<span class="ep-status-pill ok"><i class="ti ti-circle-check"></i> Sala en línea</span>';
+      statusPill = '<span class="ep-status-pill ok"><i class="ti ti-circle-check"></i> ' + (state.sourceMode === 'edge' ? 'Edge en línea' : 'Sala en línea') + '</span>';
     }
 
     var mainColHtml = '';
