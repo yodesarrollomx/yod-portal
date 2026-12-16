@@ -1,6 +1,6 @@
 # Fichas de los componentes
 
-> Generado desde modelo.json. No editar a mano. Revisión 2026-11-23.arbol-ppp.2 · 2026-11-23.
+> Generado desde modelo.json. No editar a mano. Revisión 2026-12-15.embudo-pila.1 · 2026-12-15.
 
 ## SYS-DESPACHO · El Despacho
 

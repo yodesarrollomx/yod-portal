@@ -20,6 +20,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.24.0/dist/tabler-icons.min.css">
   <link rel="stylesheet" href="styles.css?v=20261117-jarvis-native1">
+  <link rel="stylesheet" href="embudo-pila.css?v=20261117-jarvis-native1">
   <link rel="stylesheet" href="ui-chrome.css?v=20261117-jarvis-native1">
   <link rel="stylesheet" href="../despacho3d/equipo.css?v=20261117-jarvis-native1">
   <script src="ui-chrome.js?v=20261117-jarvis-native1" defer></script>
@@ -147,23 +148,27 @@
           <div class="despacho-canvas" id="despachoCanvas"></div>
         </section>
 
-        <!-- Embudo comercial como SECCIÓN del tablero: al cerrar la Sala te deja aquí -->
+        <!-- Embudo comercial: Pila Diaria (Concepto 1) + puertas clásicas colapsables -->
         <section class="section" id="seccionEmbudo" hidden>
-          <div class="section-head"><div><p class="eyebrow">Embudo comercial</p><h2>Tus tres puertas</h2></div></div>
-          <div class="emb-cards">
-            <a class="emb-card destacada" href="#/embudo/sala">
-              <span class="emb-ico"><i class="ti ti-photo-edit"></i></span>
-              <div><p class="emb-t">Sala de Edición</p><p class="emb-s" data-sala-listas="Tu montón listo para lanzar y lo que espera tu palabra">Tu montón listo para lanzar y lo que espera tu palabra</p></div>
-              <span class="emb-cta">Entrar <i class="ti ti-arrow-right"></i></span></a>
-            <a class="emb-card" href="#/embudo/metricas">
-              <span class="emb-ico"><i class="ti ti-chart-funnel"></i></span>
-              <div><p class="emb-t">Métricas del embudo</p><p class="emb-s">Leads, tráfico y publicaciones</p></div>
-              <span class="emb-cta">Ver <i class="ti ti-arrow-right"></i></span></a>
-            <a class="emb-card" href="#/embudo/ppp">
-              <span class="emb-ico"><i class="ti ti-map-2"></i></span>
-              <div><p class="emb-t">Plan de Potencial</p><p class="emb-s">Así lo ve quien llega por tus publicaciones</p></div>
-              <span class="emb-cta">Ver <i class="ti ti-arrow-right"></i></span></a>
-          </div>
+          <div id="embudoPilaMount" class="ep-mount"></div>
+          <details class="ep-classic-doors" id="embClassicDoors">
+            <summary><i class="ti ti-adjustments-horizontal"></i> Herramientas clásicas (Sala · Métricas · Plan de Potencial)</summary>
+            <div class="section-head"><div><p class="eyebrow">Embudo comercial</p><h2>Tus tres puertas</h2></div></div>
+            <div class="emb-cards">
+              <a class="emb-card destacada" href="#/embudo/sala">
+                <span class="emb-ico"><i class="ti ti-photo-edit"></i></span>
+                <div><p class="emb-t">Sala de Edición</p><p class="emb-s" data-sala-listas="Tu montón listo para lanzar y lo que espera tu palabra">Tu montón listo para lanzar y lo que espera tu palabra</p></div>
+                <span class="emb-cta">Entrar <i class="ti ti-arrow-right"></i></span></a>
+              <a class="emb-card" href="#/embudo/metricas">
+                <span class="emb-ico"><i class="ti ti-chart-funnel"></i></span>
+                <div><p class="emb-t">Métricas del embudo</p><p class="emb-s">Leads, tráfico y publicaciones</p></div>
+                <span class="emb-cta">Ver <i class="ti ti-arrow-right"></i></span></a>
+              <a class="emb-card" href="#/embudo/ppp">
+                <span class="emb-ico"><i class="ti ti-map-2"></i></span>
+                <div><p class="emb-t">Plan de Potencial</p><p class="emb-s">Así lo ve quien llega por tus publicaciones</p></div>
+                <span class="emb-cta">Ver <i class="ti ti-arrow-right"></i></span></a>
+            </div>
+          </details>
         </section>
 
         <section class="section operation-section" id="operacion" aria-labelledby="operation-title">
@@ -263,6 +268,7 @@
   <script src="load-plan-boot.js?v=20261117-jarvis-native1"></script>
   <script src="tu-palabra.js?v=20261117-jarvis-native1"></script>
   <script src="atorados.js?v=20261117-jarvis-native1"></script>
+  <script src="embudo-pila.js?v=20261117-jarvis-native1"></script>
   <script src="app.js?v=20261117-jarvis-native1"></script>
   <script src="maquinas.js?v=20261117-jarvis-native1"></script>
   <script src="https://yodesarrollomx.github.io/potenciales-yod/portero.js?v=20261031-fase1-e2"></script>

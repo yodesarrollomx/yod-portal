@@ -1,6 +1,6 @@
 # YOD OS · Cobertura de la oficina
 
-**Observación:** 2026-10-07T05:34:28Z · **Revisión:** 2026-11-23.arbol-ppp.2
+**Observación:** 2026-10-07T05:34:28Z · **Revisión:** 2026-12-15.embudo-pila.1
 
 **Encargado de verificación:** Coordinación técnica YOD
 
