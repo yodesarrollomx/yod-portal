@@ -1,9 +1,21 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
+const {createHash}=require('node:crypto');
 const schema=require('../docs/arquitectura/ppp-volumenes-nativos.schema.json');
 const load=()=>import('../despacho3d/project-station.mjs');
 const workspace=()=>import('../despacho3d/agent-workspace.mjs');
 const now=Date.parse('2026-10-20T20:00:00Z'),clone=structuredClone;
+function stableJson(value){
+ if(Array.isArray(value))return '['+value.map(stableJson).join(',')+']';
+ if(value!==null&&typeof value==='object')return '{'+Object.keys(value).sort().map(k=>JSON.stringify(k)+':'+stableJson(value[k])).join(',')+'}';
+ return JSON.stringify(value);
+}
+function attachHumanApproval(proposal){
+ const payload_hash=createHash('sha256').update(stableJson({kind:'native_volumes',case_id:proposal.case_id,board_case_id:proposal.board_case_id,scenario_id:proposal.scenario_id,base_revision:proposal.base_revision||proposal.revision,motivo:proposal.motivo??'',before_volumes:proposal.before_volumes,volumes:proposal.volumes}),'utf8').digest('hex');
+ proposal.payload_hash=payload_hash;
+ proposal.human_approval={version:1,receipt_id:'hclick-00000000-0000-4000-8000-000000000001',proposal_id:proposal.request_id,action:'ppp_apply_native_volumes',base_version:proposal.base_revision||proposal.revision,payload_hash,channel:'human_ui_click',issued_at:new Date(now-2000).toISOString(),expires_at:new Date(now+118000).toISOString(),consumed_at:new Date(now-1000).toISOString(),nonce:'a'.repeat(32),signature:'b'.repeat(64)};
+ return proposal;
+}
 function fixture(){
  const capability={schema:2,read:true,write:true,max_volumes:16,allocation_modes:['preserve','built_area'],shared_resources:[{id:'shared-parking',label:'Estacionamiento compartido'},{id:'shared-circulation',label:'Circulaciones comunes'}],fields:clone(schema['x-native-fields'])};
  const rows=Array.from({length:3},(_,i)=>({id:'synthetic-volume-'+i,values:Object.fromEntries(capability.fields.map(f=>[f.id,f.type==='text'?'Volumen '+(i+1):f.derived?null:Math.max(f.min||0,1)]))}));
@@ -12,7 +24,7 @@ function fixture(){
  volumes.volumes[1].values.units_per_level=7;
  const board={case_id:'synthetic-agent',scenario_id:'synthetic-scenario',revision:'revision-before',confirmed:true,pending:false,metadata:{model_type:'vertical'},version_context:{read_only:true},capabilities:{volumes:capability},volumes:before};
  const link={board_case_id:'synthetic-board'};
- const proposal={kind:'native_volumes',request_id:'same-request',case_id:board.case_id,board_case_id:link.board_case_id,scenario_id:board.scenario_id,revision:board.revision,base_revision:board.revision,before_volumes:clone(before),volumes:clone(volumes),user_confirmed:true,apply_requested_at:new Date(now-1000).toISOString(),apply_expires_at:new Date(now+119000).toISOString()};
+ const proposal=attachHumanApproval({kind:'native_volumes',request_id:'same-request',case_id:board.case_id,board_case_id:link.board_case_id,scenario_id:board.scenario_id,revision:board.revision,base_revision:board.revision,before_volumes:clone(before),volumes:clone(volumes),user_confirmed:true,apply_requested_at:new Date(now-1000).toISOString(),apply_expires_at:new Date(now+119000).toISOString()});
  return{board,link,proposal,capability};
 }
 function saved(f){
@@ -26,7 +38,7 @@ function resolved(r){return{ok:true,request_id:r.request_id,estado:'applied',sta
 test('native proposals use the exact schema2 drivers and preserve all inactive rows independently of Puesto2',async()=>{
  const {nativeVolumeProposal}=await load(),{proposalState}=await workspace();
  for(const case_id of ['synthetic-agent','another-authorized-vertical']){
-  const f=fixture();f.board.case_id=case_id;f.proposal.case_id=case_id;
+  const f=fixture();f.board.case_id=case_id;f.proposal.case_id=case_id;attachHumanApproval(f.proposal);
   const p=nativeVolumeProposal(f.board,f.proposal,f.link,{now});
   assert.equal(proposalState(f.board,f.proposal,null,f.link,now),'ready');
   assert.equal(p.case_id,case_id);assert.notEqual(p.case_id,p.board_case_id);assert.equal(p.before_volumes.volumes.length,3);assert.equal(p.volumes.count,2);assert.equal(p.volumes.volumes.length,3);
@@ -40,6 +52,9 @@ test('a native UI click cannot invent tool confirmation or extend the explicit t
  const {nativeVolumeProposal}=await load();
  for(const change of [{user_confirmed:false},{apply_requested_at:null},{apply_expires_at:null}]){
   const f=fixture();assert.throws(()=>nativeVolumeProposal(f.board,{...f.proposal,...change},f.link,{now}),/confirmation_required/);
+ }
+ for(const change of [{human_approval:null},{human_approval:{...fixture().proposal.human_approval,channel:'voice'}}]){
+  const f=fixture();assert.throws(()=>nativeVolumeProposal(f.board,{...f.proposal,...change},f.link,{now}),/human_click_required/);
  }
  for(const change of [{apply_expires_at:new Date(now).toISOString()},{apply_requested_at:new Date(now+5001).toISOString()},{apply_expires_at:new Date(now+120000).toISOString()}]){
   const f=fixture();assert.throws(()=>nativeVolumeProposal(f.board,{...f.proposal,...change},f.link,{now}),/confirmation_expired/);
@@ -239,7 +254,7 @@ test('native field authority preserves the fractional units-per-level contract t
 
 test('17 units across three levels preserves the explicit fractional driver and accepts only the canonical Sheets integer receipt',async()=>{
  const {nativeVolumeProposal,nativeVolumeReceipt,nativeVolumeCollection}=await load(),f=fixture();
- f.proposal.volumes.volumes[0].values.residential_levels=3;f.proposal.volumes.volumes[0].values.units_per_level=5.666667;
+ f.proposal.volumes.volumes[0].values.residential_levels=3;f.proposal.volumes.volumes[0].values.units_per_level=5.666667;attachHumanApproval(f.proposal);
  const proposal=nativeVolumeProposal(f.board,f.proposal,f.link,{now});
  assert.equal(proposal.volumes.volumes[0].values.units_per_level,5.666667);assert.equal(Object.hasOwn(proposal.volumes.volumes[0].values,'units'),false);
  const s=saved(f);s.board.volumes.volumes[0].values.units=17;s.ack.native_collection=clone(s.board.volumes);
@@ -260,7 +275,7 @@ test('shared allocation capability preserves every authorized resource without p
 test('a shared-cost mode-only change is bound to before, original request, canonical receipt and recovery identity',async()=>{
  const {nativeVolumeProposal,nativeVolumeReceipt}=await load(),{createNativeVolumeRecovery}=await workspace(),f=fixture();
  f.proposal.volumes=clone(f.proposal.before_volumes);for(const row of f.proposal.volumes.volumes)for(const field of f.capability.fields.filter(field=>!field.writable))delete row.values[field.id];
- f.proposal.volumes.shared_allocation_mode='built_area';const proposal=nativeVolumeProposal(f.board,f.proposal,f.link,{now});assert.equal(proposal.volumes.shared_allocation_mode,'built_area');
+ f.proposal.volumes.shared_allocation_mode='built_area';attachHumanApproval(f.proposal);const proposal=nativeVolumeProposal(f.board,f.proposal,f.link,{now});assert.equal(proposal.volumes.shared_allocation_mode,'built_area');
  const changedBefore=clone(f.proposal);changedBefore.before_volumes.shared_allocation_mode='built_area';assert.throws(()=>nativeVolumeProposal(f.board,changedBefore,f.link,{now}),/stale/);
  const s=saved(f),receipt=nativeVolumeReceipt(s.ack,proposal,s.board,f.link);assert.equal(receipt.native_collection.shared_allocation_mode,'built_area');
  const wrong=clone(s);wrong.ack.native_collection.shared_allocation_mode='preserve';wrong.board.volumes=clone(wrong.ack.native_collection);assert.throws(()=>nativeVolumeReceipt(wrong.ack,proposal,wrong.board,f.link),/receipt_response_mismatch/);

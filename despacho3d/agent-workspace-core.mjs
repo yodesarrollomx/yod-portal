@@ -8,7 +8,7 @@ import {officeFastSessions} from './office-preparation.mjs?v=unified283';
 import {mountMeeting} from './meeting-view.mjs?v=132';
 import {mountWorkView} from './work-view.mjs?v=core1';
 import {PROFILE_WORK_LANES,profileWorkView,nextRecordedTask} from './profile-work.mjs?v=140';
-import {registeredBoard,resolveBoard,stationIdentity,nativeBoardState,nativeVolumeCapability,nativeVolumeProposal,nativeVolumeReceipt,nativeVolumeReconciliation,proposalDiscardPayload,nativeVolumeRejection} from './project-station.mjs?v=native-volumes3';
+import {registeredBoard,resolveBoard,stationIdentity,nativeBoardState,nativeVolumeCapability,nativeVolumeProposal,nativeVolumeReceipt,nativeVolumeReconciliation,proposalDiscardPayload,nativeVolumeRejection,proposalCanonicalPayload,computeProposalPayloadHash,isValidHumanApproval,isValidHumanReceipt} from './project-station.mjs?v=native-volumes3';
 import {mountKnowledgeBoard} from './knowledge-board.mjs?v=128';
 import {createFrameTransport,validateWorkspaceSources,workspaceSourceNotice} from './conversation.mjs?v=ppp-connect1';
 import {validateFastSession} from './fast-lane.mjs';
@@ -35,10 +35,39 @@ export async function reviewPresentedGoal(controller,value,isCurrent=()=>true){
 }
 export function proposalState(board,proposal,application=null,link=null,now=Date.now()){
  if(application)return application.request_id===proposal.request_id?application.status:'board_pending';
- if(proposal.kind==='native_volumes'){try{nativeVolumeProposal(board,proposal,link,{now});return 'ready';}catch(error){return error.message;}}
+ if(proposal.kind==='native_volumes'){try{nativeVolumeProposal(board,proposal,link,{now,confirm:Boolean(proposal.apply_requested_at)});return 'ready';}catch(error){return error.message;}}
  if(!board?.confirmed||board.pending)return 'board_pending';
  if(board.case_id!==proposal.case_id||board.scenario_id!==proposal.scenario_id||board.revision!==proposal.revision)return 'stale';
  return 'ready';
+}
+// E-011: only an explicit, trusted human UI click may mint and consume a single-use
+// server-signed receipt bound to proposal_id + exact SHA-256 payload_hash before yod:ppp:apply.
+export async function authorizeHumanProposalApply({board,proposal,link,clickEvent,request,now=Date.now,computeHash=computeProposalPayloadHash}){
+ if(!clickEvent||clickEvent.isTrusted!==true||(clickEvent.type!==undefined&&clickEvent.type!=='click'))throw Error('human_click_required');
+ if(!proposal||typeof proposal.request_id!=='string'||!proposal.request_id||proposal.apply_requested_at)throw Error('apply_already_requested');
+ const state=proposalState(board,proposal,null,link,now());
+ if(state!=='ready')throw Error(state);
+ const payload_hash=await computeHash(proposal);
+ if(proposal.payload_hash&&proposal.payload_hash!==payload_hash)throw Error('payload_hash_mismatch');
+ const approval=await request('/board/human-approval',{
+  proposal_id:proposal.request_id,payload_hash,
+  interaction:{source:'human_ui_click',trusted_event:true,clicked_at:new Date(now()).toISOString()}
+ });
+ if(approval?.ok!==true||approval.proposal_id!==proposal.request_id||approval.payload_hash!==payload_hash||!isValidHumanReceipt(approval.human_receipt,proposal,payload_hash,{now:now()}))throw Error('invalid_human_receipt');
+ const applied=await request('/board/apply',{
+  proposal_id:proposal.request_id,payload_hash,
+  human_receipt:approval.human_receipt,
+  payload:proposalCanonicalPayload(proposal)
+ });
+ if(applied?.ok!==true||applied.proposal_id!==proposal.request_id||applied.payload_hash!==payload_hash||!applied.proposal)throw Error('invalid_human_receipt');
+ const returnedHash=await computeHash(applied.proposal);
+ if(returnedHash!==payload_hash)throw Error('payload_hash_mismatch');
+ if(!isValidHumanApproval(applied.proposal.human_approval,applied.proposal,payload_hash,{now:now(),checkExpiry:true}))throw Error('human_click_required');
+ const verified=proposal.kind==='native_volumes'
+  ?nativeVolumeProposal(board,applied.proposal,link,{now:now(),confirm:true})
+  :applied.proposal;
+ if(verified.user_confirmed!==true||verified.request_id!==proposal.request_id||verified.case_id!==board.case_id||verified.scenario_id!==board.scenario_id||verified.revision!==board.revision)throw Error('human_click_required');
+ return{proposal:verified,payload_hash,human_approval:verified.human_approval};
 }
 export function boardURL(caseId,source){const board=registeredBoard(source,caseId);if(!board)throw Error('unregistered_board');return board.url;}
 
@@ -123,7 +152,7 @@ export function createWorkspace({mountAvatarCard,container,getSelection,transpor
  const nativeRecovery=createNativeVolumeRecovery();
  let documentTray=null,moacModel={phase:'loading',notice:'Consultando el MOAC del proyecto…'};
  function paintMoac(){paintNativeMoac({container:sections.moac,model:moacModel,refresh:()=>void readSources(),doc});}
- let selected=null,credential=null,disposed=false,timer=null,busy=false,tab='ppp',frame=null,nonce=null,board=null,boardRevision=null,conversation=null,proposals=[],generation=0,fetching=false,active=true,lastTaskRead=0,application=null,lastAppliedCalculated=null,lastAppliedSuperseded=false,lastAppliedRejection=false,applyTimer=null,boardHandshakeTimer=null,boardHandshakeTimedOut=false,boardReadingReceived=false,boardLink=null,readingSources=null,sourceAttempts=0,sourceRetryAt=0,goalDraft={title:'',instruction:'',criterion:''},goalSnapshot=null,goalState={model:null,status:'disconnected',notice:'',pending:null},taskModelKey=null,focusedGoal=null;
+ let selected=null,credential=null,disposed=false,timer=null,busy=false,tab='ppp',frame=null,nonce=null,board=null,boardRevision=null,conversation=null,proposals=[],generation=0,fetching=false,active=true,lastTaskRead=0,application=null,approving=null,lastAppliedCalculated=null,lastAppliedSuperseded=false,lastAppliedRejection=false,applyTimer=null,boardHandshakeTimer=null,boardHandshakeTimedOut=false,boardReadingReceived=false,boardLink=null,readingSources=null,sourceAttempts=0,sourceRetryAt=0,goalDraft={title:'',instruction:'',criterion:''},goalSnapshot=null,goalState={model:null,status:'disconnected',notice:'',pending:null},taskModelKey=null,focusedGoal=null;
  const navigation=createWorkspaceNavigation({win,getFrame:()=>frame,getBinding:()=>boardLink&&{...boardLink,nonce},onContext:()=>onPresentation(),getContext:()=>({
   authorized:!disposed&&active&&!!selected&&getSelection()?.case_id===selected.case_id,
   pilot:!!selected&&isPuesto2(selected,presentationLocation(win)),case_id:selected?.case_id,
@@ -297,17 +326,40 @@ export function createWorkspace({mountAvatarCard,container,getSelection,transpor
   links.replaceChildren(...(s.links||[]).slice(0,10).map(l=>button(l.title,()=>void command('navegador_abrir',{url:l.url}))));
   activity.replaceChildren(...(s.activity||[]).slice(0,8).map(a=>el('li',a.action+' · '+({working:'en curso',completed:'completado',failed:'sin completar'}[a.status]||a.status)+' · '+new Date(a.at).toLocaleTimeString())));
  }
- function postBoard(type,extra={}){if(frame&&selected&&boardLink?.bridge)frame.contentWindow?.postMessage({type,version:1,nonce,case_id:boardLink.board_case_id,...{board_case_id:boardLink.board_case_id,...(selected.ppp?.scenario_id?{scenario_id:selected.ppp.scenario_id}:{})},...(type==='yod:ppp:hello'&&getSelection()?.case_id===selected.case_id?{agent_case_id:selected.case_id,presentation:{volume_draft:true}}:{}),...extra},boardLink.origin);}
- function applyProposal(p){
-
-    if(p.kind==='native_volumes'&&!nativeRecovery.writeAllowed(p))return reconcileNative(p);
-    if(application||receipts.size>=8||receipts.has(p.request_id)||!getSelection()?.can_enqueue||getSelection()?.case_id!==selected?.case_id||proposalState(board,p,application,boardLink)!=='ready')return;
-    let proposal;try{proposal=p.kind==='native_volumes'?nativeVolumeProposal(board,p,boardLink):{...p,case_id:boardLink.board_case_id};}catch{return;}
-    if(p.kind==='native_volumes'&&!nativeRecovery.takeWrite(p))return;
-    application={request_id:p.request_id,status:'sending',proposal};lastAppliedCalculated=null;lastAppliedSuperseded=false;lastAppliedRejection=false;
-    applyNotice.textContent='Ajuste enviado. Esperando guardado y recálculo; no repitas la solicitud.';
-    paintProposals();postBoard('yod:ppp:apply',{proposal});
-    waitForReceipt(p);
+ function postBoard(type,extra={}){
+  if(type==='yod:ppp:apply'&&!isValidHumanApproval(extra?.human_approval||extra?.proposal?.human_approval,extra?.proposal,extra?.proposal?.payload_hash))return false;
+  if(frame&&selected&&boardLink?.bridge){frame.contentWindow?.postMessage({type,version:1,nonce,case_id:boardLink.board_case_id,...{board_case_id:boardLink.board_case_id,...(selected.ppp?.scenario_id?{scenario_id:selected.ppp.scenario_id}:{})},...(type==='yod:ppp:hello'&&getSelection()?.case_id===selected.case_id?{agent_case_id:selected.case_id,presentation:{volume_draft:true}}:{}),...extra},boardLink.origin);return true;}
+  return false;
+ }
+ async function applyProposal(p,clickEvent){
+  if(!clickEvent||clickEvent.isTrusted!==true)return false;
+  if(p.kind==='native_volumes'&&!nativeRecovery.writeAllowed(p))return reconcileNative(p);
+  if(approving||application||receipts.size>=8||receipts.has(p.request_id)||!getSelection()?.can_enqueue||getSelection()?.case_id!==selected?.case_id||proposalState(board,p,application,boardLink)!=='ready')return false;
+  const own=generation;approving=p.request_id;
+  applyNotice.textContent='Validando tu clic de confirmación contra la propuesta exacta…';
+  paintProposals();
+  try{
+   const authorized=await authorizeHumanProposalApply({board,proposal:p,link:boardLink,clickEvent,request});
+   if(disposed||own!==generation||getSelection()?.case_id!==selected?.case_id||!getSelection()?.can_enqueue||application||receipts.has(p.request_id))return false;
+   const outbound=p.kind==='native_volumes'?nativeVolumeProposal(board,authorized.proposal,boardLink):{...authorized.proposal,case_id:boardLink.board_case_id};
+   if(p.kind==='native_volumes'&&!nativeRecovery.takeWrite(authorized.proposal))return false;
+   application={request_id:p.request_id,status:'sending',proposal:outbound};lastAppliedCalculated=null;lastAppliedSuperseded=false;lastAppliedRejection=false;
+   applyNotice.textContent='Clic confirmado y ajuste enviado. Esperando guardado y recálculo; no repitas la solicitud.';
+   paintProposals();
+   if(!postBoard('yod:ppp:apply',{proposal:outbound,human_approval:authorized.human_approval})){application=null;applyNotice.textContent='No se pudo enviar el ajuste al tablero. No se aplicaron cambios.';paintProposals();return false;}
+   waitForReceipt(outbound);
+   return true;
+  }catch(error){
+   if(own===generation&&!disposed){
+    const code=error?.message;
+    applyNotice.textContent=code==='payload_hash_mismatch'?'La propuesta cambió respecto al texto revisado. Actualiza y vuelve a revisar antes de confirmar.':code==='human_receipt_expired'?'La confirmación venció. Revisa de nuevo la propuesta y pulsa Aplicar.':code==='human_receipt_revoked'?'La confirmación fue revocada. Revisa de nuevo la propuesta y pulsa Aplicar.':code==='human_receipt_reused'?'Ese recibo de confirmación ya fue utilizado.':code==='board_changed'?'El tablero cambió mientras confirmabas. Revisa la versión vigente antes de aplicar.':'Se requiere clic humano directo sobre la propuesta vigente para aplicar cambios PPP.';
+    void refresh();
+   }
+   return false;
+  }finally{
+   if(approving===p.request_id)approving=null;
+   if(own===generation&&!disposed)paintProposals();
+  }
  }
  function waitForReceipt(p){
   clearTimeout(applyTimer);const own=generation;
@@ -341,11 +393,11 @@ export function createWorkspace({mountAvatarCard,container,getSelection,transpor
  }
  function dispatchRequested(){
   if(!active||tab!=='ppp'||receipts.size>=8)return;
+  // E-011: never auto-dispatch yod:ppp:apply from polls, iframe messages or voice state.
+  // Only read-only receipt reconciliation for an already-sent native write is permitted automatically.
   if(application){if(application.status==='unconfirmed'&&application.proposal?.kind==='native_volumes')reconcileNative(application.proposal,{automatic:true});return;}
   const lookup=proposals.find(p=>nativeRecovery.lookupNeeded(p)&&!receipts.has(p.request_id));
   if(lookup){reconcileNative(lookup,{automatic:true});return;}
-  const p=proposals.find(p=>(p.kind!=='native_volumes'||nativeRecovery.writeAllowed(p))&&!receipts.has(p.request_id)&&p.apply_requested_at&&Number.isFinite(Date.parse(p.apply_expires_at))&&Date.parse(p.apply_expires_at)>Date.now()&&proposalState(board,p,null,boardLink)==='ready');
-  if(p)applyProposal(p);
  }
  function paintProposals(){
   const restore=rememberReading(proposalHost);proposalHost.replaceChildren();
@@ -364,16 +416,16 @@ export function createWorkspace({mountAvatarCard,container,getSelection,transpor
    const eligibility=proposalState(board,p,application,boardLink);
    const lookup=p.kind==='native_volumes'&&nativeRecovery.lookupNeeded(p);
    let lookupReady=false;if(lookup)try{nativeVolumeReconciliation(board,p,boardLink);lookupReady=true;}catch{}
-   const apply=button(eligibility==='sending'?'Aplicando…':eligibility==='confirming'?'Confirmando…':eligibility==='reconciling'?'Comprobando…':lookup?'Comprobar solicitud original':eligibility==='unconfirmed'?'Confirmación pendiente':'Aplicar en el tablero',()=>lookup?reconcileNative(p):applyProposal(p));
-   apply.disabled=lookup?!lookupReady||!!application&&['sending','confirming','reconciling'].includes(application.status)||receipts.has(p.request_id):eligibility!=='ready'||receipts.size>=8||receipts.has(p.request_id)||!getSelection()?.can_enqueue;
+   const apply=button(approving===p.request_id?'Confirmando clic…':eligibility==='sending'?'Aplicando…':eligibility==='confirming'?'Confirmando…':eligibility==='reconciling'?'Comprobando…':lookup?'Comprobar solicitud original':eligibility==='unconfirmed'?'Confirmación pendiente':'Aplicar en el tablero',event=>lookup?reconcileNative(p):void applyProposal(p,event));
+   apply.disabled=!!approving||(lookup?!lookupReady||!!application&&['sending','confirming','reconciling'].includes(application.status)||receipts.has(p.request_id):eligibility!=='ready'||receipts.size>=8||receipts.has(p.request_id)||!getSelection()?.can_enqueue);
    const discard=button('Retirar propuesta',async()=>{try{await request('/board/resolve',proposalDiscardPayload(p));if(application?.request_id===p.request_id){clearTimeout(applyTimer);applyTimer=null;application=null;}applyNotice.textContent='Propuesta retirada. Los cambios ya guardados, si los hay, se conservan.';await refresh();}catch(error){pppNote.textContent=error.code==='confirmation_pending'||error.message==='confirmation_pending'?'La solicitud ya tiene una confirmación registrada. Comprueba su recibo antes de retirarla.':'No se confirmó el descarte. La propuesta sigue pendiente.';}});
-   discard.disabled=eligibility==='sending'||eligibility==='confirming'||receipts.has(p.request_id)||!getSelection()?.can_enqueue||p.kind==='native_volumes'&&(!!p.apply_requested_at||application?.request_id===p.request_id);
-   article.append(apply,discard,el('small','Retirar una propuesta no deshace cambios ya guardados.'));
+   discard.disabled=!!approving||eligibility==='sending'||eligibility==='confirming'||receipts.has(p.request_id)||!getSelection()?.can_enqueue||p.kind==='native_volumes'&&(!!p.apply_requested_at||application?.request_id===p.request_id);
+   article.append(apply,discard,el('small','La voz sólo propone: ningún cambio PPP se aplica sin tu clic explícito aquí. Retirar una propuesta no deshace cambios ya guardados.'));
    if(lookup)article.append(el('p','Se conserva la solicitud original. Comprobar consulta su recibo sin volver a escribir cantidades.'));
    if(eligibility==='stale'&&!lookup)article.append(el('p','Cambió el escenario o su revisión. Pide a el autón un ajuste sobre la lectura vigente.'));
    if(eligibility==='board_pending')article.append(el('p','Primero confirma o recupera los cambios pendientes del tablero.'));
-   if(p.kind==='native_volumes'&&eligibility==='confirmation_required')article.append(el('p','Pídele al autón aplicar esta propuesta después de revisarla.'));
-   if(p.kind==='native_volumes'&&!lookup&&eligibility==='confirmation_expired')article.append(el('p','La confirmación venció. Revisa la versión actual y confírmala de nuevo con el autón.'));
+   if(p.kind==='native_volumes'&&(eligibility==='confirmation_required'||eligibility==='human_click_required'))article.append(el('p','Revisa los cambios propuestos y pulsa «Aplicar en el tablero» para confirmar con tu clic.'));
+   if(p.kind==='native_volumes'&&!lookup&&eligibility==='confirmation_expired')article.append(el('p','La confirmación venció. Revisa la versión actual y vuelve a confirmar con clic en el tablero.'));
    if(p.kind==='native_volumes'&&['unsupported','invalid_volumes'].includes(eligibility))article.append(el('p','La edición nativa no está disponible para esta lectura. Conserva la propuesta y recupera el PPP.'));
    proposalHost.append(article);
   }
@@ -438,7 +490,7 @@ export function createWorkspace({mountAvatarCard,container,getSelection,transpor
       if(!board)pppNote.textContent='Lectura recibida del PPP. Esperando confirmación de conexión con el autón…';
      const r=await request('/board/snapshot',shared);if(own!==generation||!selected)return;board=r.tablero;clearBoardHandshake();boardHandshakeTimedOut=false;boardRetry.hidden=true;
      boardSummary.textContent='Escenario: '+(board.scenario_name||board.scenario_id)+' · Revisión: '+board.revision+(board.confirmed&&!board.pending?' · Lectura confirmada':' · Cambios o lectura pendientes');
-     pppNote.textContent=nativeVolumeCapability(board.capabilities?.volumes)?.write?'PPP conectado. Revisa los volúmenes propuestos antes de confirmarlos con el autón.':board.version_context?.read_only?'Versiones compartidas en consulta. Los ajustes se hacen en el tablero original.':board.confirmed&&!board.pending?'PPP compartido con el autón · lectura confirmada del tablero.':'El tablero tiene una lectura o cambios por confirmar.';
+     pppNote.textContent=nativeVolumeCapability(board.capabilities?.volumes)?.write?'PPP conectado. Revisa los volúmenes propuestos y confírmalos con tu clic en el tablero.':board.version_context?.read_only?'Versiones compartidas en consulta. Los ajustes se hacen en el tablero original.':board.confirmed&&!board.pending?'PPP compartido con el autón · lectura confirmada del tablero.':'El tablero tiene una lectura o cambios por confirmar.';
      if(board.version_context)boardSummary.textContent='Defiende: '+(board.scenario_name||board.scenario_id)+' · Estás viendo: '+(board.version_context.viewed_scenario_name||board.version_context.viewed_scenario_id)+' · Revisión: '+board.revision+(board.pending?' · Cambios pendientes':'');
      const signature=JSON.stringify([board.revision,board.scenario_id,board.confirmed,board.pending]);
      if(signature!==boardRevision){boardRevision=signature;onBoard(board.revision);win.dispatchEvent(new CustomEvent('yod-shared-board',{detail:{revision:board.revision}}));}
@@ -508,7 +560,7 @@ export function createWorkspace({mountAvatarCard,container,getSelection,transpor
   if(goal)meeting.open(goal,id,selected.avatar?.name||selected.name);
   else presentationHost.replaceChildren(el('p','Todavía no hay una entrega preparada para presentar.'),button('Ver pendientes',()=>setTab('tasks')));
  }
- function clear(){council.clear();nativeRecovery.clear();navigation.reset();moacModel={phase:'loading',notice:'Consultando el MOAC del proyecto…'};sections.moac.replaceChildren();archive.clear();documentTray?.destroy();documentTray=null;meeting.clear();avatarCard.clear();workView.clear();generation++;fetching=null;clearBoardHandshake();boardHandshakeTimedOut=false;boardReadingReceived=false;clearTimeout(applyTimer);applyTimer=null;application=null;lastAppliedCalculated=null;lastAppliedSuperseded=false;lastAppliedRejection=false;receipts.clear();receiptRetry.hidden=true;receiptRetry.disabled=false;applyNotice.textContent='';boardSummary.textContent='Todavía no hay una lectura compartida.';boardRetry.hidden=true;focusedGoal=null;workBoard.replaceChildren();knowledge.reset();lastTaskRead=0;goalSnapshot=null;taskModelKey=null;brief.replaceChildren();credential=null;selected=null;board=null;boardRevision=null;conversation=null;readingSources=null;sourceAttempts=0;sourceRetryAt=0;boardLink=null;proposals=[];goalDraft={title:'',instruction:'',criterion:''};for(const input of Object.values(goalInputs))input.value='';newGoal.open=false;frame?.remove();frame=null;image.removeAttribute('src');image.hidden=true;activity.replaceChildren();links.replaceChildren();taskList.replaceChildren();sections.sources.replaceChildren();proposalHost.replaceChildren();pppHost.replaceChildren();pppActions.querySelector('.workspace-external-board')?.remove();goalState={model:null,status:'disconnected',notice:'',pending:null};tasks.hide();notice.textContent='El acceso cambió. Vuelve a abrir tu despacho.';onPresentation();}
+ function clear(){council.clear();nativeRecovery.clear();navigation.reset();moacModel={phase:'loading',notice:'Consultando el MOAC del proyecto…'};sections.moac.replaceChildren();archive.clear();documentTray?.destroy();documentTray=null;meeting.clear();avatarCard.clear();workView.clear();generation++;fetching=null;clearBoardHandshake();boardHandshakeTimedOut=false;boardReadingReceived=false;clearTimeout(applyTimer);applyTimer=null;application=null;approving=null;lastAppliedCalculated=null;lastAppliedSuperseded=false;lastAppliedRejection=false;receipts.clear();receiptRetry.hidden=true;receiptRetry.disabled=false;applyNotice.textContent='';boardSummary.textContent='Todavía no hay una lectura compartida.';boardRetry.hidden=true;focusedGoal=null;workBoard.replaceChildren();knowledge.reset();lastTaskRead=0;goalSnapshot=null;taskModelKey=null;brief.replaceChildren();credential=null;selected=null;board=null;boardRevision=null;conversation=null;readingSources=null;sourceAttempts=0;sourceRetryAt=0;boardLink=null;proposals=[];goalDraft={title:'',instruction:'',criterion:''};for(const input of Object.values(goalInputs))input.value='';newGoal.open=false;frame?.remove();frame=null;image.removeAttribute('src');image.hidden=true;activity.replaceChildren();links.replaceChildren();taskList.replaceChildren();sections.sources.replaceChildren();proposalHost.replaceChildren();pppHost.replaceChildren();pppActions.querySelector('.workspace-external-board')?.remove();goalState={model:null,status:'disconnected',notice:'',pending:null};tasks.hide();notice.textContent='El acceso cambió. Vuelve a abrir tu despacho.';onPresentation();}
  function open(selection,target='ppp'){if(selected?.case_id===selection.case_id){selected=selection;active=true;setTab(target);void readSources();return;}clear();selected=selection;if(!selection.goals?.ready)taskList.append(el('p','El seguimiento de objetivos aún no está conectado para este proyecto.'));root.setAttribute('aria-label','Puesto de '+stationIdentity(selection).name);active=true;generation++;notice.textContent='Preparando el puesto de '+selection.name+'…';paintBrief();setTab(target);void readSources();if(!timer)timer=setInterval(()=>void refresh(),tab==='tasks'?12000:4000);}
  win.addEventListener('message',receive);
  return{open,setTab,getTab:()=>tab,interactionContext:()=>navigation.context(),navigateInteraction:value=>navigation.navigate(value),navigateAssisted:value=>navigation.assisted(value),presentationSnapshot:()=>({case_id:selected?.case_id||null,board,goalState,boardLink,selected,active}),reset:clear,setActive(value){if(active===value)return;active=value;if(!value){meeting.hide();knowledge.hide();clearBoardHandshake();}if(value)void refresh();},dispose(){disposed=true;clear();navigation.dispose();workView.dispose();knowledge.dispose();clearInterval(timer);win.removeEventListener('message',receive);root.remove();transport.dispose?.();},root};

@@ -87,6 +87,51 @@ export function nativeVolumeCollection(value,capability,{write=false}={}){
 }
 const sameCollection=(a,b,cap,write=false)=>{try{return JSON.stringify(nativeVolumeCollection(a,cap,{write}))===JSON.stringify(nativeVolumeCollection(b,cap,{write}));}catch{return false;}};
 const drivers=(full,cap)=>{const c=nativeVolumeCollection(full,cap),keys=new Set(cap.fields.filter(f=>f.writable).map(f=>f.id));return{schema:2,count:c.count,shared_allocation_mode:c.shared_allocation_mode,volumes:c.volumes.map(row=>({id:row.id,values:Object.fromEntries(Object.entries(row.values).filter(([key])=>keys.has(key)))}))};};
+const plainObject=value=>value!==null&&typeof value==='object'&&!Array.isArray(value)&&(Object.getPrototypeOf(value)===Object.prototype||Object.getPrototypeOf(value)===null);
+export function canonicalJson(value){
+ if(Array.isArray(value))return '['+value.map(item=>item===undefined?'null':canonicalJson(item)).join(',')+']';
+ if(plainObject(value))return '{'+Object.keys(value).filter(key=>value[key]!==undefined).sort().map(key=>JSON.stringify(key)+':'+canonicalJson(value[key])).join(',')+'}';
+ return JSON.stringify(value);
+}
+export function proposalCanonicalPayload(p){
+ if(!p||typeof p!=='object')throw Error('invalid_proposal');
+ if(p.kind==='native_volumes'){
+  return{kind:'native_volumes',case_id:p.case_id,board_case_id:p.board_case_id,scenario_id:p.scenario_id,base_revision:p.base_revision||p.revision,motivo:p.motivo??'',before_volumes:p.before_volumes,volumes:p.volumes};
+ }
+ return{kind:'board_adjustment',case_id:p.case_id,scenario_id:p.scenario_id,revision:p.revision,motivo:p.motivo??'',cambios:(Array.isArray(p.cambios)?p.cambios:[]).map(c=>({campo:c.campo,antes:c.antes,valor:c.valor}))};
+}
+export async function computeProposalPayloadHash(proposal){
+ const encoded=new TextEncoder().encode(canonicalJson(proposalCanonicalPayload(proposal)));
+ const digest=await globalThis.crypto.subtle.digest('SHA-256',encoded);
+ return Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
+}
+const proposalAction=p=>p?.kind==='native_volumes'?'ppp_apply_native_volumes':'ppp_apply_adjustment';
+const proposalBaseVersion=p=>p?.base_revision||p?.revision||'';
+const HUMAN_APPROVAL_KEYS=['version','receipt_id','proposal_id','action','base_version','payload_hash','channel','issued_at','expires_at','consumed_at','nonce','signature'];
+const HUMAN_RECEIPT_KEYS=['version','receipt_id','case_id','actor','proposal_id','action','base_version','payload_hash','channel','issued_at','expires_at','nonce','signature'];
+const exactKeys=(value,keys)=>plainObject(value)&&Object.keys(value).length===keys.length&&keys.every(key=>Object.hasOwn(value,key));
+const hex=(value,len)=>typeof value==='string'&&value.length===len&&/^[a-f0-9]+$/.test(value);
+const isoTime=value=>typeof value==='string'&&Number.isFinite(Date.parse(value));
+export function isValidHumanReceipt(receipt,proposal,expectedHash,{now=Date.now()}={}){
+ if(!exactKeys(receipt,HUMAN_RECEIPT_KEYS)||receipt.version!==1||receipt.channel!=='human_ui_click')return false;
+ if(!/^hclick-[a-f0-9-]{36}$/.test(receipt.receipt_id)||receipt.case_id!==proposal?.case_id||typeof receipt.actor!=='string'||!receipt.actor||receipt.proposal_id!==proposal?.request_id)return false;
+ if(receipt.action!==proposalAction(proposal)||receipt.base_version!==proposalBaseVersion(proposal))return false;
+ if(!hex(receipt.payload_hash,64)||(expectedHash&&receipt.payload_hash!==expectedHash)||!hex(receipt.nonce,32)||!hex(receipt.signature,64))return false;
+ if(!isoTime(receipt.issued_at)||!isoTime(receipt.expires_at))return false;
+ const issued=Date.parse(receipt.issued_at),expires=Date.parse(receipt.expires_at);
+ return expires-issued===120000&&issued<=now+5000&&expires>now;
+}
+export function isValidHumanApproval(approval,proposal,expectedHash=proposal?.payload_hash,{now=Date.now(),checkExpiry=false}={}){
+ if(!exactKeys(approval,HUMAN_APPROVAL_KEYS)||approval.version!==1||approval.channel!=='human_ui_click')return false;
+ if(!/^hclick-[a-f0-9-]{36}$/.test(approval.receipt_id)||approval.proposal_id!==proposal?.request_id)return false;
+ if(approval.action!==proposalAction(proposal)||approval.base_version!==proposalBaseVersion(proposal))return false;
+ if(!hex(approval.payload_hash,64)||(expectedHash&&approval.payload_hash!==expectedHash)||!hex(approval.nonce,32)||!hex(approval.signature,64))return false;
+ if(!isoTime(approval.issued_at)||!isoTime(approval.expires_at)||!isoTime(approval.consumed_at))return false;
+ const issued=Date.parse(approval.issued_at),expires=Date.parse(approval.expires_at),consumed=Date.parse(approval.consumed_at);
+ if(expires-issued!==120000||consumed<issued-5000||consumed>=expires)return false;
+ if(checkExpiry&&now>=expires)return false;
+ return true;
+}
 export function nativeVolumeProposal(board,proposal,link,{now=Date.now(),confirm=true}={}){
  if(!board?.confirmed||board.pending)throw Error('board_pending');
  const cap=nativeVolumeCapability(board.capabilities?.volumes);
@@ -97,6 +142,7 @@ export function nativeVolumeProposal(board,proposal,link,{now=Date.now(),confirm
  if(confirm){
   const requested=Date.parse(proposal.apply_requested_at),expires=Date.parse(proposal.apply_expires_at);
   if(proposal.user_confirmed!==true||!Number.isFinite(requested)||!Number.isFinite(expires))throw Error('confirmation_required');
+  if(!isValidHumanApproval(proposal.human_approval,proposal,proposal.payload_hash))throw Error('human_click_required');
   if(requested>now+5000||expires<=now||expires<=requested||expires-requested>120000)throw Error('confirmation_expired');
  }
  return{...proposal,before_volumes:before,volumes};
@@ -107,6 +153,7 @@ export function nativeVolumeReconciliation(board,proposal,link){
  if(!cap?.read||board.metadata?.model_type!=='vertical')throw Error('unsupported');
  if(proposal?.kind!=='native_volumes'||!id(proposal.request_id)||proposal.case_id!==board.case_id||proposal.board_case_id!==link?.board_case_id||proposal.scenario_id!==board.scenario_id||board.version_context?.viewed_scenario_id&&board.version_context.viewed_scenario_id!==proposal.scenario_id||!revision(proposal.revision)||proposal.base_revision&&proposal.base_revision!==proposal.revision)throw Error('stale');
  if(proposal.user_confirmed!==true||!Number.isFinite(Date.parse(proposal.apply_requested_at)))throw Error('confirmation_required');
+ if(!isValidHumanApproval(proposal.human_approval,proposal,proposal.payload_hash))throw Error('human_click_required');
  return{...proposal,before_volumes:nativeVolumeCollection(proposal.before_volumes,cap),volumes:nativeVolumeCollection(proposal.volumes,cap,{write:true}),reconcile_only:true};
 }
 export function proposalDiscardPayload(proposal){
