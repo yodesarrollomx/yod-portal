@@ -251,9 +251,9 @@ test('large valid read preserves every message, job and event under the validate
 });
 test('history is never truncated to fit: excessive validated model is rejected in full',async()=>{
  const {validateConversation}=await load(),s=snapshot();
- s.conversation=Array.from({length:50},(_,i)=>({case_id:current.case_id,message_id:'message-'+i,role:'user',body_json:JSON.stringify({message:'x'.repeat(12000)}),created_at:s.state.updated_at}));
+ s.conversation=Array.from({length:90},(_,i)=>({case_id:current.case_id,message_id:'message-'+i,role:'user',body_json:JSON.stringify({message:'x'.repeat(12000)}),created_at:s.state.updated_at}));
  assert.ok(JSON.stringify(s).length<2097152);assert.throws(()=>validateConversation(s,current.case_id),/invalid_snapshot/);
- const original=s.conversation.length;assert.equal(original,50);
+ const original=s.conversation.length;assert.equal(original,90);
  s.conversation[0].body_json=JSON.stringify({message:'small',ignored:'x'.repeat(2097152)});
  assert.throws(()=>validateConversation(s,current.case_id),/invalid_snapshot/);assert.equal(s.conversation.length,original);
 });

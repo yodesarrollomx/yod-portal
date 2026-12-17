@@ -18,7 +18,13 @@
    var p=m.payload;
    if(m.method==='listAuthorized'&&!keys(p,[]))return;
    if(m.method==='resolveCurrent'&&!(keys(p,[])||(keys(p,['case_id'])&&str(p.case_id,200))))return;
-   if(m.method==='read'&&(!keys(p,['case_id'])||!str(p.case_id,256)))return;
+   if(m.method==='read'){
+    if(!p||typeof p!=='object'||Array.isArray(p)||!str(p.case_id,256))return;
+    var rk=Object.keys(p);
+    if(rk.some(function(k){return k!=='case_id'&&k!=='cursor'&&k!=='limit';}))return;
+    if(Object.prototype.hasOwnProperty.call(p,'cursor')&&p.cursor!==null&&!str(p.cursor,256))return;
+    if(Object.prototype.hasOwnProperty.call(p,'limit')&&(!Number.isSafeInteger(p.limit)||p.limit<1||p.limit>200))return;
+   }
    if(m.method==='enqueue'&&(!keys(p,['case_id','expected_revision','request_id','message'])||!str(p.case_id,256)||!str(p.expected_revision,256)||!str(p.request_id,256)||!str(p.message,8000)))return;
    if(m.method==='readGoals'&&(!keys(p,['case_id'])||!str(p.case_id,256)))return;
    if(m.method==='readOfficePermissions'&&(!keys(p,['case_id'])||!str(p.case_id,256)))return;

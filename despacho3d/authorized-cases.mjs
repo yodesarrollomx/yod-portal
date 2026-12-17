@@ -1,8 +1,12 @@
 import {validateSelection} from './conversation.mjs?v=records2';
 import {AUTHORITY_LEASE_MS,authorityIsCurrent,isTransientAuthorityError} from './authority-lease.mjs?v=unified283';
+export const DEFAULT_MAX_AUTHORIZED_CASES=64;
+export const HARD_MAX_AUTHORIZED_CASES=256;
 // Private catalog in memory. Selection may reuse a recently validated entry;
 // every business operation still validates its own exact case and authority.
-export function createAuthorizedCases({transport,onChange=()=>{},beforeSelect=()=>true,now=Date.now,schedule=setTimeout,cancel=clearTimeout,reuseCatalog=false}){
+// V09: Remove silent/lethal 16-case cap; allow explicit configurable ceiling without truncation.
+export function createAuthorizedCases({transport,onChange=()=>{},beforeSelect=()=>true,now=Date.now,schedule=setTimeout,cancel=clearTimeout,reuseCatalog=false,maxCases=DEFAULT_MAX_AUTHORIZED_CASES}){
+ const caseLimit=Number.isSafeInteger(maxCases)&&maxCases>=1?Math.min(maxCases,HARD_MAX_AUTHORIZED_CASES):DEFAULT_MAX_AUTHORIZED_CASES;
  let rawItems=new Map();
  let items=[],selected=null,epoch=0,selectionEpoch=0,disposed=false,checkedAt=null,phase='loading',error=null,flight=null,leaseTimer=null,retryTimer=null,retryAttempt=0;
  const valid=()=>checkedAt!==null&&authorityIsCurrent(checkedAt,now());
@@ -22,7 +26,8 @@ export function createAuthorizedCases({transport,onChange=()=>{},beforeSelect=()
    try{
     const r=await transport.listAuthorized({});if(disposed||own!==epoch)return false;
     if(r?.ok===false)throw Error(r.error||'unavailable');
-    if(r?.ok!==true||r.schema!==1||!Array.isArray(r.cases)||r.cases.length>16)throw Error('invalid_catalog');
+    if(r?.ok!==true||r.schema!==1||!Array.isArray(r.cases))throw Error('invalid_catalog');
+    if(r.cases.length>caseLimit)throw Error('catalog_limit_exceeded');
     const next=r.cases.map(validateSelection);if(new Set(next.map(x=>x.case_id)).size!==next.length)throw Error('invalid_catalog');
     rawItems=new Map(r.cases.map(c=>[c.case_id,structuredClone(c)]));items=next;if(selected&&!next.some(x=>x.case_id===selected.case_id)){selected=null;selectionEpoch++;}
     checkedAt=now();phase='current';error=null;retryAttempt=0;armLease();emit();return true;

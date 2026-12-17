@@ -1,7 +1,11 @@
 import {validateFastSession} from './fast-lane.mjs';
+export const DEFAULT_FAST_POOL_MAX_CASES=32;
 // Temporary credentials only, scoped to this document's current authorized catalog.
-export function createFastSessionPool({now=Date.now,margin=120000,maxCases=6}={}){
- const entries=new Map(),queue=[];let running=false,scheduled=false;
+// V10: Default capacity accommodates 32 concurrent cases; when capacity is reached, evicts only
+// expired or least-recently-used inactive entries and NEVER evicts an actively pinned session.
+export function createFastSessionPool({now=Date.now,margin=120000,maxCases=DEFAULT_FAST_POOL_MAX_CASES}={}){
+ const capacity=Number.isSafeInteger(maxCases)&&maxCases>=1?maxCases:DEFAULT_FAST_POOL_MAX_CASES;
+ const entries=new Map(),queue=[];let running=false,scheduled=false,evictions=0;
  const changed=()=>Error('session_changed');
  function promote(entry){
   const index=queue.indexOf(entry);if(index>0){queue.splice(index,1);queue.unshift(entry);}
@@ -11,6 +15,22 @@ export function createFastSessionPool({now=Date.now,margin=120000,maxCases=6}={}
   entries.delete(id);
   const index=queue.indexOf(entry);
   if(index>=0){queue.splice(index,1);entry.reject(changed());}
+ }
+ function evictOneInactive(currentNow){
+  // 1. Prefer expired inactive entries first.
+  for(const [id,entry] of entries){
+   if(entry.activeCount===0&&!entry.flight&&entry.value&&entry.value.expires_at-currentNow<=margin){
+    entries.delete(id);evictions++;return true;
+   }
+  }
+  // 2. Otherwise evict the least-recently-used inactive entry (never an active/pinned or in-flight one).
+  let victimId=null,oldestUse=Infinity;
+  for(const [id,entry] of entries){
+   if(entry.activeCount>0||entry.flight)continue;
+   if(entry.lastUsed<oldestUse){oldestUse=entry.lastUsed;victimId=id;}
+  }
+  if(victimId!==null){entries.delete(victimId);evictions++;return true;}
+  return false;
  }
  function forget(id){if(id===undefined){for(const key of [...entries.keys()])drop(key);}else drop(id);}
  function requestPump(){
@@ -27,24 +47,62 @@ export function createFastSessionPool({now=Date.now,margin=120000,maxCases=6}={}
    if(raw?.ok===false)throw Error(raw.error||'unavailable');
    const value={ok:true,...validateFastSession(raw,entry.id,now())};
    if(entries.get(entry.id)!==entry)throw changed();
-   entry.value=value;entry.resolve(value);
+   entry.value=value;entry.lastUsed=now();entry.resolve(value);
   }catch(error){
    if(entries.get(entry.id)===entry)entries.delete(entry.id);
    entry.reject(error);
   }finally{entry.flight=null;running=false;requestPump();}
  }
- async function ensure(id,mint,{priority=false}={}){
+ async function ensure(id,mint,{priority=false,active=false}={}){
+  const currentNow=now();
   const old=entries.get(id);
-  if(old?.value&&old.value.expires_at-now()>margin)return old.value;
-  if(old?.flight){if(priority)promote(old);return old.flight;}
-  if(!old&&entries.size>=maxCases)throw Error('preparation_limit');
-  const entry={id,mint,value:null,flight:null};
+  if(old?.value&&old.value.expires_at-currentNow>margin){
+   old.lastUsed=currentNow;
+   if(active)old.activeCount++;
+   return old.value;
+  }
+  if(old?.flight){
+   old.lastUsed=currentNow;
+   if(active)old.activeCount++;
+   if(priority)promote(old);
+   return old.flight;
+  }
+  if(!old&&entries.size>=capacity){
+   if(!evictOneInactive(currentNow))throw Error('session_pool_saturated');
+  }
+  const entry={id,mint,value:null,flight:null,lastUsed:currentNow,activeCount:active?1:0};
   entry.flight=new Promise((resolve,reject)=>{entry.resolve=resolve;entry.reject=reject;});
   entries.set(id,entry);queue.push(entry);if(priority)promote(entry);requestPump();
-  return entry.flight;
+  try{
+   return await entry.flight;
+  }catch(error){
+   if(active&&entry.activeCount>0)entry.activeCount--;
+   throw error;
+  }
+ }
+ async function acquire(id,mint,{priority=false}={}){
+  const session=await ensure(id,mint,{priority,active:true});
+  let released=false;
+  return {
+   session,
+   release(){
+    if(released)return;
+    released=true;
+    const entry=entries.get(id);
+    if(entry&&entry.activeCount>0){entry.activeCount--;entry.lastUsed=now();}
+   }
+  };
+ }
+ function markActive(id){const entry=entries.get(id);if(!entry)return false;entry.activeCount++;entry.lastUsed=now();return true;}
+ function release(id){const entry=entries.get(id);if(!entry||entry.activeCount<=0)return false;entry.activeCount--;entry.lastUsed=now();return true;}
+ function has(id){return entries.has(id);}
+ function stats(){
+  let active=0,inactive=0;
+  for(const entry of entries.values()){if(entry.activeCount>0||entry.flight)active++;else inactive++;}
+  return {size:entries.size,active,inactive,maxCases:capacity,evictions};
  }
  function retain(ids){const allowed=new Set(ids);for(const id of [...entries.keys()])if(!allowed.has(id))drop(id);}
- return {ensure,forget,retain};
+ return {ensure,acquire,markActive,release,has,stats,forget,retain};
 }
 export const officeFastSessions=createFastSessionPool();
 
