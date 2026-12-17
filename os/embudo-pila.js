@@ -25,7 +25,7 @@
   var ID_TIRA_RE = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,199}$/;
   var EDGE_URL_RE = /^https:\/\/(?:yod-embudo-edge\.[a-z0-9-]+\.workers\.dev|api\.yodesarrollo\.mx)(?:\/[a-z0-9/_-]*)?$/i;
   var DEFAULT_EDGE_URL = 'https://yod-embudo-edge.direccion-88c.workers.dev';
-  var EDGE_TIMEOUT_MS = 4500;
+  var EDGE_TIMEOUT_MS = 9000;
   var EDGE_LS_KEY = 'yod_embudo_edge_url';
 
   // ── Helpers puros (también expuestos para pruebas unitarias en Node) ────
