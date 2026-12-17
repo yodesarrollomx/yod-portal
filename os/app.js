@@ -375,7 +375,7 @@
   };
   // Etiqueta del tablero embebido (caché de 10 min de Pages). No se edita aquí: la escribe
   // node scripts/versiones.cjs --aplicar desde os/versiones.json, igual que todos los ?v=.
-  var TABLERO_V='20261217-sala-puerta1';
+  var TABLERO_V='20261217-sala-enlinea1';
   var state={modules:[],rawRows:[],role:'vista',boards:'',profileReady:false,loading:false,opsScope:'mias',allTasks:[],sesionEpoch:0,sessionToken:'',identityRequest:0,pulseCache:{},opsCache:null,marketingSummary:null,verifiedAt:0};
   var $=function(id){return document.getElementById(id);};
   // ¿hay clave guardada? distingue «sin sesión» de «sesión validándose»
@@ -657,7 +657,7 @@
         write:function(intent){return window.YODCaseTransport.writeTeam(intent);},
         lookupReceipt:function(requestId){return window.YODCaseTransport.lookupTeamReceipt({request_id:requestId});}
       },
-      loadMount:function(){return import('../despacho3d/equipo.mjs?v=20261217-sala-puerta1').then(function(module){return module.mountTeamDesk;});},
+      loadMount:function(){return import('../despacho3d/equipo.mjs?v=20261217-sala-enlinea1').then(function(module){return module.mountTeamDesk;});},
       onError:function(){var status=$('despachoEquipoEstado');if(status)status.textContent='No se pudo abrir Equipo. Puedes volver a validar tu acceso.';}
     });
   }
@@ -805,7 +805,7 @@
       if(!ep||!mountEl)return;
       var en=/^#\/embudo(\/|$)/.test(location.hash||'');
       if(en&&!rutaDe())ep.mount(mountEl,embudoAuth());
-      else{ep.updateAuth(embudoAuth());if(!en)ep.unmount();}
+      else{ep.unmount();ep.updateAuth(embudoAuth());}
     }
     // el candado de Métricas se aplica también cuando la identidad llega tarde
     window.revisarPuertaEmbudo=function(){
@@ -1342,7 +1342,9 @@
   function sinSaldo(result){return !!(result&&result.data)&&!(result.data.saldo&&result.data.saldo.monto!=null&&result.data.saldo.monto!=='');}
   function renderFinance(result){var card=$('finance-card'),panel=$('finance-panel'),s=result.summary,vacio=sinSaldo(result);card.setAttribute('aria-busy','false');panel.replaceChildren();var grid=document.createElement('div');grid.className='pulse-metrics';grid.append(pulseMetric('Saldo actual',vacio?'—':money(s.balance),vacio?'sin saldo registrado':(s.updatedAt||'Fuente: Flujo YOD')),pulseMetric('Pagos pendientes',money(s.payments),s.paymentsCount+' registrados'),pulseMetric('Ingresos esperados',money(s.income),s.incomeCount+' registrados'),pulseMetric('Saldo proyectado',vacio?'—':money(s.projected),vacio?'falta el saldo para calcularlo':'Saldo + ingresos − pagos',vacio?'':(s.projected<0?'negative':'positive')));panel.appendChild(grid);}
   function sinKpis(result){return !!(result&&result.data)&&!(result.data.kpis&&Object.keys(result.data.kpis).length);}
-  function renderMarketing(result){var card=$('marketing-card'),panel=$('marketing-panel'),s=result.summary,vacio=sinKpis(result);state.marketingSummary=vacio?null:s;if(window.YodEmbudoPila&&window.YodEmbudoPila.setMarketing)window.YodEmbudoPila.setMarketing(state.marketingSummary);card.setAttribute('aria-busy','false');panel.replaceChildren();if(vacio){panel.innerHTML='<div class="pulse-message"><i class="ti ti-help-circle"></i><span>El CRM contestó sin cifras del periodo. No hay números que mostrar todavía.</span></div>';return;}var grid=document.createElement('div');grid.className='pulse-metrics';grid.append(pulseMetric('Leads',String(s.leads),s.period||'Periodo activo'),pulseMetric('Citas',String(s.appointments),percent(s.appointmentRate)+' de leads'),pulseMetric('Clientes',String(s.clients),percent(s.clientRate)+' de leads'),pulseMetric('Sin tocar 24 h',String(s.untouched24h),'Requieren seguimiento',s.untouched24h>0?'alert':''));panel.appendChild(grid);}
+  function cifraMarketing(n){return Number.isFinite(n)?String(n):'—';}
+  function tasaMarketing(n){return Number.isFinite(n)?percent(n)+' de leads':'Sin base para calcular';}
+  function renderMarketing(result){var card=$('marketing-card'),panel=$('marketing-panel'),s=result.summary,vacio=sinKpis(result);state.marketingSummary=vacio?null:s;if(window.YodEmbudoPila&&window.YodEmbudoPila.setMarketing)window.YodEmbudoPila.setMarketing(state.marketingSummary);card.setAttribute('aria-busy','false');panel.replaceChildren();if(vacio){panel.innerHTML='<div class="pulse-message"><i class="ti ti-help-circle"></i><span>El CRM contestó sin cifras del periodo. No hay números que mostrar todavía.</span></div>';return;}var grid=document.createElement('div');grid.className='pulse-metrics';grid.append(pulseMetric('Leads',cifraMarketing(s.leads),s.period||'Periodo activo'),pulseMetric('Citas',cifraMarketing(s.appointments),tasaMarketing(s.appointmentRate)),pulseMetric('Clientes',cifraMarketing(s.clients),tasaMarketing(s.clientRate)),pulseMetric('Sin tocar 24 h',cifraMarketing(s.untouched24h),'Requieren seguimiento',s.untouched24h>0?'alert':''));panel.appendChild(grid);}
   async function loadFinance(token){
     var ep=state.sesionEpoch;var readRevision=state.loadPlan?state.loadPlan.revision():null;if(!mismaSesion(token,ep)||(state.loadPlan&&state.loadPlan.revision()!==readRevision))return;
     var c=pulseCacheRead('finance',token);
