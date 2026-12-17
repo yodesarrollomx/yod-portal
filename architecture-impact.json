@@ -1,7 +1,7 @@
 {
   "model_revision": "2026-12-16.sala-auto.1",
   "proposal_id": "CHG-EMBUDO-AUTO-20261216",
-  "summary": "Ampliar EDGE_TIMEOUT_MS de 4.5s a 9s en os/embudo-pila.js para tolerar la primera validación en frío del Portero de Google Apps Script (tras la cual Cloudflare KV sirve sesión y snapshot en <150ms) y actualizar os/versiones.json a 20261216-embudo-edge2.",
+  "summary": "Corregir bloqueo «Validando tu acceso…» en revisarPuertaEmbudo de os/app.js cuando la máscara de Sala/PPP/Métricas se abre antes de resolver state.profileReady, evitando recargas duplicadas y actualizando os/versiones.json a 20261217-sala-puerta1.",
   "components": [
     "GAS-CATALOGO",
     "GAS-PORTERO",
@@ -19,7 +19,8 @@
   "tests": [
     "node scripts/arquitectura.cjs --check",
     "node scripts/verificar-impacto.cjs --repo yodesarrollomx/yod-portal",
-    "node --test tests/embudo-pila.test.cjs tests/load-plan.test.cjs",
+    "node scripts/versiones.cjs --check",
+    "node --test tests/os-embudo-puerta.test.cjs tests/embudo-pila.test.cjs tests/os-navigation.test.cjs",
     "node verify-os.cjs && node verify-portal.cjs && node verify-accesos.cjs"
   ],
   "rollback": "Revertir el merge commit de este PR en yodesarrollomx/yod-portal."
