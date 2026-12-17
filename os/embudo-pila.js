@@ -24,6 +24,7 @@
   var HTTP_URL_RE = /^https?:\/\/[^\s"<>]{4,350}$/;
   var ID_TIRA_RE = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,199}$/;
   var EDGE_URL_RE = /^https:\/\/(?:yod-embudo-edge\.[a-z0-9-]+\.workers\.dev|api\.yodesarrollo\.mx)(?:\/[a-z0-9/_-]*)?$/i;
+  var DEFAULT_EDGE_URL = 'https://yod-embudo-edge.direccion-88c.workers.dev';
   var EDGE_TIMEOUT_MS = 4500;
   var EDGE_LS_KEY = 'yod_embudo_edge_url';
 
@@ -545,8 +546,12 @@
   function resolveEdgeBaseUrl(win) {
     var raw = '';
     try {
-      if (win && typeof win.YOD_EMBUDO_EDGE_URL === 'string' && win.YOD_EMBUDO_EDGE_URL.trim()) {
-        raw = win.YOD_EMBUDO_EDGE_URL.trim();
+      if (win && typeof win === 'object') {
+        if (typeof win.YOD_EMBUDO_EDGE_URL === 'string') {
+          raw = win.YOD_EMBUDO_EDGE_URL.trim();
+        } else if (win === root && !('YOD_EMBUDO_EDGE_URL' in win)) {
+          raw = DEFAULT_EDGE_URL;
+        }
       }
     } catch (_e) { raw = ''; }
     if (!raw || !EDGE_URL_RE.test(raw)) return '';

@@ -223,6 +223,8 @@ test('resolveEdgeBaseUrl restringe a hosts oficiales de Yo Desarrollo y rechaza 
   assert.equal(_internals.resolveEdgeBaseUrl({ YOD_EMBUDO_EDGE_URL: 'http://yod-embudo-edge.yodesarrollo.workers.dev' }), '');
   assert.equal(_internals.resolveEdgeBaseUrl({ YOD_EMBUDO_EDGE_URL: 'https://evil.example/snapshot' }), '');
   assert.equal(_internals.resolveEdgeBaseUrl({ YOD_EMBUDO_EDGE_URL: 'https://yod-embudo-edge.yodesarrollo.workers.dev?k=1' }), '');
+  assert.equal(_internals.resolveEdgeBaseUrl({ YOD_EMBUDO_EDGE_URL: '' }), '');
+  assert.equal(_internals.resolveEdgeBaseUrl(globalThis), 'https://yod-embudo-edge.direccion-88c.workers.dev');
 });
 
 test('isReadOnlyError y stripClaveForEdge alinean el contrato Edge <-> Portal', () => {
