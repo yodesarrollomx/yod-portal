@@ -403,3 +403,29 @@ test('E-011 Portal R2-03 + R2-04: board_case_id en hash y conformidad estricta R
   assert.throws(() => parseCanonicalJsonStrict('{"s":"\uDFFF"}'), /invalid_json_unicode/);
   assert.throws(() => parseCanonicalJsonStrict('{"n":1e500}'), /invalid_json_number/);
 });
+
+test('INT-05 Compatibilidad cruzada de volúmenes: schema y nativeVolumeCapability de Portal 3D coinciden en units_per_level y las 21 columnas', async () => {
+  const {nativeVolumeCapability} = await loadStation();
+  const fields = schema['x-native-fields'];
+  assert.equal(fields.length, 21);
+  const upl = fields.find(f => f.id === 'units_per_level');
+  assert.ok(upl);
+  assert.equal(upl.label, 'Viviendas por planta · promedio');
+  const cap = nativeVolumeCapability({
+    schema: 2, read: true, write: true, max_volumes: 16,
+    allocation_modes: ['preserve', 'built_area'],
+    shared_resources: [],
+    fields
+  });
+  assert.ok(cap);
+  assert.equal(cap.fields.find(f => f.id === 'units_per_level').label, 'Viviendas por planta · promedio');
+  // Reject drifted label (former Cloud mismatch) fail-closed!
+  const driftedFields = structuredClone(fields);
+  driftedFields.find(f => f.id === 'units_per_level').label = 'Promedio de viviendas por planta';
+  assert.equal(nativeVolumeCapability({
+    schema: 2, read: true, write: true, max_volumes: 16,
+    allocation_modes: ['preserve', 'built_area'],
+    shared_resources: [],
+    fields: driftedFields
+  }), null);
+});
