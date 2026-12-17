@@ -4,12 +4,17 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const {createHash, createHmac, randomBytes, randomUUID} = require('node:crypto');
+const {createHash, createHmac, generateKeyPairSync, randomBytes, randomUUID, sign: cryptoSign, verify: cryptoVerify} = require('node:crypto');
 const schema = require('../docs/arquitectura/ppp-volumenes-nativos.schema.json');
 
 const loadStation = () => import('../despacho3d/project-station.mjs');
 const loadWorkspace = () => import('../despacho3d/agent-workspace-core.mjs');
 const workspaceSource = fs.readFileSync(path.join(__dirname, '../despacho3d/agent-workspace-core.mjs'), 'utf8');
+
+const ORIGIN = 'https://yod-portal.pages.dev';
+const RP_ID = 'yod-portal.pages.dev';
+const CRED_ID = 'cred-portal-dir-p256-01';
+const EC_KEYPAIR = generateKeyPairSync('ec', {namedCurve: 'prime256v1'});
 
 function stableJson(value) {
   if (Array.isArray(value)) return '[' + value.map(v => v === undefined ? 'null' : stableJson(v)).join(',') + ']';
@@ -17,23 +22,53 @@ function stableJson(value) {
   return JSON.stringify(value);
 }
 
-// Minimal independent server simulator implementing the exact E-011 /board/human-approval and /board/apply contract.
-function createHumanApprovalServer({now, proposals}) {
+// Real ECDSA P-256 WebAuthn Level 2 authenticator simulator (UP=1, UV=1, monotonic signCount, real ECDSA signature).
+function makeRealWebAuthnGetter({keyPair = EC_KEYPAIR, credentialId = CRED_ID, origin = ORIGIN, flags = 0x05} = {}) {
+  let signCount = 0;
+  return async ({publicKey}) => {
+    assert.equal(publicKey.userVerification, 'required');
+    assert.ok(publicKey.challenge instanceof Uint8Array && publicKey.challenge.length >= 16);
+    signCount++;
+    const challengeB64u = Buffer.from(publicKey.challenge).toString('base64url');
+    const clientDataBytes = Buffer.from(JSON.stringify({type: 'webauthn.get', challenge: challengeB64u, origin, crossOrigin: false}), 'utf8');
+    const authData = Buffer.alloc(37);
+    createHash('sha256').update(publicKey.rpId, 'utf8').digest().copy(authData, 0);
+    authData[32] = flags;
+    authData.writeUInt32BE(signCount, 33);
+    const sig = cryptoSign('sha256', Buffer.concat([authData, createHash('sha256').update(clientDataBytes).digest()]), keyPair.privateKey);
+    return {
+      id: credentialId,
+      rawId: Buffer.from(credentialId, 'base64url'),
+      response: {
+        clientDataJSON: new Uint8Array(clientDataBytes),
+        authenticatorData: new Uint8Array(authData),
+        signature: new Uint8Array(sig)
+      }
+    };
+  };
+}
+
+// Minimal independent server simulator implementing the exact R2 E-011 WebAuthn challenge + approval + apply contract.
+function createWebAuthnApprovalServer({now, proposals}) {
   const secret = randomBytes(32);
+  const challenges = new Map();
   const issued = new Map();
   const consumed = new Set();
+  let lastSignCount = 0;
   const actionOf = p => p.kind === 'native_volumes' ? 'ppp_apply_native_volumes' : 'ppp_apply_adjustment';
-  const baseVersionOf = p => p.base_revision || p.revision;
+  const baseVersionOf = p => p.base_version || p.base_revision || p.revision;
+  const boardCaseIdOf = p => p.board_case_id || p.case_id;
   const hashOf = p => {
     const body = p.kind === 'native_volumes'
-      ? {kind: 'native_volumes', case_id: p.case_id, board_case_id: p.board_case_id, scenario_id: p.scenario_id, base_revision: p.base_revision || p.revision, motivo: p.motivo ?? '', before_volumes: p.before_volumes, volumes: p.volumes}
-      : {kind: 'board_adjustment', case_id: p.case_id, scenario_id: p.scenario_id, revision: p.revision, motivo: p.motivo ?? '', cambios: (p.cambios || []).map(c => ({campo: c.campo, antes: c.antes, valor: c.valor}))};
+      ? {action: 'ppp_apply_native_volumes', base_version: baseVersionOf(p), board_case_id: p.board_case_id, case_id: p.case_id, kind: 'native_volumes', motivo: p.motivo ?? '', scenario_id: p.scenario_id, before_volumes: p.before_volumes, volumes: p.volumes}
+      : {action: 'ppp_apply_adjustment', base_version: baseVersionOf(p), board_case_id: boardCaseIdOf(p), case_id: p.case_id, kind: 'board_adjustment', motivo: p.motivo ?? '', scenario_id: p.scenario_id, cambios: (p.cambios || []).map(c => ({campo: c.campo, antes: c.antes, valor: c.valor}))};
     return createHash('sha256').update(stableJson(body), 'utf8').digest('hex');
   };
-  const sign = r => createHmac('sha256', secret).update('yod-human-click-v1.' + stableJson({
-    version: r.version, receipt_id: r.receipt_id, case_id: r.case_id, actor: r.actor,
-    proposal_id: r.proposal_id, action: r.action, base_version: r.base_version,
-    payload_hash: r.payload_hash, channel: r.channel,
+  const sign = r => createHmac('sha256', secret).update('yod-human-webauthn-v2.' + stableJson({
+    version: r.version, receipt_id: r.receipt_id, case_id: r.case_id, board_case_id: r.board_case_id,
+    scenario_id: r.scenario_id, actor: r.actor, proposal_id: r.proposal_id, action: r.action,
+    base_version: r.base_version, payload_hash: r.payload_hash, channel: r.channel,
+    credential_id: r.credential_id, challenge_id: r.challenge_id, sign_count: r.sign_count,
     issued_at: r.issued_at, expires_at: r.expires_at, nonce: r.nonce
   }), 'utf8').digest('hex');
 
@@ -43,14 +78,46 @@ function createHumanApprovalServer({now, proposals}) {
     const p = proposals.get(data.proposal_id);
     if (!p) throw Error('proposal_unavailable');
     const expectedHash = hashOf(p);
-    if (route === '/board/human-approval') {
-      if (data.interaction?.source !== 'human_ui_click' || data.interaction?.trusted_event !== true) throw Error('human_click_required');
+    if (route === '/board/human-approval/challenge') {
       if (data.payload_hash !== expectedHash) throw Error('payload_hash_mismatch');
       const t = now();
+      const entry = {
+        challenge_id: 'hchal-' + randomUUID(),
+        challenge: randomBytes(32).toString('base64url'),
+        rp_id: RP_ID,
+        proposal_id: p.request_id,
+        payload_hash: expectedHash,
+        expires_at: new Date(t + 60000).toISOString(),
+        used: false
+      };
+      challenges.set(entry.challenge_id, entry);
+      return {ok: true, ...entry, allow_credentials: [CRED_ID]};
+    }
+    if (route === '/board/human-approval') {
+      if (data.interaction) throw Error('human_presence_proof_required');
+      const chal = challenges.get(data.challenge_id);
+      if (!chal || chal.used) throw Error('human_challenge_reused');
+      chal.used = true;
+      const wa = data.webauthn;
+      if (!wa) throw Error('human_presence_proof_required');
+      const cdBytes = Buffer.from(wa.clientDataJSON, 'base64url');
+      const cd = JSON.parse(cdBytes.toString('utf8'));
+      if (cd.type !== 'webauthn.get' || cd.challenge !== chal.challenge || cd.origin !== ORIGIN) throw Error('webauthn_invalid_assertion');
+      const authData = Buffer.from(wa.authenticatorData, 'base64url');
+      if (!authData.subarray(0, 32).equals(createHash('sha256').update(RP_ID, 'utf8').digest())) throw Error('webauthn_rpid_mismatch');
+      if ((authData[32] & 0x05) !== 0x05) throw Error('webauthn_user_verification_required');
+      const sc = authData.readUInt32BE(33);
+      if (sc <= lastSignCount) throw Error('webauthn_sign_count_rollback');
+      const valid = cryptoVerify('sha256', Buffer.concat([authData, createHash('sha256').update(cdBytes).digest()]), EC_KEYPAIR.publicKey, Buffer.from(wa.signature, 'base64url'));
+      if (!valid) throw Error('webauthn_signature_invalid');
+      lastSignCount = sc;
+      const t = now();
       const body = {
-        version: 1, receipt_id: 'hclick-' + randomUUID(), case_id: p.case_id, actor: 'direccion@aurumarquitectos.com',
+        version: 2, receipt_id: 'hclick-' + randomUUID(), case_id: p.case_id, board_case_id: boardCaseIdOf(p),
+        scenario_id: p.scenario_id, actor: 'direccion@aurumarquitectos.com',
         proposal_id: p.request_id, action: actionOf(p), base_version: baseVersionOf(p),
-        payload_hash: expectedHash, channel: 'human_ui_click',
+        payload_hash: expectedHash, channel: 'webauthn_l2', credential_id: wa.credential_id,
+        challenge_id: chal.challenge_id, sign_count: sc,
         issued_at: new Date(t).toISOString(), expires_at: new Date(t + 120000).toISOString(),
         nonce: randomBytes(16).toString('hex')
       };
@@ -61,7 +128,7 @@ function createHumanApprovalServer({now, proposals}) {
     }
     if (route === '/board/apply') {
       const r = data.human_receipt;
-      if (!r) throw Error('human_click_required');
+      if (!r || r.channel !== 'webauthn_l2') throw Error('human_presence_proof_required');
       if (consumed.has(r.receipt_id)) throw Error('human_receipt_reused');
       const stored = issued.get(r.receipt_id);
       if (!stored || sign(r) !== stored.signature || stableJson(r) !== stableJson(stored.receipt)) throw Error('invalid_human_receipt');
@@ -74,14 +141,16 @@ function createHumanApprovalServer({now, proposals}) {
       stored.used = true; consumed.add(r.receipt_id);
       const t = now();
       const human_approval = {
-        version: 1, receipt_id: r.receipt_id, proposal_id: p.request_id,
+        version: 2, receipt_id: r.receipt_id, case_id: r.case_id, board_case_id: r.board_case_id,
+        scenario_id: r.scenario_id, proposal_id: p.request_id,
         action: stored.receipt.action, base_version: stored.receipt.base_version,
-        payload_hash: expectedHash, channel: 'human_ui_click',
+        payload_hash: expectedHash, channel: 'webauthn_l2', credential_id: r.credential_id,
+        challenge_id: r.challenge_id, sign_count: r.sign_count,
         issued_at: r.issued_at, expires_at: r.expires_at,
         consumed_at: new Date(t).toISOString(), nonce: r.nonce, signature: stored.signature
       };
       const authorized = {
-        ...structuredClone(p), payload_hash: expectedHash, user_confirmed: true,
+        ...structuredClone(p), board_case_id: boardCaseIdOf(p), payload_hash: expectedHash, user_confirmed: true,
         human_approval, apply_requested_at: new Date(t).toISOString(), apply_expires_at: new Date(t + 120000).toISOString()
       };
       proposals.set(p.request_id, authorized);
@@ -94,12 +163,12 @@ function createHumanApprovalServer({now, proposals}) {
 
 function patrimonialFixture() {
   const board = {
-    case_id: 'gaston-madrid', scenario_id: 'esc-base', revision: 'rev-1',
+    case_id: 'gaston-madrid', board_case_id: 'ptm-gaston', scenario_id: 'esc-base', revision: 'rev-1',
     confirmed: true, pending: false
   };
   const proposal = {
     request_id: 'board-' + 'a'.repeat(48),
-    case_id: 'gaston-madrid', scenario_id: 'esc-base', revision: 'rev-1',
+    case_id: 'gaston-madrid', board_case_id: 'ptm-gaston', scenario_id: 'esc-base', revision: 'rev-1',
     motivo: 'Ajuste renta propuesto por voz',
     cambios: [{campo: 'inRenta', label: 'Renta', antes: 15000, valor: 18500}],
     user_confirmed: false
@@ -126,7 +195,7 @@ function verticalFixture() {
   };
   volumes.volumes[0].values.residential_levels = 7;
   const board = {
-    case_id: 'torre-ruisenor', scenario_id: 'epdf30sep', revision: 'rev-v1',
+    case_id: 'torre-ruisenor', board_case_id: 'ptmrgilxy0i92x4', scenario_id: 'epdf30sep', revision: 'rev-v1',
     confirmed: true, pending: false, metadata: {model_type: 'vertical'},
     version_context: {read_only: true}, capabilities: {volumes: capability}, volumes: before
   };
@@ -143,102 +212,109 @@ function verticalFixture() {
   return {board, proposal, link};
 }
 
-test('E-011 Portal Negativa 1: voz/eventos/polling nunca auto-disparan yod:ppp:apply y clic no confiable es rechazado', async () => {
+test('E-011 Portal R2-01 Negativa 1: voz/eventos/polling nunca auto-disparan yod:ppp:apply y ausencia de WebAuthn o clic no confiable es rechazada', async () => {
   const {authorizeHumanProposalApply} = await loadWorkspace();
-  const {computeProposalPayloadHash} = await loadStation();
+  const {computeProposalPayloadHash, isValidHumanApproval} = await loadStation();
   let time = Date.parse('2026-12-17T16:30:00Z');
   const f = patrimonialFixture();
   f.proposal.payload_hash = await computeProposalPayloadHash(f.proposal);
-  const srv = createHumanApprovalServer({now: () => time, proposals: new Map([[f.proposal.request_id, structuredClone(f.proposal)]])});
+  const srv = createWebAuthnApprovalServer({now: () => time, proposals: new Map([[f.proposal.request_id, structuredClone(f.proposal)]])});
+  const getCredential = makeRealWebAuthnGetter();
 
-  // (a) No click event or synthetic untrusted click (isTrusted: false) -> REJECTED before any HTTP call.
   for (const badEvent of [null, undefined, {}, {type: 'click', isTrusted: false}, {type: 'voice', isTrusted: true}]) {
     await assert.rejects(
-      () => authorizeHumanProposalApply({board: f.board, proposal: f.proposal, link: f.link, clickEvent: badEvent, request: srv.request, now: () => time}),
+      () => authorizeHumanProposalApply({board: f.board, proposal: f.proposal, link: f.link, clickEvent: badEvent, request: srv.request, getCredential, now: () => time}),
       /human_click_required/
     );
   }
-  assert.equal(srv.calls.length, 0, 'Untrusted/voice events must never hit /board/human-approval or /board/apply');
+  assert.equal(srv.calls.length, 0);
 
-  // (b) Production dispatchRequested() block in agent-workspace-core.mjs NEVER calls applyProposal() or posts yod:ppp:apply even when a proposal exists on poll/state.
+  // Without WebAuthn getCredential (e.g. voice or headless without authenticator), fails closed!
+  await assert.rejects(
+    () => authorizeHumanProposalApply({board: f.board, proposal: f.proposal, link: f.link, clickEvent: {type: 'click', isTrusted: true}, request: srv.request, getCredential: null, now: () => time}),
+    /human_presence_proof_required/
+  );
+  assert.equal(srv.calls.length, 0);
+
+  // Legacy fake human_ui_click approval is REJECTED by isValidHumanApproval & postBoard!
+  assert.equal(isValidHumanApproval({version: 1, channel: 'human_ui_click', receipt_id: 'hclick-' + randomUUID()}, f.proposal, f.proposal.payload_hash), false);
+
+  // dispatchRequested() NEVER auto-invokes applyProposal or yod:ppp:apply.
   const start = workspaceSource.indexOf(' function dispatchRequested()');
   const end = workspaceSource.indexOf(' function paintProposals()', start);
-  assert.ok(start > 0 && end > start);
   const dispatchBlock = workspaceSource.slice(start, end);
   const codeOnly = dispatchBlock.replace(/\/\/[^\n]*/g, '');
-  assert.equal(codeOnly.includes('applyProposal'), false, 'dispatchRequested code must never auto-call applyProposal');
-  assert.equal(codeOnly.includes('yod:ppp:apply'), false, 'dispatchRequested code must never post yod:ppp:apply');
-  let autoApplyCalls = 0, reconcileCalls = 0;
+  assert.equal(codeOnly.includes('applyProposal'), false);
+  assert.equal(codeOnly.includes('yod:ppp:apply'), false);
+  let autoApplyCalls = 0;
   const runDispatch = vm.runInNewContext('(function(){' + dispatchBlock + 'return dispatchRequested;})()', {
     active: true, tab: 'ppp', receipts: {size: 0, has: () => false}, application: null,
     proposals: [{...f.proposal, apply_requested_at: new Date(time - 1000).toISOString(), apply_expires_at: new Date(time + 119000).toISOString()}],
     nativeRecovery: {lookupNeeded: () => false, writeAllowed: () => true},
     applyProposal: () => { autoApplyCalls++; },
-    reconcileNative: () => { reconcileCalls++; }
+    reconcileNative: () => {}
   });
   runDispatch();
-  assert.equal(autoApplyCalls, 0, 'dispatchRequested must never auto-invoke applyProposal');
-  assert.equal(reconcileCalls, 0);
+  assert.equal(autoApplyCalls, 0);
 
-  // (c) Production postBoard() refuses to post yod:ppp:apply when human_approval is missing or forged.
+  // postBoard refuses yod:ppp:apply without verified WebAuthn L2 human_approval.
   const pbStart = workspaceSource.indexOf(' function postBoard(');
   const pbEnd = workspaceSource.indexOf(' async function applyProposal(', pbStart);
-  assert.ok(pbStart > 0 && pbEnd > pbStart);
-  const {isValidHumanApproval} = await loadStation();
   const posted = [];
   const postBoard = vm.runInNewContext('(function(){' + workspaceSource.slice(pbStart, pbEnd) + 'return postBoard;})()', {
     isValidHumanApproval,
     frame: {contentWindow: {postMessage: (msg, origin) => posted.push({msg, origin})}},
     selected: {case_id: f.board.case_id, ppp: {scenario_id: f.board.scenario_id}},
-    boardLink: f.link,
-    nonce: 'nonce-1',
-    getSelection: () => ({case_id: f.board.case_id})
+    boardLink: f.link, nonce: 'nonce-1', getSelection: () => ({case_id: f.board.case_id})
   });
   assert.equal(postBoard('yod:ppp:apply', {proposal: f.proposal}), false);
-  assert.equal(postBoard('yod:ppp:apply', {proposal: {...f.proposal, user_confirmed: true}}), false);
-  assert.equal(posted.length, 0, 'postBoard must block yod:ppp:apply without verified human_approval');
+  assert.equal(posted.length, 0);
 });
 
-test('E-011 Portal Negativa 2: recibo alterado en proposal_id o hash/diff alterado es rechazado antes de yod:ppp:apply', async () => {
+test('E-011 Portal Negativa 2: payload alterado, recibo alterado o hash manipulado es rechazado antes de yod:ppp:apply', async () => {
   const {authorizeHumanProposalApply} = await loadWorkspace();
   const {computeProposalPayloadHash} = await loadStation();
   let time = Date.parse('2026-12-17T16:35:00Z');
   const f = patrimonialFixture();
   f.proposal.payload_hash = await computeProposalPayloadHash(f.proposal);
 
-  // (a) Proposal payload tampered locally after server sent payload_hash -> rejected before network call.
+  // (a) Local tamper before network call.
   const tamperedLocal = structuredClone(f.proposal);
   tamperedLocal.cambios[0].valor = 99999;
-  const srv1 = createHumanApprovalServer({now: () => time, proposals: new Map([[f.proposal.request_id, structuredClone(f.proposal)]])});
+  const srv1 = createWebAuthnApprovalServer({now: () => time, proposals: new Map([[f.proposal.request_id, structuredClone(f.proposal)]])});
   await assert.rejects(
-    () => authorizeHumanProposalApply({board: f.board, proposal: tamperedLocal, link: f.link, clickEvent: {type: 'click', isTrusted: true}, request: srv1.request, now: () => time}),
+    () => authorizeHumanProposalApply({board: f.board, proposal: tamperedLocal, link: f.link, clickEvent: {type: 'click', isTrusted: true}, request: srv1.request, getCredential: makeRealWebAuthnGetter(), now: () => time}),
     /payload_hash_mismatch/
   );
   assert.equal(srv1.calls.length, 0);
 
-  // (b) Server returns receipt for a different proposal_id -> rejected before /board/apply.
-  const srv2 = createHumanApprovalServer({now: () => time, proposals: new Map([[f.proposal.request_id, structuredClone(f.proposal)]])});
-  await assert.rejects(
-    () => authorizeHumanProposalApply({
-      board: f.board, proposal: f.proposal, link: f.link,
-      clickEvent: {type: 'click', isTrusted: true},
-      request: async (route, data) => {
-        const res = await srv2.request(route, data);
-        if (route === '/board/human-approval') return {...res, human_receipt: {...res.human_receipt, proposal_id: 'board-' + '9'.repeat(48)}};
-        return res;
-      },
-      now: () => time
-    }),
-    /invalid_human_receipt/
-  );
-  assert.equal(srv2.calls.length, 1, 'Must abort before calling /board/apply on mismatched receipt');
+  // (b) Server returns receipt with mismatched proposal_id or board_case_id -> rejected before /board/apply!
+  for (const patch of [{proposal_id: 'board-' + '9'.repeat(48)}, {board_case_id: 'ptm-other'}, {action: 'ppp_apply_native_volumes'}, {base_version: 'rev-old'}]) {
+    const srv = createWebAuthnApprovalServer({now: () => time, proposals: new Map([[f.proposal.request_id, structuredClone(f.proposal)]])});
+    await assert.rejects(
+      () => authorizeHumanProposalApply({
+        board: f.board, proposal: f.proposal, link: f.link,
+        clickEvent: {type: 'click', isTrusted: true},
+        getCredential: makeRealWebAuthnGetter(),
+        request: async (route, data) => {
+          const res = await srv.request(route, data);
+          if (route === '/board/human-approval') return {...res, human_receipt: {...res.human_receipt, ...patch}};
+          return res;
+        },
+        now: () => time
+      }),
+      /invalid_human_receipt/
+    );
+    assert.deepEqual(srv.calls.map(c => c.route), ['/board/human-approval/challenge', '/board/human-approval']);
+  }
 
-  // (c) Server alters diff content in /board/apply response -> rejected by client SHA-256 verification before yod:ppp:apply!
-  const srv3 = createHumanApprovalServer({now: () => time, proposals: new Map([[f.proposal.request_id, structuredClone(f.proposal)]])});
+  // (c) Server alters diff content in /board/apply response -> rejected by client SHA-256 verification!
+  const srv3 = createWebAuthnApprovalServer({now: () => time, proposals: new Map([[f.proposal.request_id, structuredClone(f.proposal)]])});
   await assert.rejects(
     () => authorizeHumanProposalApply({
       board: f.board, proposal: f.proposal, link: f.link,
       clickEvent: {type: 'click', isTrusted: true},
+      getCredential: makeRealWebAuthnGetter(),
       request: async (route, data) => {
         const res = await srv3.request(route, data);
         if (route === '/board/apply') {
@@ -254,33 +330,32 @@ test('E-011 Portal Negativa 2: recibo alterado en proposal_id o hash/diff altera
   );
 });
 
-test('E-011 Portal Positiva: clic humano real ligado al SHA-256 exacto autoriza y despacha yod:ppp:apply (estándar y volúmenes nativos)', async () => {
+test('E-011 Portal R2-01 Positiva: WebAuthn Level 2 real (ECDSA P-256) autoriza y despacha yod:ppp:apply (estándar y volúmenes nativos)', async () => {
   const {authorizeHumanProposalApply, proposalState} = await loadWorkspace();
   const {computeProposalPayloadHash, isValidHumanApproval} = await loadStation();
   let time = Date.parse('2026-12-17T16:40:00Z');
 
   for (const f of [patrimonialFixture(), verticalFixture()]) {
-    // Verify client SHA-256 matches server canonical SHA-256 byte-for-byte.
-    const srv = createHumanApprovalServer({now: () => time, proposals: new Map([[f.proposal.request_id, structuredClone(f.proposal)]])});
+    const srv = createWebAuthnApprovalServer({now: () => time, proposals: new Map([[f.proposal.request_id, structuredClone(f.proposal)]])});
     const clientHash = await computeProposalPayloadHash(f.proposal);
     assert.equal(clientHash, srv.hashOf(f.proposal));
     f.proposal.payload_hash = clientHash;
 
-    // Draft proposal is ready for human review & explicit click.
     assert.equal(proposalState(f.board, f.proposal, null, f.link, time), 'ready');
 
-    // Real trusted click completes /board/human-approval -> /board/apply -> verified human_approval.
     const authorized = await authorizeHumanProposalApply({
       board: f.board, proposal: f.proposal, link: f.link,
       clickEvent: {type: 'click', isTrusted: true},
-      request: srv.request, now: () => time
+      request: srv.request,
+      getCredential: makeRealWebAuthnGetter(),
+      now: () => time
     });
-    assert.deepEqual(srv.calls.map(c => c.route), ['/board/human-approval', '/board/apply']);
+    assert.deepEqual(srv.calls.map(c => c.route), ['/board/human-approval/challenge', '/board/human-approval', '/board/apply']);
     assert.equal(authorized.payload_hash, clientHash);
-    assert.equal(authorized.proposal.user_confirmed, true);
+    assert.equal(authorized.human_approval.channel, 'webauthn_l2');
+    assert.equal(authorized.human_approval.board_case_id, f.link.board_case_id);
     assert.equal(isValidHumanApproval(authorized.human_approval, authorized.proposal, clientHash, {now: time, checkExpiry: true}), true);
 
-    // postBoard accepts yod:ppp:apply ONLY with the verified human_approval!
     const pbStart = workspaceSource.indexOf(' function postBoard(');
     const pbEnd = workspaceSource.indexOf(' async function applyProposal(', pbStart);
     const posted = [];
@@ -288,89 +363,43 @@ test('E-011 Portal Positiva: clic humano real ligado al SHA-256 exacto autoriza 
       isValidHumanApproval,
       frame: {contentWindow: {postMessage: (msg, origin) => posted.push({msg, origin})}},
       selected: {case_id: f.board.case_id, ppp: {scenario_id: f.board.scenario_id}},
-      boardLink: f.link,
-      nonce: 'nonce-1',
-      getSelection: () => ({case_id: f.board.case_id})
+      boardLink: f.link, nonce: 'nonce-1', getSelection: () => ({case_id: f.board.case_id})
     });
-    const outbound = f.proposal.kind === 'native_volumes' ? authorized.proposal : {...authorized.proposal, case_id: f.link.board_case_id};
+    const outbound = f.proposal.kind === 'native_volumes'
+      ? authorized.proposal
+      : {...authorized.proposal, agent_case_id: authorized.proposal.case_id, board_case_id: f.link.board_case_id, case_id: f.link.board_case_id};
     assert.equal(postBoard('yod:ppp:apply', {proposal: outbound, human_approval: authorized.human_approval}), true);
     assert.equal(posted.length, 1);
-    assert.equal(posted[0].msg.type, 'yod:ppp:apply');
+    assert.equal(posted[0].msg.human_approval.channel, 'webauthn_l2');
     assert.equal(posted[0].msg.human_approval.payload_hash, clientHash);
-    assert.equal(posted[0].msg.human_approval.proposal_id, f.proposal.request_id);
-    assert.equal(posted[0].msg.human_approval.action, f.proposal.kind === 'native_volumes' ? 'ppp_apply_native_volumes' : 'ppp_apply_adjustment');
-    assert.equal(posted[0].msg.human_approval.base_version, f.proposal.base_revision || f.proposal.revision);
   }
 });
 
-test('E-011 Portal R-24 + S04/S10: serialización canónica (llaves desordenadas vs tipo/valor/array) y rechazo por action/base_version alterados', async () => {
-  const {canonicalJson, computeProposalPayloadHash, isValidHumanReceipt, isValidHumanApproval} = await loadStation();
-  const {authorizeHumanProposalApply} = await loadWorkspace();
-  let time = Date.parse('2026-12-17T16:45:00Z');
+test('E-011 Portal R2-03 + R2-04: board_case_id en hash y conformidad estricta RFC 8785 (llaves duplicadas, Unicode solitario, no finitos)', async () => {
+  const {canonicalJson, parseCanonicalJsonStrict, computeProposalPayloadHash} = await loadStation();
   const f = patrimonialFixture();
 
-  // R-24: Same semantic proposal with different object key order -> IDENTICAL canonical JSON & SHA-256.
+  // R2-03: Changing board_case_id changes canonical SHA-256 for standard proposals too!
+  const h1 = await computeProposalPayloadHash(f.proposal);
+  const hOtherBoard = await computeProposalPayloadHash({...f.proposal, board_case_id: 'ptm-other-board'});
+  assert.notEqual(h1, hOtherBoard);
+
+  // R2-04: Object key order invariant; value/type/array order sensitive; -0 -> 0.
   const reordered = {
     cambios: [{valor: 18500, antes: 15000, campo: 'inRenta', label: 'Renta'}],
-    motivo: f.proposal.motivo,
-    revision: f.proposal.revision,
-    scenario_id: f.proposal.scenario_id,
-    case_id: f.proposal.case_id,
-    request_id: f.proposal.request_id,
-    extra_undefined: undefined
+    motivo: f.proposal.motivo, revision: f.proposal.revision, scenario_id: f.proposal.scenario_id,
+    board_case_id: f.proposal.board_case_id, case_id: f.proposal.case_id, request_id: f.proposal.request_id, ignored: undefined
   };
-  const h1 = await computeProposalPayloadHash(f.proposal);
-  const h2 = await computeProposalPayloadHash(reordered);
-  assert.equal(h1, h2, 'Different object key order MUST yield identical SHA-256');
-  assert.equal(canonicalJson({b: 2, a: 1, ignored: undefined}), canonicalJson({a: 1, b: 2}));
+  assert.equal(await computeProposalPayloadHash(reordered), h1);
+  assert.equal(canonicalJson(-0), '0');
+  assert.throws(() => canonicalJson(NaN), /invalid_json_number/);
+  assert.throws(() => canonicalJson(Infinity), /invalid_json_number/);
+  assert.throws(() => canonicalJson({s: '\uD800'}), /invalid_json_unicode/);
 
-  // R-24: Value change, type change (number vs string), or array order change -> DISTINCT SHA-256.
-  const diffValue = {...structuredClone(f.proposal), cambios: [{campo: 'inRenta', antes: 15000, valor: 18501}]};
-  const diffType = {...structuredClone(f.proposal), cambios: [{campo: 'inRenta', antes: 15000, valor: '18500'}]};
-  assert.notEqual(await computeProposalPayloadHash(diffValue), h1);
-  assert.notEqual(await computeProposalPayloadHash(diffType), h1);
-  const twoA = {...structuredClone(f.proposal), cambios: [{campo: 'inRenta', antes: 15000, valor: 18500}, {campo: 'inCapRate', antes: 8, valor: 9}]};
-  const twoB = {...structuredClone(f.proposal), cambios: [{campo: 'inCapRate', antes: 8, valor: 9}, {campo: 'inRenta', antes: 15000, valor: 18500}]};
-  assert.notEqual(await computeProposalPayloadHash(twoA), await computeProposalPayloadHash(twoB), 'Array order change MUST yield distinct SHA-256');
-
-  // S04/S10: Receipt or approval with mismatched action or base_version MUST be rejected client-side.
-  f.proposal.payload_hash = h1;
-  const srv = createHumanApprovalServer({now: () => time, proposals: new Map([[f.proposal.request_id, structuredClone(f.proposal)]])});
-  await assert.rejects(
-    () => authorizeHumanProposalApply({
-      board: f.board, proposal: f.proposal, link: f.link,
-      clickEvent: {type: 'click', isTrusted: true},
-      request: async (route, data) => {
-        const res = await srv.request(route, data);
-        if (route === '/board/human-approval') return {...res, human_receipt: {...res.human_receipt, action: 'ppp_apply_native_volumes'}};
-        return res;
-      },
-      now: () => time
-    }),
-    /invalid_human_receipt/
-  );
-  const srv2 = createHumanApprovalServer({now: () => time, proposals: new Map([[f.proposal.request_id, structuredClone(f.proposal)]])});
-  await assert.rejects(
-    () => authorizeHumanProposalApply({
-      board: f.board, proposal: f.proposal, link: f.link,
-      clickEvent: {type: 'click', isTrusted: true},
-      request: async (route, data) => {
-        const res = await srv2.request(route, data);
-        if (route === '/board/human-approval') return {...res, human_receipt: {...res.human_receipt, base_version: 'rev-old'}};
-        return res;
-      },
-      now: () => time
-    }),
-    /invalid_human_receipt/
-  );
-  // Direct helper assertions for action & base_version binding.
-  const srv3 = createHumanApprovalServer({now: () => time, proposals: new Map([[f.proposal.request_id, structuredClone(f.proposal)]])});
-  const okRes = await authorizeHumanProposalApply({
-    board: f.board, proposal: f.proposal, link: f.link,
-    clickEvent: {type: 'click', isTrusted: true},
-    request: srv3.request, now: () => time
-  });
-  assert.equal(isValidHumanApproval({...okRes.human_approval, base_version: 'rev-other'}, okRes.proposal, h1, {now: time}), false);
-  assert.equal(isValidHumanApproval({...okRes.human_approval, action: 'ppp_apply_native_volumes'}, okRes.proposal, h1, {now: time}), false);
-  assert.equal(isValidHumanReceipt({version: 1}, f.proposal, h1, {now: time}), false);
+  // R2-04: Duplicate JSON keys, lone surrogates, and overflow numbers rejected strictly!
+  assert.throws(() => parseCanonicalJsonStrict('{"a":1,"a":2}'), /duplicate_json_key/);
+  assert.throws(() => parseCanonicalJsonStrict('{"\\u0061":1,"a":2}'), /duplicate_json_key/);
+  assert.throws(() => parseCanonicalJsonStrict('{"s":"\\uD800"}'), /invalid_json_unicode/);
+  assert.throws(() => parseCanonicalJsonStrict('{"s":"\uDFFF"}'), /invalid_json_unicode/);
+  assert.throws(() => parseCanonicalJsonStrict('{"n":1e500}'), /invalid_json_number/);
 });

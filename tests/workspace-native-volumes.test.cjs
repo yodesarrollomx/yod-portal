@@ -11,9 +11,10 @@ function stableJson(value){
  return JSON.stringify(value);
 }
 function attachHumanApproval(proposal){
- const payload_hash=createHash('sha256').update(stableJson({kind:'native_volumes',case_id:proposal.case_id,board_case_id:proposal.board_case_id,scenario_id:proposal.scenario_id,base_revision:proposal.base_revision||proposal.revision,motivo:proposal.motivo??'',before_volumes:proposal.before_volumes,volumes:proposal.volumes}),'utf8').digest('hex');
+ const baseVersion=proposal.base_version||proposal.base_revision||proposal.revision;
+ const payload_hash=createHash('sha256').update(stableJson({action:'ppp_apply_native_volumes',base_version:baseVersion,board_case_id:proposal.board_case_id,case_id:proposal.case_id,kind:'native_volumes',motivo:proposal.motivo??'',scenario_id:proposal.scenario_id,before_volumes:proposal.before_volumes,volumes:proposal.volumes}),'utf8').digest('hex');
  proposal.payload_hash=payload_hash;
- proposal.human_approval={version:1,receipt_id:'hclick-00000000-0000-4000-8000-000000000001',proposal_id:proposal.request_id,action:'ppp_apply_native_volumes',base_version:proposal.base_revision||proposal.revision,payload_hash,channel:'human_ui_click',issued_at:new Date(now-2000).toISOString(),expires_at:new Date(now+118000).toISOString(),consumed_at:new Date(now-1000).toISOString(),nonce:'a'.repeat(32),signature:'b'.repeat(64)};
+ proposal.human_approval={version:2,receipt_id:'hclick-00000000-0000-4000-8000-000000000001',case_id:proposal.case_id,board_case_id:proposal.board_case_id,scenario_id:proposal.scenario_id,proposal_id:proposal.request_id,action:'ppp_apply_native_volumes',base_version:baseVersion,payload_hash,channel:'webauthn_l2',credential_id:'cred-synthetic-p256-01',challenge_id:'hchal-00000000-0000-4000-8000-000000000001',sign_count:1,issued_at:new Date(now-2000).toISOString(),expires_at:new Date(now+118000).toISOString(),consumed_at:new Date(now-1000).toISOString(),nonce:'a'.repeat(32),signature:'b'.repeat(64)};
  return proposal;
 }
 function fixture(){

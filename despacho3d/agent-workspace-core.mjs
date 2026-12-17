@@ -40,33 +40,71 @@ export function proposalState(board,proposal,application=null,link=null,now=Date
  if(board.case_id!==proposal.case_id||board.scenario_id!==proposal.scenario_id||board.revision!==proposal.revision)return 'stale';
  return 'ready';
 }
-// E-011: only an explicit, trusted human UI click may mint and consume a single-use
-// server-signed receipt bound to proposal_id + exact SHA-256 payload_hash before yod:ppp:apply.
-export async function authorizeHumanProposalApply({board,proposal,link,clickEvent,request,now=Date.now,computeHash=computeProposalPayloadHash}){
+// E-011 / R2-01: cryptographic WebAuthn Level 2 human-presence proof bound to server-minted
+// single-use challenge, exact board identity, and RFC 8785 SHA-256 payload_hash before yod:ppp:apply.
+export function bytesToBase64Url(input){
+ const bytes=input instanceof Uint8Array?input:ArrayBuffer.isView(input)?new Uint8Array(input.buffer,input.byteOffset,input.byteLength):new Uint8Array(input);
+ let bin='';for(let i=0;i<bytes.length;i++)bin+=String.fromCharCode(bytes[i]);
+ return btoa(bin).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+}
+export function base64UrlToBytes(str){
+ if(typeof str!=='string'||!/^[A-Za-z0-9_-]+$/.test(str))throw Error('invalid_human_challenge');
+ const pad=str.length%4===0?'':'='.repeat(4-(str.length%4));
+ const bin=atob(str.replace(/-/g,'+').replace(/_/g,'/')+pad);
+ const out=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)out[i]=bin.charCodeAt(i);
+ return out;
+}
+export async function authorizeHumanProposalApply({board,proposal,link,clickEvent,request,getCredential=null,now=Date.now,computeHash=computeProposalPayloadHash}){
  if(!clickEvent||clickEvent.isTrusted!==true||(clickEvent.type!==undefined&&clickEvent.type!=='click'))throw Error('human_click_required');
  if(!proposal||typeof proposal.request_id!=='string'||!proposal.request_id||proposal.apply_requested_at)throw Error('apply_already_requested');
  const state=proposalState(board,proposal,null,link,now());
  if(state!=='ready')throw Error(state);
- const payload_hash=await computeHash(proposal);
+ const boundProposal={...proposal,board_case_id:proposal.board_case_id||link?.board_case_id||board?.board_case_id||proposal.case_id};
+ const payload_hash=await computeHash(boundProposal);
  if(proposal.payload_hash&&proposal.payload_hash!==payload_hash)throw Error('payload_hash_mismatch');
+ const credGet=typeof getCredential==='function'?getCredential:(globalThis.navigator?.credentials?.get?opts=>globalThis.navigator.credentials.get(opts):null);
+ if(typeof credGet!=='function')throw Error('human_presence_proof_required');
+ // 1. Request single-use server-minted challenge bound to proposal_id + payload_hash.
+ const chal=await request('/board/human-approval/challenge',{proposal_id:proposal.request_id,payload_hash});
+ if(chal?.ok!==true||typeof chal.challenge_id!=='string'||!/^hchal-[a-f0-9-]{36}$/.test(chal.challenge_id)||typeof chal.challenge!=='string'||typeof chal.rp_id!=='string'||chal.proposal_id!==proposal.request_id||chal.payload_hash!==payload_hash)throw Error('invalid_human_challenge');
+ // 2. Obtain real WebAuthn Level 2 assertion with mandatory user verification (UP + UV).
+ const publicKey={
+  challenge:base64UrlToBytes(chal.challenge),
+  rpId:chal.rp_id,
+  userVerification:'required',
+  timeout:60000,
+  ...(Array.isArray(chal.allow_credentials)&&chal.allow_credentials.length?{allowCredentials:chal.allow_credentials.map(id=>({type:'public-key',id:base64UrlToBytes(id)}))}:{})
+ };
+ let assertion;
+ try{assertion=await credGet({publicKey});}catch{throw Error('human_presence_proof_required');}
+ const rawId=assertion?.rawId?bytesToBase64Url(assertion.rawId):typeof assertion?.id==='string'?assertion.id:'';
+ const resp=assertion?.response;
+ if(!rawId||!resp?.clientDataJSON||!resp?.authenticatorData||!resp?.signature)throw Error('webauthn_invalid_assertion');
+ const webauthn={
+  credential_id:rawId,
+  clientDataJSON:typeof resp.clientDataJSON==='string'?resp.clientDataJSON:bytesToBase64Url(resp.clientDataJSON),
+  authenticatorData:typeof resp.authenticatorData==='string'?resp.authenticatorData:bytesToBase64Url(resp.authenticatorData),
+  signature:typeof resp.signature==='string'?resp.signature:bytesToBase64Url(resp.signature)
+ };
+ // 3. Exchange cryptographic WebAuthn assertion for single-use server-signed human_receipt.
  const approval=await request('/board/human-approval',{
-  proposal_id:proposal.request_id,payload_hash,
-  interaction:{source:'human_ui_click',trusted_event:true,clicked_at:new Date(now()).toISOString()}
+  proposal_id:proposal.request_id,payload_hash,challenge_id:chal.challenge_id,webauthn
  });
- if(approval?.ok!==true||approval.proposal_id!==proposal.request_id||approval.payload_hash!==payload_hash||!isValidHumanReceipt(approval.human_receipt,proposal,payload_hash,{now:now()}))throw Error('invalid_human_receipt');
+ if(approval?.ok!==true||approval.proposal_id!==proposal.request_id||approval.payload_hash!==payload_hash||approval.human_receipt?.challenge_id!==chal.challenge_id||!isValidHumanReceipt(approval.human_receipt,boundProposal,payload_hash,{now:now()}))throw Error('invalid_human_receipt');
+ // 4. Consume human_receipt via /board/apply with canonical payload verification.
  const applied=await request('/board/apply',{
   proposal_id:proposal.request_id,payload_hash,
   human_receipt:approval.human_receipt,
-  payload:proposalCanonicalPayload(proposal)
+  payload:proposalCanonicalPayload(boundProposal)
  });
  if(applied?.ok!==true||applied.proposal_id!==proposal.request_id||applied.payload_hash!==payload_hash||!applied.proposal)throw Error('invalid_human_receipt');
  const returnedHash=await computeHash(applied.proposal);
  if(returnedHash!==payload_hash)throw Error('payload_hash_mismatch');
- if(!isValidHumanApproval(applied.proposal.human_approval,applied.proposal,payload_hash,{now:now(),checkExpiry:true}))throw Error('human_click_required');
+ if(!isValidHumanApproval(applied.proposal.human_approval,applied.proposal,payload_hash,{now:now(),checkExpiry:true}))throw Error('human_presence_proof_required');
  const verified=proposal.kind==='native_volumes'
   ?nativeVolumeProposal(board,applied.proposal,link,{now:now(),confirm:true})
   :applied.proposal;
- if(verified.user_confirmed!==true||verified.request_id!==proposal.request_id||verified.case_id!==board.case_id||verified.scenario_id!==board.scenario_id||verified.revision!==board.revision)throw Error('human_click_required');
+ if(verified.user_confirmed!==true||verified.request_id!==proposal.request_id||verified.case_id!==board.case_id||verified.scenario_id!==board.scenario_id||verified.revision!==board.revision)throw Error('human_presence_proof_required');
  return{proposal:verified,payload_hash,human_approval:verified.human_approval};
 }
 export function boardURL(caseId,source){const board=registeredBoard(source,caseId);if(!board)throw Error('unregistered_board');return board.url;}
@@ -341,7 +379,7 @@ export function createWorkspace({mountAvatarCard,container,getSelection,transpor
   try{
    const authorized=await authorizeHumanProposalApply({board,proposal:p,link:boardLink,clickEvent,request});
    if(disposed||own!==generation||getSelection()?.case_id!==selected?.case_id||!getSelection()?.can_enqueue||application||receipts.has(p.request_id))return false;
-   const outbound=p.kind==='native_volumes'?nativeVolumeProposal(board,authorized.proposal,boardLink):{...authorized.proposal,case_id:boardLink.board_case_id};
+   const outbound=p.kind==='native_volumes'?nativeVolumeProposal(board,authorized.proposal,boardLink):{...authorized.proposal,agent_case_id:authorized.proposal.case_id,board_case_id:authorized.proposal.board_case_id||boardLink.board_case_id,case_id:boardLink.board_case_id};
    if(p.kind==='native_volumes'&&!nativeRecovery.takeWrite(authorized.proposal))return false;
    application={request_id:p.request_id,status:'sending',proposal:outbound};lastAppliedCalculated=null;lastAppliedSuperseded=false;lastAppliedRejection=false;
    applyNotice.textContent='Clic confirmado y ajuste enviado. Esperando guardado y recálculo; no repitas la solicitud.';
@@ -352,7 +390,7 @@ export function createWorkspace({mountAvatarCard,container,getSelection,transpor
   }catch(error){
    if(own===generation&&!disposed){
     const code=error?.message;
-    applyNotice.textContent=code==='payload_hash_mismatch'?'La propuesta cambió respecto al texto revisado. Actualiza y vuelve a revisar antes de confirmar.':code==='human_receipt_expired'?'La confirmación venció. Revisa de nuevo la propuesta y pulsa Aplicar.':code==='human_receipt_revoked'?'La confirmación fue revocada. Revisa de nuevo la propuesta y pulsa Aplicar.':code==='human_receipt_reused'?'Ese recibo de confirmación ya fue utilizado.':code==='board_changed'?'El tablero cambió mientras confirmabas. Revisa la versión vigente antes de aplicar.':'Se requiere clic humano directo sobre la propuesta vigente para aplicar cambios PPP.';
+    applyNotice.textContent=code==='payload_hash_mismatch'?'La propuesta cambió respecto al texto revisado. Actualiza y vuelve a revisar antes de confirmar.':code==='voice_credential_cannot_approve'?'La sesión de voz no puede autorizar cambios PPP. Confirma desde tu sesión de Dirección.':code==='human_webauthn_not_configured'||code==='human_approver_not_authorized'?'Tu llave de verificación humana de Dirección no está registrada o autorizada para este expediente.':code==='human_receipt_expired'||code==='human_challenge_expired'?'La confirmación venció. Revisa de nuevo la propuesta y pulsa Aplicar.':code==='human_receipt_revoked'?'La confirmación fue revocada. Revisa de nuevo la propuesta y pulsa Aplicar.':code==='human_receipt_reused'||code==='human_challenge_reused'?'Ese comprobante de confirmación ya fue utilizado.':code==='board_changed'?'El tablero cambió mientras confirmabas. Revisa la versión vigente antes de aplicar.':'Se requiere verificación criptográfica humana de Dirección (WebAuthn) sobre la propuesta vigente para aplicar cambios PPP.';
     void refresh();
    }
    return false;
