@@ -375,7 +375,7 @@
   };
   // Etiqueta del tablero embebido (caché de 10 min de Pages). No se edita aquí: la escribe
   // node scripts/versiones.cjs --aplicar desde os/versiones.json, igual que todos los ?v=.
-  var TABLERO_V='20261216-embudo-edge2';
+  var TABLERO_V='20261217-sala-puerta1';
   var state={modules:[],rawRows:[],role:'vista',boards:'',profileReady:false,loading:false,opsScope:'mias',allTasks:[],sesionEpoch:0,sessionToken:'',identityRequest:0,pulseCache:{},opsCache:null,marketingSummary:null,verifiedAt:0};
   var $=function(id){return document.getElementById(id);};
   // ¿hay clave guardada? distingue «sin sesión» de «sesión validándose»
@@ -657,7 +657,7 @@
         write:function(intent){return window.YODCaseTransport.writeTeam(intent);},
         lookupReceipt:function(requestId){return window.YODCaseTransport.lookupTeamReceipt({request_id:requestId});}
       },
-      loadMount:function(){return import('../despacho3d/equipo.mjs?v=20261216-embudo-edge2').then(function(module){return module.mountTeamDesk;});},
+      loadMount:function(){return import('../despacho3d/equipo.mjs?v=20261217-sala-puerta1').then(function(module){return module.mountTeamDesk;});},
       onError:function(){var status=$('despachoEquipoEstado');if(status)status.textContent='No se pudo abrir Equipo. Puedes volver a validar tu acceso.';}
     });
   }
@@ -689,7 +689,7 @@
         tabs=document.getElementById('embudoTabs'),tit=document.getElementById('embudoMaskT'),
         abrir=document.getElementById('embudoAbrir'),pie=document.getElementById('embudoPie'),
         x=document.getElementById('embudoX'),ultimo=null,tOut=null,soltarFoco=null,vistaActual=null,
-        bloqueado=false,mkPrev=null;
+        bloqueado=false,esperandoAcceso=false,mkPrev=null;
     var PIE={sala:'La Sala guarda en su Sheet — tus decisiones no se quedan aquí.',
              metricas:'Números del CRM y de Meta · el cuello del embudo se ve aquí.',
              ppp:'El imán de leads · así lo ve quien llega por tus publicaciones.'};
@@ -708,10 +708,11 @@
       if(!state.profileReady){
         // llegando en frío (desde el menú de otro tablero) el acceso aún se valida:
         // no se dice «sin permiso» antes de tiempo; revisarPuertaEmbudo la reabre al validar
-        bloqueado=true;frame.src='about:blank';
+        bloqueado=true;esperandoAcceso=true;frame.src='about:blank';
         load.innerHTML='<i class="ti ti-loader-2 spin" style="font-size:26px"></i><span>Validando tu acceso…</span>';
         return;
       }
+      esperandoAcceso=false;
       if(vista==='metricas'&&!mkOK()){
         bloqueado=true;frame.src='about:blank';   // se suelta el tablero anterior
         load.innerHTML='<i class="ti ti-shield-lock" style="font-size:26px"></i><span>Métricas del embudo no está incluida en los permisos de esta cuenta.</span>';
@@ -776,7 +777,7 @@
       mask.classList.remove('open');mask.hidden=true;document.body.style.overflow='';
       clearTimeout(tOut);
       frame.src='about:blank';           // liberar el tablero al cerrar
-      vistaActual=null;
+      vistaActual=null;bloqueado=false;esperandoAcceso=false;
       if(soltarFoco){soltarFoco();soltarFoco=null;}
       if(ultimo&&ultimo.focus)ultimo.focus();
       // NO te regresa al Inicio: te deja parado EN Embudo comercial
@@ -811,8 +812,11 @@
       if(!state.profileReady&&mask.classList.contains('open')){cerrar(true);}
       var ok=mkOK(),mt=tabs.querySelector('[data-vista="metricas"]');
       if(mt)mt.hidden=state.profileReady&&!ok;
+      // si la máscara abrió en frío (esperandoAcceso con «Validando tu acceso…»), al resolverse
+      // la identidad reabre la vista activa sin recargar marcos que ya están cargados
+      if(state.profileReady&&mask.classList.contains('open')&&esperandoAcceso&&vistaActual)ir(vistaActual);
       // solo se repinta cuando el permiso CAMBIÓ: si no, cada refresco recargaba el marco
-      if(ok!==mkPrev&&mask.classList.contains('open')&&vistaActual==='metricas')ir('metricas');
+      else if(ok!==mkPrev&&mask.classList.contains('open')&&vistaActual==='metricas')ir('metricas');
       // si se llegó por la ruta #/embudo/… y la máscara no quedó abierta, se abre ya
       var rv=rutaDe(); if(state.profileReady&&rv&&!mask.classList.contains('open'))window.abrirEmbudo(rv,true);
       mkPrev=ok;
