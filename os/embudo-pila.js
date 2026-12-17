@@ -13,7 +13,6 @@
   var RELEASE_PREFIX = 'https://github.com/yodesarrollomx/sala-edicion/releases/download/';
   var CACHE_KEY = 'yod_embudo_pila_cache_v1';
   var CACHE_SCHEMA = 2;
-  var PUBLICADAS_LS = 'sala_publicadas_v1';
   var RESUMEN_LS = 'sala_resumen_v1';
   var SALA_TIMEOUT_MS = 30000;
   var STATIC_TIMEOUT_MS = 10000;
@@ -35,8 +34,10 @@
     });
   }
 
-  function todayIso() {
-    return new Date().toISOString().slice(0, 10);
+  function todayIso(instant) {
+    return new Intl.DateTimeFormat('sv-SE', {
+      timeZone: 'America/Hermosillo', year: 'numeric', month: '2-digit', day: '2-digit'
+    }).format(instant || new Date());
   }
 
   function parseMediaManifest(raw) {
@@ -303,10 +304,10 @@
     var exps = data.expedientes && typeof data.expedientes === 'object' && !Array.isArray(data.expedientes)
       ? data.expedientes
       : {};
-    var pubLocal = publishedMap && typeof publishedMap === 'object' ? publishedMap : {};
+    // La copia local de producción no acredita que se hayan cubierto los destinos.
     var serverPubs = Object.create(null);
     if (Array.isArray(data.publicadas)) {
-      data.publicadas.forEach(function (n) { if (n) serverPubs[String(n)] = true; });
+      data.publicadas.forEach(function (n) { if (typeof n === 'string' && n) serverPubs[n] = true; });
     }
 
     var plan = planLimpio(exps[PLAN_LLAVE]);
@@ -330,7 +331,7 @@
       if (!e || typeof e !== 'object') return;
       var paq = e.paquete;
       if (!paq || !Array.isArray(paq.imagenes) || !paq.imagenes.length) return;
-      if (e.estado === 'publicada' || pubLocal[nombre] || serverPubs[nombre]) return;
+      if (serverPubs[nombre]) return;
 
       var slug = String(paq.slug || nombre);
       if (hasActiveChange(cambiosMap, nombre, slug, String(paq.id || ''))) {
@@ -367,6 +368,7 @@
       items.push({
         kind: 'queue',
         id: 'q:' + nombre,
+        porConciliar: e.estado === 'publicada',
         nombre: nombre,
         slug: slug,
         titulo: nombre,
@@ -404,6 +406,10 @@
 
   function readTopWinners(embudoJson) {
     if (!embudoJson || typeof embudoJson !== 'object') return [];
+    function metric(n) {
+      if (typeof n !== 'number' && (typeof n !== 'string' || !n.trim())) return null;
+      return Number.isFinite(Number(n)) ? Number(n) : null;
+    }
     var catalogo = Array.isArray(embudoJson.catalogo) ? embudoJson.catalogo : [];
     var coverByPermalink = Object.create(null);
     catalogo.forEach(function (c) {
@@ -416,6 +422,7 @@
 
     var apr = Array.isArray(embudoJson.aprendizaje) ? embudoJson.aprendizaje : [];
     var yodOnly = apr.filter(function (item) {
+      if (!item || typeof item !== 'object') return false;
       return !item.cuenta || /yo\s*desarrollo/i.test(String(item.cuenta));
     });
     var source = yodOnly.length ? yodOnly : apr;
@@ -431,8 +438,8 @@
       out.push({
         titulo: String(item.titulo || 'Publicación'),
         formato: String(item.formato || 'Post'),
-        alcance: item.alcance != null ? Number(item.alcance) : null,
-        er: item.er != null ? Number(item.er) : null,
+        alcance: metric(item.alcance),
+        er: metric(item.er),
         fecha: String(item.fecha || ''),
         permalink: perm,
         cover: HTTP_URL_RE.test(String(item.cover || '')) ? String(item.cover) : (coverByPermalink[perm] || '')
@@ -441,9 +448,9 @@
 
     if (out.length < 3 && catalogo.length) {
       var sortedCat = catalogo.slice().sort(function (a, b) {
-        var ra = Number(a && a.kpis && a.kpis.IG && a.kpis.IG.reach) || 0;
-        var rb = Number(b && b.kpis && b.kpis.IG && b.kpis.IG.reach) || 0;
-        return rb - ra;
+        var ra = metric(a && a.kpis && a.kpis.IG && a.kpis.IG.reach);
+        var rb = metric(b && b.kpis && b.kpis.IG && b.kpis.IG.reach);
+        return (rb == null ? -1 : rb) - (ra == null ? -1 : ra);
       });
       sortedCat.forEach(function (c) {
         if (!c || out.length >= 3) return;
@@ -457,8 +464,8 @@
         out.push({
           titulo: String(c.pieza || c.titulo || 'Publicación'),
           formato: String(c.formato || 'Post'),
-          alcance: ig.reach != null ? Number(ig.reach) : null,
-          er: ig.er != null ? Number(ig.er) : null,
+          alcance: metric(ig.reach),
+          er: metric(ig.er),
           fecha: String(c.fecha || ''),
           permalink: perm,
           cover: HTTP_URL_RE.test(String(c.cover || '')) ? String(c.cover) : ''
@@ -489,7 +496,7 @@
       accion: 'decidir',
       clave: String(o.token || ''),
       fecha: String(o.fecha || todayIso()),
-      envio_id: 'ep-' + Date.now().toString(36),
+      envio_id: 'ep-' + (root.crypto && root.crypto.randomUUID ? root.crypto.randomUUID() : Date.now().toString(36) + '-' + Math.random().toString(36).slice(2)),
       ts: Date.now(),
       quien: String(o.role || 'editor'),
       nota_general: '',
@@ -573,17 +580,112 @@
       return { value: '—', sub: 'Consultando CRM y conectores…', autoActive: false };
     }
     var ap = m.autoPpp && typeof m.autoPpp === 'object' ? m.autoPpp : null;
+    function dato(n) { return Number.isFinite(n) ? String(n) : '—'; }
     if (ap && ap.activo === true) {
-      var citas = Number.isFinite(ap.citas_total) ? ap.citas_total : (m.appointments || 0);
-      var cierres = Number.isFinite(ap.cierres_total) ? ap.cierres_total : (m.clients || 0);
-      var sub = 'Auto · ' + (ap.citas_calendar || 0) + ' Cal (' + (ap.citas_con_grabacion || 0) + ' grab.) · ' + (ap.cierres_flujo || 0) + ' Flujo / ' + (ap.cierres_facturas || 0) + ' fact.';
-      return { value: citas + ' citas · ' + cierres + ' cierres', sub: sub, autoActive: true };
+      var sub = 'Auto · ' + dato(ap.citas_calendar) + ' Cal (' + dato(ap.citas_con_grabacion) + ' grab.) · ' + dato(ap.cierres_flujo) + ' Flujo / ' + dato(ap.cierres_facturas) + ' fact.';
+      sub += ap.ultima_sincronizacion ? ' · Corte ' + ap.ultima_sincronizacion : ' · Sin fecha de origen';
+      return { value: dato(ap.citas_total) + ' citas · ' + dato(ap.cierres_total) + ' cierres', sub: sub, autoActive: true };
     }
-    var val = m.appointments != null ? (m.appointments + ' citas · ' + (m.clients != null ? m.clients : 0) + ' cierres') : '—';
-    return { value: val, sub: 'CRM en vivo · pendiente activar Calendar y pagos', autoActive: false };
+    var val = dato(m.appointments) + ' citas · ' + dato(m.clients) + ' cierres';
+    return { value: val, sub: 'CRM · pendiente activar Calendar y pagos', autoActive: false };
+  }
+
+  function oldReading(info, now) {
+    var t = Date.parse(info.updated_at);
+    return !Number.isFinite(t) || now - t > 48*3600000 || t > now + 300000;
+  }
+
+  function staleSource(key) {
+    var info = state.sources && state.sources[key];
+    if(!info)return state.sourceMode==='edge' && (key==='dia'||key==='expedientes');
+    return info.status !== 'ok' || oldReading(info, Date.now()) || Date.now()-Date.parse(info.updated_at)>15*60000;
+  }
+
+  function sourceWarnings(statuses, embudo, now) {
+    var labels = { dia:'Mesa', expedientes:'Salida', medios:'Medios', marketing:'CRM', auto_ppp:'PPP', embudo:'Métricas' };
+    var issues = [];
+    Object.keys(labels).forEach(function (key) {
+      var info = statuses && statuses[key];
+      if (!info) return;
+      if (info.status !== 'ok') issues.push(labels[key] + ' sin actualizar');
+      else if (oldReading(info, now)) issues.push(labels[key] + ' con fecha antigua o sin verificar');
+    });
+    if (embudo) {
+      var meta = embudo.meta || {};
+      var origin = embudo.generado || embudo.generado_en || embudo.generated_at || meta.generado || meta.actualizado || embudo.actualizado;
+      var t = Date.parse(typeof origin==='string' ? origin.replace(/^(\d{4}-\d\d-\d\d) (\d\d:\d\d)$/, '$1T$2-07:00') : '');
+      issues.push(Number.isFinite(t) ? 'Métricas al ' + horario(new Date(t).toISOString()) + ' HMO' +
+        (now - t > 48*3600000 ? ' · dato antiguo' : '') : 'Métricas sin fecha de origen');
+    }
+    return issues.join(' · ');
+  }
+
+  // Sólo proyectamos campos necesarios de las fuentes autenticadas. Sin exportar el objeto de sesión.
+  function textoSala(v,limite) {
+    return (typeof v === 'string' || typeof v === 'number') ? String(v).trim().slice(0,limite || 180) : '';
+  }
+  function driveSala(v) {
+    try {
+      var u = new URL(v);
+      if(u.origin !== 'https://drive.google.com' || u.username || u.password) return '';
+      var m = /^\/file\/d\/([\w-]{10,})\/(?:view|preview)\/?$/.exec(u.pathname);
+      return m ? 'https://drive.google.com/file/d/'+m[1]+'/view' : '';
+    } catch (_) { return ''; }
+  }
+  function calendarioSala(exp, parrilla) {
+    var fechas = Array.isArray(parrilla) ? parrilla : [];
+    var result = [], incluidas = new Set();
+    var incluir = function (nombre, e, datos, turno) {
+      if(!nombre || !datos) return;
+      var f=textoSala(datos.fecha,20);
+      if(!/^\d{4}-\d{2}-\d{2}$/.test(f) || !Number.isFinite(Date.parse(f)) || new Date(f).toISOString().slice(0,10)!==f) return;
+      var key=f+'|'+nombre;
+      if(incluidas.has(key)) return;
+      incluidas.add(key);
+      var pub=datos.publicacion || {};
+      var vinculo=driveSala(datos.video_drive);
+      var discrepancia=turno && turno.fecha && turno.fecha!==f;
+      result.push({
+        nombre:nombre, fecha:f, hora: textoSala(datos.hora,48).replace(/\s+America\/Hermosillo$/,''),
+        version:textoSala(datos.version_viva,38), duracion:textoSala(datos.duracion,32),
+        video:vinculo, portada:driveSala(datos.portada_drive),
+        nota:textoSala(datos.defectos_conocidos,500), aprobacion:textoSala(datos.aprobacion,250),
+        estado:textoSala(e.estado,45), gate:textoSala(turno && turno.gate,45),
+        revision: discrepancia ? 'Cotejar fechas con Parrilla' : '',
+        destinos:['instagram_reel','historia_enlace','primer_comentario','facebook'].map(function(k){
+          var v=textoSala(pub[k],350);
+          if(/^https:\/\/(?:www\.)?(?:instagram\.com|facebook\.com|fb\.watch)\//i.test(v)) return 'Enlace registrado';
+          if(k==='historia_enlace' && pub.historia_hora) return 'Hora registrada';
+          return v ? 'Por conciliar' : 'Sin comprobante';
+        })
+      });
+    };
+    Object.keys(exp||{}).forEach(function(k) {
+      var e=exp[k]; if(!e || typeof e!=='object')return;
+      var d=e.calendario_publicaciones || e.salida_relojito;
+      if(!d)return;
+      var n=textoSala(e.titulo_actual || e.pieza || k);
+      var t=fechas.find(function(x){return x&&x.pieza===n && x.fecha===d.fecha;});
+      incluir(n,e,d,t || fechas.find(function(x){return x&&x.pieza===n;}));
+    });
+    fechas.forEach(function(x){if(x)incluir(textoSala(x.pieza),{},x,x);});
+    return result.sort(function(a,b){return a.fecha.localeCompare(b.fecha)||a.nombre.localeCompare(b.nombre);});
+  }
+  function normalizarCola(rows) {
+    if(!Array.isArray(rows))throw Error('sin_cola');
+    var insumos=new Set();
+    rows.forEach(function(r){if(r && r.estado==='fallo' && r.etapa==='corte' && r.pieza)insumos.add(r.pieza);});
+    return rows.filter(function(x){return x&&x.id;}).map(function(x) {
+      var estado=textoSala(x.estado,30), etapa=textoSala(x.etapa,50);
+      var nota=estado==='fallo' && insumos.has(x.pieza) ? (etapa==='corte' ? 'Revisar el corte primero' : 'Cotejar con el fallo de corte') :
+        estado==='hecho' ? 'Marcado como hecho en la cola' : estado==='obsoleto' ? 'Versión anterior' : '';
+      return {pieza:textoSala(x.pieza), etapa:etapa, estado:estado||'sin estado', nota:nota};
+    });
   }
 
   var _internals = {
+    calendarioSala:calendarioSala,normalizarCola:normalizarCola,driveSala:driveSala,
+    todayIso: todayIso, sourceWarnings: sourceWarnings,
     parseMediaManifest: parseMediaManifest,
     resolveAssetUrl: resolveAssetUrl,
     extractPendingProposals: extractPendingProposals,
@@ -646,10 +748,159 @@
     inlinePublishName: null,
     draftCopies: Object.create(null),
     deferredRender: false,
-    historyStack: [],
-    pendingFlushTimers: [],
+    pending: null,
+    sources: null,
     fetchEpoch: 0
   };
+
+  // Una sola sesión, un único guardado y las cinco vistas de la Sala.
+  var SALA_VISTAS=['Te toca','Calendario','Embudo','Cómo va','Libro'];
+  function salaInicial(){
+    return {tab:0,dia:null,exp:null,cola:null,cargando:false,error:false,filtro:'',buscar:'',limite:20,
+      confirmaciones:[],recibidos:new Set(),detalle:null,consulta:0,red:null};
+  }
+  var sala=salaInicial();
+  function lecturaDia(d){
+    var titulos=Object.create(null);
+    d.propuestas.forEach(function(x){if(x && x.id)titulos[x.id]=textoSala(x.titulo || x.id);});
+    sala.dia={fecha:d.fecha,parrilla:d.parrilla,decisiones:d.decisiones && d.decisiones.propuestas,
+      titulos:titulos,revision:textoSala(d.ultima_revision,32)};
+  }
+  function estadoDeFuente(k,ok){
+    var t=new Date().toISOString();
+    state.sources=state.sources||{};
+    state.sources[k]={status:ok?'ok':'error',updated_at:ok?t:null,checked_at:t};
+  }
+  function mostrarLuces(){
+    if(!root.YodEmbudoEstado || !state.mounted || !authState.token || !authState.profileReady || !authState.canOpenMarketing)return;
+    root.YodEmbudoEstado.montar({actualizar:refrescarSala});
+    if(sala.red)root.YodEmbudoEstado.datos(sala.red);
+  }
+  function emitirEstado(){
+    var f=state.sources||{};
+    sala.red={modo:state.sourceMode,fuentes:f,fecha:sala.dia && sala.dia.fecha,generado:state.embudoJson && state.embudoJson.generado};
+    mostrarLuces();
+  }
+  function refrescarSala(){
+    if(!state.mounted)return Promise.resolve();
+    if(state.pending || hasPendingEdit()) {
+      showToast('Termina la edición o espera la confirmación antes de actualizar.',false);
+      return Promise.resolve();
+    }
+    if(state.loadingDia || state.loadingExp)return Promise.resolve();
+    var p=loadLiveData(true);
+    return sala.tab===3?Promise.allSettled([p,colaSala()]):p;
+  }
+  function colaSala(){
+    if(!state.mounted||!authState.token||!authState.profileReady||!authState.canOpenMarketing||sala.cargando)return;
+    var actual=sala,id=++sala.consulta;
+    sala.cargando=true;sala.error=false;safeReRender();
+    return fetchSalaResource('cola').then(function(x){
+      if(actual!==sala || id!==sala.consulta)return;
+      if(x.ok!==true||!Array.isArray(x.cola)||x.cola.length!==Number(x.cuantos))throw Error('cola_incompleta');
+      sala.cola=normalizarCola(x.cola);sala.hora=new Date().toISOString();
+    }).catch(function(){if(actual===sala && id===sala.consulta)sala.error=true;})
+      .finally(function(){if(actual===sala && id===sala.consulta){sala.cargando=false;safeReRender();}});
+  }
+  function horario(t,fecha){
+    if(!t)return '';
+    t=String(t).replace(/^(\d{4}-\d\d-\d\d) (\d\d:\d\d)$/, '$1T$2');
+    var ts=Date.parse(t+(/^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d)?$/.test(t)?'-07:00':''));
+    return Number.isFinite(ts)?new Intl.DateTimeFormat('es-MX',{timeZone:'America/Hermosillo',day:'numeric',month:'short',hour:fecha?undefined:'2-digit',minute:fecha?undefined:'2-digit',year:fecha?'numeric':undefined}).format(ts):'';
+  }
+  function botonSala(accion,nombre){
+    return '<button type="button" class="ep-btn ep-btn-outline" data-sala-ir="'+accion+'">'+esc(nombre)+'</button>';
+  }
+  function tabsSala(){
+    return '<nav class="ep-sala-tabs" aria-label="Sala de Edición">'+SALA_VISTAS.map(function(t,i){
+      return '<button type="button" data-sala-tab="'+i+'" '+(sala.tab===i?'aria-current="page"':'')+'>'+t+'</button>';
+    }).join('')+'</nav>';
+  }
+  function calendarioVista(){
+    var lista=calendarioSala(sala.exp,sala.dia&&sala.dia.parrilla);
+    var mensaje=!sala.exp||!sala.dia||!Array.isArray(sala.dia.parrilla)?'Parrilla o expedientes sin confirmar. Vista parcial.':'Fechas de Parrilla y versiones de los expedientes. Horario de Hermosillo.';
+    var html=lista.map(function(t,i){
+      var pendiente=/pausa|espera|bloquea|deten/i.test(t.estado+' '+t.gate);
+      var etiqueta=t.revision || (pendiente?'En pausa':t.fecha<todayIso()?'Revisar comprobantes':t.fecha===todayIso()?'Hoy':'En calendario');
+      var links=[[t.video,'Ver video'],[t.portada,'Abrir portada']].map(function(x){
+        return x[0]?'<a class="ep-btn ep-btn-outline" target="_blank" rel="noopener noreferrer" href="'+esc(x[0])+'">'+x[1]+' ↗</a>':'';
+      }).join('');
+      var d=t.destinos.map(function(x,j){return '<li><span>'+['Reel','Historia','Comentario','Facebook'][j]+'</span><span>'+x+'</span></li>';}).join('');
+      var id=state.colaListas.findIndex(function(item){return item.nombre===t.nombre;});
+      return '<article class="ep-sala-carta"><div class="ep-sala-sello">'+esc(horario(t.fecha+'T12:00:00-07:00',true))+' '+esc(t.hora)+' · '+esc(etiqueta)+'</div><h3>'+esc(t.nombre)+'</h3>'+
+        '<p>'+esc([t.version,t.duracion,t.estado,t.gate].filter(Boolean).join(' · ')||'Por verificar')+'</p>'+
+        (t.nota?'<p>'+esc(t.nota)+'</p>':'')+'<div class="ep-inline-actions">'+links+
+        (id>=0?botonSala('pieza'+id,'Revisar paquete'):'')+'</div>'+
+        '<details data-sala-ficha="'+i+'"><summary>Expediente y comprobantes</summary>'+
+        (t.aprobacion?'<p>'+esc(t.aprobacion)+'</p>':'')+'<ul>'+d+'</ul><small>Verifica cada destino con su responsable antes de repetir una entrega.</small></details></article>';
+    }).join('');
+    return '<p class="ep-sala-nota">'+mensaje+'</p><div class="ep-agenda">'+(html||'<p>Sin próximas fechas comprobadas en esta lectura.</p>')+'</div>';
+  }
+  function informeSala(){
+    var m=state.marketingSummary||{};
+    return renderKpiStrip()+'<section class="ep-sala-carta"><h3>Del primer contacto a la cita</h3><p>El CRM confirma el folio. Las visitas y los clics se consultan por separado.</p>'+
+      '<p>Seguimientos sin atender en 24 h · <b>'+esc(m.untouched24h==null?'Sin dato':m.untouched24h)+'</b></p>'+
+      '<p>Corte de publicaciones · '+esc(horario(state.embudoJson&&state.embudoJson.generado)||'Sin fecha de origen')+'</p>'+
+      '<div class="ep-inline-actions">'+botonSala('metricas','Métricas del embudo')+botonSala('ppp','Plan de Potencial')+'</div></section>';
+  }
+  function resultadosCola(){
+    var n=sala.buscar.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/-/g,' ');
+    var l=(sala.cola||[]).filter(function(r){return (!sala.filtro||r.estado===sala.filtro)&&
+      (r.pieza+' '+r.etapa).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/-/g,' ').indexOf(n)>=0;});
+    return '<p>'+l.length+' registros</p>'+l.slice(0,sala.limite).map(function(r){
+      return '<div class="ep-sala-linea"><b>'+esc(r.pieza)+'</b><span>'+esc(r.etapa)+' · '+esc(r.estado)+'</span><small>'+esc(r.nota)+'</small></div>';
+    }).join('')+(l.length>sala.limite?botonSala('mas','Ver más'):'');
+  }
+  function comoVa(){
+    var l=sala.cola;
+    var error=sala.error?'<p role="alert">No se pudo comprobar la cola con el acceso actual. '+(l?'Se conserva la lectura anterior.':'')+'</p>':'';
+    if(!l)return '<section class="ep-sala-carta">'+error+(sala.cargando?'Consultando la cola de producción…':botonSala('cola','Consultar cola'))+'</section>';
+    var totales=Object.create(null);
+    l.forEach(function(r){totales[r.estado]=(totales[r.estado]||0)+1;});
+    var fallos=new Set(l.filter(function(x){return x.estado==='fallo' && x.pieza;}).map(function(x){return x.pieza;}));
+    return '<section class="ep-sala-carta">'+error+'<h3>Cola de producción</h3><p>'+l.length+' trabajos · '+fallos.size+' piezas con fallos · '+esc(horario(sala.hora))+' HMO</p>'+
+      '<p>Un trabajo marcado como hecho todavía requiere comprobar el archivo y la versión.</p>'+
+      '<div class="ep-sala-busca"><select aria-label="Estado del trabajo" id="epFiltro"><option value="">Todos los estados</option>'+
+      Object.keys(totales).sort().map(function(k){return '<option value="'+esc(k)+'" '+(sala.filtro===k?'selected':'')+'>'+esc(k)+' · '+totales[k]+'</option>';}).join('')+
+      '</select><input id="epBusca" type="search" placeholder="Pieza o etapa" aria-label="Buscar pieza o etapa" value="'+esc(sala.buscar)+'">'+botonSala('cola',sala.cargando?'Actualizando…':'Volver a leer')+'</div><div id="epFilas">'+resultadosCola()+'</div></section>';
+  }
+  function libroSala(){
+    var vista=state.salidaPlan.visto||{};
+    var d=sala.dia||{},dec=d.decisiones||{};
+    var filas=sala.confirmaciones.map(function(r){return [r.pieza,r.marca,r.hora];});
+    Object.keys(dec).forEach(function(k){
+      var x=dec[k]; if(!x||sala.recibidos.has(k))return;
+      var marcas=extractMarks(x).map(function(m){return ({si:'Sí',no:'No',pendiente:'Pendiente'})[m]||'Sin marca';});
+      filas.push([d.titulos[k]||k,marcas.join(' · ')||'Revisada',x.heredada||d.fecha]);
+    });
+    Object.keys(vista).forEach(function(n){var v=vista[n];filas.push([n,(v.m==='va'?'Va':'No va')+(v.sello?' · '+v.sello:''),horario(v.cuando)]);});
+    return filas;
+  }
+  function libroVista(){
+    var r=libroSala();
+    return '<section class="ep-sala-carta"><h3>Libro de decisiones</h3><p>Marcas del día y de los paquetes. '+(sala.dia&&sala.dia.revision?'Última revisión en Sala · '+esc(horario(sala.dia.revision))+' HMO.':'')+'</p>'+
+      '<div class="ep-inline-actions">'+(r.length?botonSala('exportar','Exportar JSON'):'')+botonSala('sala','Abrir Sala completa')+'</div>'+
+      (r.map(function(x){return '<div class="ep-sala-linea"><b>'+esc(x[0])+'</b><span>'+esc(x[1])+'</span><small>'+esc(x[2])+'</small></div>';}).join('')||'<p>Sin marcas comprobadas en esta lectura.</p>')+'</section>';
+  }
+  function eventosSala(e){
+    var b=e.target.closest('[data-sala-tab],[data-sala-ir]');
+    if(!b)return false;
+    if(!state.mounted||!authState.profileReady||!authState.token||!authState.canOpenMarketing)return true;
+    var a=b.getAttribute('data-sala-ir');
+    if(!a) {
+      var num=Number(b.getAttribute('data-sala-tab'));
+      if(state.pending || hasPendingEdit()) {showToast('Termina la edición o espera el acuse antes de cambiar de vista.',false);return true;}
+      if(num>=0&&num<SALA_VISTAS.length){sala.tab=num;render();if(num===3 && !sala.cola)colaSala();}
+    } else if(a==='cola')colaSala();
+    else if(a==='mas'){sala.limite+=20;q('epFilas').innerHTML=resultadosCola();}
+    else if(a==='exportar'){
+      var url=URL.createObjectURL(new Blob([JSON.stringify({lectura:new Date().toISOString(),marcas:libroSala()},null,2)],{type:'application/json'}));
+      var l=document.createElement('a');l.href=url;l.download='Libro_Sala_'+todayIso()+'.json';l.click();setTimeout(function(){URL.revokeObjectURL(url);},1500);
+    } else if(/^pieza\d+$/.test(a)){
+      var p=state.colaListas[Number(a.slice(5))];if(p){state.activeKind='queue';state.activeId=p.id;state.slideIdx=0;state.viewMode='focus';sala.tab=0;render();}
+    } else if(['ppp','sala','metricas'].includes(a)&&authState.onOpenClassic)authState.onOpenClassic(a);
+    return true;
+  }
 
   function tokenFingerprint(t) {
     return String(t || '').slice(-10);
@@ -662,21 +913,6 @@
       if (k && out.indexOf(k) < 0) out.push(k);
     });
     return out;
-  }
-
-  function readPublicadasLS() {
-    try {
-      var raw = JSON.parse(localStorage.getItem(PUBLICADAS_LS) || '{}');
-      return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
-    } catch (_e) { return {}; }
-  }
-
-  function writePublicadaLS(nombre, postUrl, sello) {
-    try {
-      var cur = readPublicadasLS();
-      cur[nombre] = { fecha: todayIso(), liga: postUrl || '', sello: sello || '' };
-      localStorage.setItem(PUBLICADAS_LS, JSON.stringify(cur));
-    } catch (_e) {}
   }
 
   function readResumenCountLS() {
@@ -739,14 +975,13 @@
     state.colaListas.forEach(patchItem);
   }
 
-  function clearPendingTimers() {
-    state.pendingFlushTimers.forEach(function (id) { clearTimeout(id); });
-    state.pendingFlushTimers = [];
-  }
-
   function purge() {
+    detenerLuces();
+    sala=salaInicial();
     state.fetchEpoch++;
-    clearPendingTimers();
+    if (state.pending) clearTimeout(state.pending.timer);
+    state.pending = null;
+    state.sources = null;
     state.loadingDia = false;
     state.loadingExp = false;
     state.expStatus = 'idle';
@@ -764,10 +999,10 @@
     state.inlineCambioId = null;
     state.inlinePublishName = null;
     state.draftCopies = Object.create(null);
-    state.historyStack = [];
+    state.deferredRender = false;
     try { localStorage.removeItem(CACHE_KEY); } catch (_e) {}
     try { localStorage.removeItem(EDGE_LS_KEY); } catch (_e) {}
-    if (state.mounted) render();
+    if (hostEl)hostEl.innerHTML='';
   }
 
   // ── Network Helpers ────────────────────────────────────────────────────
@@ -776,7 +1011,7 @@
     var t = ctl ? setTimeout(function () { ctl.abort(); }, ms || STATIC_TIMEOUT_MS) : null;
     return fetch(url, { cache: 'no-store', signal: ctl ? ctl.signal : undefined })
       .then(function (r) {
-        if (!r.ok) throw new Error('HTTP ' + r.status);
+        if (!finalHttp(r)) throw new Error('HTTP ' + r.status);
         return r.json();
       })
       .finally(function () { if (t) clearTimeout(t); });
@@ -787,6 +1022,7 @@
   }
 
   function fetchSalaResource(recurso) {
+    var epoch = state.fetchEpoch;
     var gas = authState.salaGas;
     var keys = getCandidateKeys();
     if (!gas || !keys.length) return Promise.reject(new Error('sin_llave'));
@@ -795,11 +1031,12 @@
       var k = keys[i];
       var url = gas + '?recurso=' + encodeURIComponent(recurso) + '&clave=' + encodeURIComponent(k) + '&cb=' + Date.now();
       return fetchJsonTimeout(url, SALA_TIMEOUT_MS).then(function (j) {
-        if (!j || j.error) throw new Error((j && j.error) || 'respuesta_vacia');
+        if (!j || j.error || j.ok === false || j.incierto) throw new Error((j && j.error) || 'respuesta_vacia');
+        if (epoch !== state.fetchEpoch) throw new Error('sesion_cambiada');
         state.workingKey = k;
         return j;
       }).catch(function (err) {
-        if (i + 1 < keys.length && isKeyRejection(err && err.message)) {
+        if (epoch === state.fetchEpoch && i + 1 < keys.length && isKeyRejection(err && err.message)) {
           return tryIndex(i + 1);
         }
         throw err;
@@ -808,15 +1045,32 @@
     return tryIndex(0);
   }
 
+  function finalHttp(r) {
+    return r.ok && r.status !== 202 && r.status !== 206;
+  }
+  function validReceipt(res, payload) {
+    if (!res || typeof res !== 'object' || Array.isArray(res) ||
+        res.ok !== true || res.error || res.incierto ||
+        ('accion' in res && res.accion !== payload.accion) ||
+        ('envio_id' in res && (!payload.envio_id || res.envio_id !== payload.envio_id))) return false;
+    return payload.accion !== 'decidir' ||
+      (typeof res.guardado === 'string' && /\d\d:\d\d:\d\d/.test(res.guardado) && Number.isFinite(Date.parse(res.guardado)));
+  }
+  function previousDay(payload) {
+    return payload.accion === 'decidir' && payload.fecha !== todayIso();
+  }
+
   function postSalaGas(payload) {
     var gas = authState.salaGas;
     var keys = getCandidateKeys();
     var edgeBase = resolveEdgeBaseUrl(root);
     var edgeAllowed = payload && (payload.accion === 'decidir' || payload.accion === 'produccion' || payload.accion === 'expediente');
 
+    var ownerToken = authState.token, ownerEpoch = state.fetchEpoch;
     function postDirect() {
-      if (!gas || !keys.length) return Promise.resolve({ skipped: true });
+      if (!gas || !keys.length) return Promise.resolve({ error: 'sin_llave' });
       function tryIndex(i) {
+        if (previousDay(payload)) return Promise.resolve({error:'dia_cambiado'});
         var bodyPayload = Object.assign({}, payload, { clave: keys[i] });
         var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
         var t = ctl ? setTimeout(function () { ctl.abort(); }, SALA_TIMEOUT_MS) : null;
@@ -827,15 +1081,16 @@
           signal: ctl ? ctl.signal : undefined
         }).then(function (r) {
           return r.text().then(function (txt) {
-            try { return JSON.parse(txt); } catch (_e) { return { ok: r.ok }; }
+            if (!finalHttp(r)) throw new Error('http');
+            return JSON.parse(txt);
           });
         }).finally(function () {
           if (t) clearTimeout(t);
         }).then(function (res) {
-          if (res && res.error && isKeyRejection(res.error) && i + 1 < keys.length) {
+          if (ownerEpoch === state.fetchEpoch && ownerToken === authState.token && res && res.ok !== true && !res.incierto && res.error && isKeyRejection(res.error) && i + 1 < keys.length) {
             return tryIndex(i + 1);
           }
-          if (res && !res.error) state.workingKey = keys[i];
+          if (validReceipt(res, payload) && ownerEpoch === state.fetchEpoch && authState.token === ownerToken) state.workingKey = keys[i];
           return res;
         });
       }
@@ -843,6 +1098,7 @@
     }
 
     if (edgeBase && edgeAllowed && authState.token) {
+      if (previousDay(payload)) return Promise.resolve({error:'dia_cambiado'});
       var ctlE = typeof AbortController !== 'undefined' ? new AbortController() : null;
       var tE = ctlE ? setTimeout(function () { ctlE.abort(); }, 15000) : null;
       return fetch(edgeBase + '/accion', {
@@ -855,15 +1111,15 @@
         signal: ctlE ? ctlE.signal : undefined
       }).then(function (r) {
         return r.json().then(function (j) {
-          if (r.status === 401 || r.status === 403 || r.status === 400) return j;
-          if (!r.ok || !j || j.ok === false) throw new Error((j && j.error) || 'edge_fail');
-          return j.upstream || j;
+          if (j && j.incierto) throw new Error('incierto');
+          if (r.status === 401 || r.status === 403 || r.status === 400) return { error: j && j.error || 'rechazo' };
+          if (!finalHttp(r) || !j || j.ok === false) throw new Error((j && j.error) || 'edge_fail');
+          if (j.ok !== true || j.incierto || j.error || j.accion !== payload.accion || !j.upstream) throw new Error('acuse_incompleto');
+          return j.upstream;
         });
       }).finally(function () {
         if (tE) clearTimeout(tE);
-      }).catch(function () {
-        return postDirect();
-      });
+      }); // El POST pudo llegar. Nunca repetir por otra vía si se pierde el acuse.
     }
 
     return postDirect();
@@ -877,6 +1133,7 @@
       return;
     }
     var cur = all.find(function (x) { return x.id === state.activeId; });
+    if (cur && state.activeKind === 'auto' && state.porAprobar.length && state.colaListas.length) state.activeKind = cur.kind;
     if (!cur) {
       var preferred = getVisibleList()[0] || all[0];
       state.activeId = preferred.id;
@@ -916,7 +1173,7 @@
 
   function safeReRender() {
     if (!state.mounted) return;
-    if (hasPendingEdit()) {
+    if (hasPendingEdit() || (q('epBusca') && document.activeElement===q('epBusca')) || (hostEl.querySelector('details[open]') && !state.pending)) {
       state.deferredRender = true;
       return;
     }
@@ -926,7 +1183,11 @@
 
   function loadLiveData(force) {
     if (!authState.profileReady || !authState.canOpenMarketing || !authState.token) return Promise.resolve();
-    var myEpoch = state.fetchEpoch;
+    if (state.pending) return Promise.resolve();
+    var myEpoch = ++state.fetchEpoch;
+    sala.consulta++;sala.cargando=false;
+    function errorFuente(k){if(myEpoch===state.fetchEpoch)estadoDeFuente(k,false);}
+    function terminar(){if(myEpoch===state.fetchEpoch && state.mounted)emitirEstado();}
     var token = authState.token;
 
     if (!force) {
@@ -947,6 +1208,8 @@
     state.loadingDia = true;
     state.loadingExp = true;
     state.sourceMode = 'direct';
+    state.sources = {};
+    state.usingBackup = true;
     render();
 
     var edgeBase = resolveEdgeBaseUrl(root);
@@ -962,20 +1225,25 @@
         tasks.push(fetchJsonTimeout(MEDIOS_URL + '?v=' + Date.now(), STATIC_TIMEOUT_MS)
           .then(function (raw) {
             if (myEpoch !== state.fetchEpoch || token !== authState.token) return;
+            if(!raw || raw.schema!==1 || raw.repo!=='yodesarrollomx/sala-edicion'||!raw.entries||Array.isArray(raw.entries)||typeof raw.entries!=='object')throw Error('medios');
+            estadoDeFuente('medios',true);
             state.mediaMap = parseMediaManifest(raw);
             upgradeItemsMedia();
             safeReRender();
           })
-          .catch(function () {}));
+          .catch(function () {errorFuente('medios');}));
       }
 
       if (wantExp) {
         tasks.push(fetchSalaResource('expedientes')
           .then(function (expJson) {
             if (myEpoch !== state.fetchEpoch || token !== authState.token) return;
+            if (!expJson.expedientes || typeof expJson.expedientes !== 'object' || Array.isArray(expJson.expedientes)) throw new Error('expedientes_invalidos');
+            sala.exp=expJson.expedientes;
+            estadoDeFuente('expedientes',true);
             state.loadingExp = false;
             state.expStatus = 'ok';
-            var parsed = extractReadyQueue(expJson, readPublicadasLS(), state.mediaMap);
+            var parsed = extractReadyQueue(expJson, {}, state.mediaMap);
             state.colaListas = parsed.items;
             state.salidaPlan = parsed.plan;
             state.enCambioCount = parsed.enCambioCount;
@@ -987,7 +1255,7 @@
           .catch(function () {
             if (myEpoch !== state.fetchEpoch || token !== authState.token) return;
             state.loadingExp = false;
-            if (!state.colaListas.length) state.expStatus = 'error';
+            state.expStatus = 'error';errorFuente('expedientes');
             safeReRender();
           }));
       }
@@ -1006,8 +1274,13 @@
           .then(function (diaRes) {
             if (myEpoch !== state.fetchEpoch || token !== authState.token) return;
             state.loadingDia = false;
-            if (diaRes && diaRes.data) {
+            if (!diaRes||!diaRes.data||diaRes.backup||!Array.isArray(diaRes.data.propuestas))errorFuente('dia');
+            if (diaRes && diaRes.data && Array.isArray(diaRes.data.propuestas)) {
               state.usingBackup = !!diaRes.backup;
+              if (!diaRes.backup) {
+                lecturaDia(diaRes.data);estadoDeFuente('dia',true);
+                if(diaRes.data.fecha!==todayIso())state.sources.dia.status='stale';
+              }
               state.fechaSala = diaRes.data.fecha || todayIso();
               state.porAprobar = extractPendingProposals(diaRes.data, state.mediaMap);
               selectDefaultItem();
@@ -1021,21 +1294,24 @@
         tasks.push(fetchJsonTimeout(EMBUDO_JSON_URL + '?v=' + Date.now(), STATIC_TIMEOUT_MS)
           .then(function (emb) {
             if (myEpoch !== state.fetchEpoch || token !== authState.token) return;
+            if(!emb || (!Array.isArray(emb.catalogo)&&!Array.isArray(emb.aprendizaje)&&!Number.isFinite(emb.piezas_publicadas)))throw Error('embudo');
+            estadoDeFuente('embudo',true);
             state.embudoJson = emb;
             writeSessionCache(token);
             safeReRender();
           })
-          .catch(function () {}));
+          .catch(function () {errorFuente('embudo');}));
       }
 
-      if (wantMkt && !state.marketingSummary && root.YodMarketing && typeof root.YodMarketing.load === 'function') {
+      if (wantMkt && (force || !state.marketingSummary) && root.YodMarketing && typeof root.YodMarketing.load === 'function') {
         tasks.push(root.YodMarketing.load(token).then(function (r) {
           if (myEpoch !== state.fetchEpoch || token !== authState.token) return;
+          estadoDeFuente('marketing',!!(r && r.summary));
           if (r && r.summary) {
             state.marketingSummary = r.summary;
             safeReRender();
           }
-        }).catch(function () {}));
+        }).catch(function () {errorFuente('marketing');}));
       }
 
       return Promise.allSettled(tasks);
@@ -1049,7 +1325,7 @@
         headers: { 'Authorization': 'Bearer ' + token },
         signal: ctlSnap ? ctlSnap.signal : undefined
       }).then(function (r) {
-        if (!r.ok) throw new Error('edge_http_' + r.status);
+        if (!finalHttp(r)) throw new Error('edge_http_' + r.status);
         return r.json();
       }).finally(function () {
         if (tSnap) clearTimeout(tSnap);
@@ -1059,23 +1335,32 @@
           throw new Error('edge_empty');
         }
         state.sourceMode = 'edge';
+        state.sources = Object.assign({},snap.source_status||{});
         var hasMedios = !!(snap.medios && typeof snap.medios === 'object');
-        var hasExp = !!(snap.expedientes && typeof snap.expedientes === 'object');
+        var hasExp = !!(snap.expedientes && snap.expedientes.expedientes && typeof snap.expedientes.expedientes === 'object' && !Array.isArray(snap.expedientes.expedientes));
         var hasDia = !!(snap.dia && Array.isArray(snap.dia.propuestas));
         var hasEmb = !!(snap.embudo && typeof snap.embudo === 'object');
         var hasMkt = !!(snap.marketing && typeof snap.marketing === 'object' && root.YodMarketing && typeof root.YodMarketing.summarize === 'function');
 
-        if (hasMedios) state.mediaMap = parseMediaManifest(snap.medios);
+        if (hasMedios) {
+          state.mediaMap = parseMediaManifest(snap.medios);
+          if (snap.medios.schema!==1 || !snap.medios.entries || snap.medios.repo!=='yodesarrollomx/sala-edicion')estadoDeFuente('medios',false);
+        }
+        if(hasMkt && (!snap.marketing.kpis || typeof snap.marketing.kpis!=='object' || Array.isArray(snap.marketing.kpis)))estadoDeFuente('marketing',false);
+        if(hasEmb && !Array.isArray(snap.embudo.catalogo) && !Array.isArray(snap.embudo.aprendizaje) && !Number.isFinite(snap.embudo.piezas_publicadas))estadoDeFuente('embudo',false);
         if (hasExp) {
+          sala.exp=snap.expedientes.expedientes;
           state.loadingExp = false;
           state.expStatus = 'ok';
-          var parsedE = extractReadyQueue(snap.expedientes, readPublicadasLS(), state.mediaMap);
+          var parsedE = extractReadyQueue(snap.expedientes, {}, state.mediaMap);
           state.colaListas = parsedE.items;
           state.salidaPlan = parsedE.plan;
           state.enCambioCount = parsedE.enCambioCount;
-          syncResumenCountLS(parsedE.items.length);
+          if (!staleSource('expedientes')) syncResumenCountLS(parsedE.items.length);
         }
         if (hasDia) {
+          lecturaDia(snap.dia);
+          if(snap.dia.fecha!==todayIso())state.sources.dia=Object.assign({},state.sources.dia,{status:'stale'});
           state.loadingDia = false;
           state.usingBackup = false;
           state.fechaSala = snap.dia.fecha || todayIso();
@@ -1101,11 +1386,12 @@
         }
       }).catch(function () {
         if (myEpoch !== state.fetchEpoch || token !== authState.token) return;
+        state.sourceMode='direct';
         return runDirectLoads();
-      });
+      }).finally(terminar);
     }
 
-    return runDirectLoads();
+    return runDirectLoads().finally(terminar);
   }
 
   // ── Toast & Undo ───────────────────────────────────────────────────────
@@ -1122,201 +1408,237 @@
     toastTimer = setTimeout(function () { if (t) t.hidden = true; }, 4500);
   }
 
-  function cloneList(arr) {
-    return (arr || []).map(function (x) { return Object.assign({}, x); });
+  // Sólo se guarda la acción y la fecha de la marca en espera, sin texto, clave ni URL.
+  // Una recarga en la misma pestaña no autoriza repetir un POST de resultado incierto.
+  var PENDING_KEY = 'ep-por-conciliar-v1';
+  function blocked(key) {
+    try { return sessionStorage.getItem(PENDING_KEY + ':' + key); }
+    catch (_e) { return 'desconocido'; }
   }
-
-  function saveUndo(pendingTimerId) {
-    state.historyStack.push({
-      timerId: pendingTimerId || null,
-      porAprobar: cloneList(state.porAprobar),
-      colaListas: cloneList(state.colaListas),
-      salidaPlan: planLimpio(state.salidaPlan),
-      activeId: state.activeId,
-      slideIdx: state.slideIdx
-    });
-    if (state.historyStack.length > 14) state.historyStack.shift();
+  function hold(key, enabled) {
+    try {
+      if (enabled) sessionStorage.setItem(PENDING_KEY + ':' + key, enabled);
+      else sessionStorage.removeItem(PENDING_KEY + ':' + key);
+      return true;
+    } catch (_e) { return false; }
   }
-
-  function undoLast() {
-    var prev = state.historyStack.pop();
-    if (!prev) return;
-    if (prev.timerId) clearTimeout(prev.timerId);
-    state.porAprobar = prev.porAprobar;
-    state.colaListas = prev.colaListas;
-    state.salidaPlan = prev.salidaPlan;
-    state.activeId = prev.activeId;
-    state.slideIdx = prev.slideIdx;
-    state.inlineCambioId = null;
-    state.inlinePublishName = null;
-    if (state.expStatus === 'ok') syncResumenCountLS(state.colaListas.length);
-    writeSessionCache(authState.token);
-    var t = q('epToast');
-    if (t) t.hidden = true;
-    render();
-    showToast('Deshecho', false);
+  function awaitingLink(item) {
+    return item.kind === 'queue' && (item.porConciliar || blocked(item.id) === 'produccion');
   }
-
-  // ── Acciones reales sobre SALA_GAS ─────────────────────────────────────
-  function scheduleDecisionFlush(p, mark, note) {
-    var epochAtCall = state.fetchEpoch;
-    var tid = setTimeout(function () {
-      if (epochAtCall !== state.fetchEpoch || !authState.token) return;
-      var payload = buildDecisionPayload({
-        token: authState.token,
-        fecha: state.fechaSala,
-        role: authState.role,
-        pieceId: p.id,
-        laminaCount: p.laminas.length,
-        isEje: p.isEje,
-        selectedIdx: state.slideIdx,
-        mark: mark,
-        note: note || ''
-      });
-      postSalaGas(payload).then(function (res) {
-        if (res && isReadOnlyError(res.error)) {
-          showToast('Tu cuenta es de solo lectura en Sala', false);
-        } else if (res && res.error) {
-          showToast('Aviso Sala: ' + String(res.error).slice(0, 48), false);
+  function publicationConfirmed(read, item) {
+    var packet = read.expedientes && read.expedientes[item.nombre];
+    var sello = packet && packet.paquete && packet.paquete.sello;
+    return !!packet && (!item.sello || sello === item.sello) && Array.isArray(read.publicadas) &&
+      read.publicadas.indexOf(item.nombre) !== -1;
+  }
+  function reconcileItem(item) {
+    if (!item || state.pending || !authState.token || !authState.profileReady || !authState.canOpenMarketing) return;
+    var key = item.id, action = blocked(key), link = awaitingLink(item);
+    var job = state.pending = { key:key, sent:true };
+    var epoch = state.fetchEpoch;
+    function current() { return job === state.pending && epoch === state.fetchEpoch; }
+    showToast('Releyendo Sala…', false);
+    fetchSalaResource(item.kind === 'approve' ? 'dia' : 'expedientes').then(function (read) {
+      if (!current()) return;
+      if (item.kind === 'approve') {
+        var piece = Array.isArray(read.propuestas) && read.propuestas.find(function (p) { return p && p.id === item.id; });
+        var map = read.decisiones && read.decisiones.propuestas;
+        if (!piece || read.fecha !== todayIso() || read.fecha !== state.fechaSala || !map ||
+            !isProposalDone(piece, map[item.id])) throw new Error('sin_decision');
+        state.porAprobar = extractPendingProposals(read, state.mediaMap);
+      } else {
+        if (link) {
+          if (!publicationConfirmed(read, item)) throw new Error('sin_recibo');
         } else {
-          writeSessionCache(authState.token);
+          var plan = read.expedientes && read.expedientes[PLAN_LLAVE];
+          if (!plan || !plan.cuando || action !== 'expediente|' + plan.cuando) throw new Error('sin_plan');
         }
+        var parsed = extractReadyQueue(read, {}, state.mediaMap);
+        state.salidaPlan = parsed.plan;
+        state.colaListas = parsed.items;
+        state.enCambioCount = parsed.enCambioCount;
+        syncResumenCountLS(parsed.items.length);
+      }
+      hold(key, false);
+      state.pending = null;
+      selectDefaultItem();
+      writeSessionCache(authState.token);
+      safeReRender();
+      showToast(link ? 'En PUBLICADAS · destinos por verificar' : 'Resultado comprobado en Sala', false);
+    }).catch(function () {
+      if (!current()) return;
+      state.pending = null;
+      showToast(link ? 'Enlace por conciliar. Falta el recibo de PUBLICADAS.' : 'Falta confirmar. El envío sigue reservado.', false);
+    });
+  }
+  function undoLast() {
+    var job = state.pending;
+    if (!job || job.sent) return;
+    clearTimeout(job.timer);
+    state.pending = null;
+    render();
+    showToast('Cancelado antes de enviar', false);
+  }
+  function commit(key, payload, apply, message, immediate) {
+    if (state.pending) return showToast('Espera el acuse de Sala', !state.pending.sent);
+    var source = payload.accion === 'decidir' ? 'dia' : 'expedientes';
+    var planBefore = payload.accion === 'expediente' ? JSON.stringify(planLimpio(state.salidaPlan)) : null;
+    if (!/^(admin|editor|editor2)$/i.test(authState.role))return showToast('Tu cuenta es de solo lectura en Sala',false);
+    if (root.navigator && root.navigator.onLine===false)return showToast('Sin conexión. Conserva tu cambio y actualiza al volver.',false);
+    if (!authState.token || !authState.profileReady || !authState.canOpenMarketing ||
+        (source === 'dia' ? state.loadingDia || state.usingBackup : state.loadingExp || state.expStatus !== 'ok') ||
+        staleSource(source)) {
+      return showToast('Actualiza la fuente en Sala antes de guardar', false);
+    }
+    var active = getActiveItem();
+    if (active && key === active.id && awaitingLink(active)) return showToast('Enlace por conciliar. Falta el recibo de PUBLICADAS.', false);
+    if (blocked(key)) return showToast('Falta confirmar. Comprueba el libro en Sala antes de continuar.', false);
+    var job = state.pending = { key:key, sent:false };
+    var epoch = state.fetchEpoch;
+    function current() { return job === state.pending && epoch === state.fetchEpoch; }
+    function checkPlanAndSend() {
+      if (!current()) return;
+      if (!planBefore) return send();
+      job.sent = true;
+      showToast('Comprobando el libro en Sala…', false);
+      fetchSalaResource('expedientes').then(function (read) {
+        if (!current()) return;
+        if (!read.expedientes || planBefore !== JSON.stringify(planLimpio(read.expedientes[PLAN_LLAVE]))) {
+          throw new Error('plan_cambio');
+        }
+        send();
       }).catch(function () {
-        showToast('Sin red al guardar en Sala', false);
+        if (!current()) return;
+        state.pending = null;
+        showToast('No se pudo verificar la misma versión del libro. Actualiza Sala. No se envió.', false);
       });
-    }, 1500);
-    state.pendingFlushTimers.push(tid);
-    return tid;
+    }
+    function send() {
+      if (!current()) return;
+      job.sent = true;
+      if (previousDay(payload)) {
+        state.pending = null;
+        return showToast('Cambió el día en Hermosillo. Actualiza la Mesa. No se envió.', false);
+      }
+      var action = planBefore ? 'expediente|' + payload.expediente.cuando : payload.accion;
+      if (!hold(key, action)) {
+        state.pending = null;
+        return showToast('No se pudo reservar la acción. No se envió.', false);
+      }
+      showToast('Guardando en Sala…', false);
+      postSalaGas(payload).then(function (res) {
+        if (res && res.error === 'dia_cambiado' && !res.ok) {
+          if (!current()) return;
+          state.pending = null;
+          hold(key, false);
+          return showToast('Cambió el día en Hermosillo. Actualiza la Mesa. No se envió.', false);
+        }
+        if (res && res.ok !== true && !res.incierto && res.error && (isReadOnlyError(res.error) || isKeyRejection(res.error) || res.error === 'rechazo')) {
+          hold(key, false);
+          if (!current()) return;
+          state.pending = null;
+          return showToast(isReadOnlyError(res.error) ? 'Tu cuenta es de solo lectura en Sala' : 'Sala rechazó la solicitud', false);
+        }
+        if (!validReceipt(res, payload)) {
+          throw new Error('sin_acuse');
+        }
+        if (!current()) return;
+        if (payload.accion === 'produccion') {
+          var queued = state.colaListas.find(function (item) { return item.id === key; });
+          return fetchSalaResource('expedientes').then(function (read) {
+            if (!queued || !publicationConfirmed(read, queued)) throw new Error('sin_recibo');
+          });
+        }
+        if (payload.accion === 'expediente') {
+          return fetchSalaResource('expedientes').then(function (read) {
+            var stored = read.expedientes && read.expedientes[PLAN_LLAVE];
+            if (!stored || stored.cuando !== payload.expediente.cuando ||
+                JSON.stringify(vistoLimpio(stored.visto)) !== JSON.stringify(payload.expediente.visto)) {
+              throw new Error('plan_no_confirmado');
+            }
+          });
+        }
+      }).then(function () {
+        if (!current()) return;
+        apply();
+        hold(key, false);
+        state.pending = null;
+        writeSessionCache(authState.token);
+        safeReRender();
+        showToast(message, false);
+      }).catch(function () {
+        if (!current()) return;
+        state.pending = null;
+        var link = payload.accion === 'produccion';
+        if (link && state.inlinePublishName === payload.pieza) state.inlinePublishName = null;
+        safeReRender();
+        showToast(link ? 'Enlace por conciliar. Falta el recibo de PUBLICADAS.' : 'Falta confirmar en Sala. No se repitió el envío.', false);
+      });
+    }
+    if (immediate) checkPlanAndSend();
+    else {
+      job.timer = setTimeout(checkPlanAndSend, 1500);
+      showToast('Aún puedes cancelar el envío', true);
+    }
   }
 
-  function approvePiece(id) {
-    var idx = state.porAprobar.findIndex(function (x) { return x.id === id; });
-    if (idx < 0) return;
-    var p = state.porAprobar[idx];
-    var tid = scheduleDecisionFlush(p, 'si', '');
-    saveUndo(tid);
-    state.porAprobar.splice(idx, 1);
-    state.inlineCambioId = null;
-    state.activeId = null;
-    selectDefaultItem();
-    writeSessionCache(authState.token);
-    render();
-    showToast('Aprobada · se guarda en Sala', true);
+  function decide(id, mark, note) {
+    var p = state.porAprobar.find(function (x) { return x.id === id; });
+    if (!p || id !== state.activeId) return;
+    if (state.slideIdx < 0 || state.slideIdx >= p.laminas.length) return showToast('Vuelve a elegir la lámina', false);
+    var payload = buildDecisionPayload({
+      token: authState.token, fecha: state.fechaSala, role: authState.role, pieceId: p.id,
+      laminaCount: p.laminas.length, isEje: p.isEje, selectedIdx: state.slideIdx,
+      mark: mark, note: note || ''
+    });
+    commit(id, payload, function () {
+      sala.confirmaciones.unshift({pieza:p.titulo,marca:mark==='si'?'Aprobada':mark==='no'?'No va':'Cambio solicitado',hora:horario(new Date().toISOString())+' HMO · acuse recibido'});
+      sala.recibidos.add(id);
+      state.porAprobar = state.porAprobar.filter(function (x) { return x.id !== id; });
+      if (state.inlineCambioId === id) state.inlineCambioId = null;
+      if (state.activeId === id) { state.activeId = null; selectDefaultItem(); }
+    }, mark === 'pendiente' ? 'Nota recibida en Sala' : 'Decisión guardada en Sala');
   }
-
-  function discardPiece(id) {
-    var idx = state.porAprobar.findIndex(function (x) { return x.id === id; });
-    if (idx < 0) return;
-    var p = state.porAprobar[idx];
-    var tid = scheduleDecisionFlush(p, 'no', '');
-    saveUndo(tid);
-    state.porAprobar.splice(idx, 1);
-    state.inlineCambioId = null;
-    state.activeId = null;
-    selectDefaultItem();
-    writeSessionCache(authState.token);
-    render();
-    showToast('Marcada como No va', true);
-  }
-
-  function sendChangeNote(id, note) {
-    var idx = state.porAprobar.findIndex(function (x) { return x.id === id; });
-    if (idx < 0) return;
-    var p = state.porAprobar[idx];
-    var cleanNote = String(note || '').trim() || 'Ajustar detalle';
-    var tid = scheduleDecisionFlush(p, 'pendiente', cleanNote);
-    saveUndo(tid);
-    state.porAprobar.splice(idx, 1);
-    state.inlineCambioId = null;
-    state.activeId = null;
-    selectDefaultItem();
-    writeSessionCache(authState.token);
-    render();
-    showToast('Nota enviada a Sala de Edición', true);
-  }
+  function approvePiece(id) { decide(id, 'si'); }
+  function discardPiece(id) { decide(id, 'no'); }
+  function sendChangeNote(id, note) { decide(id, 'pendiente', String(note || '').trim() || 'Ajustar detalle'); }
 
   function markQueuePiece(nombre, mark) {
-    var idx = state.colaListas.findIndex(function (x) { return x.nombre === nombre; });
-    if (idx < 0) return;
-    var item = state.colaListas[idx];
-    var prevMark = item.libroMarca;
-    var nextMark = mark === prevMark ? '' : mark;
-
+    var item = state.colaListas.find(function (x) { return x.nombre === nombre; });
+    if (!item || item.id !== state.activeId) return;
+    var nextMark = mark === item.libroMarca ? '' : mark;
     var payload = buildPlanPayload({
-      token: authState.token,
-      role: authState.role,
-      plan: state.salidaPlan,
-      pieza: item.nombre,
-      sello: item.sello,
-      mark: nextMark
+      token:authState.token, role:authState.role, plan:state.salidaPlan,
+      pieza:item.nombre, sello:item.sello, mark:nextMark
     });
-
-    var epochAtCall = state.fetchEpoch;
-    var tid = setTimeout(function () {
-      if (epochAtCall !== state.fetchEpoch || !authState.token) return;
-      postSalaGas(payload).then(function (res) {
-        if (res && isReadOnlyError(res.error)) {
-          showToast('Acceso de solo lectura en Sala', false);
-        } else if (res && res.error) {
-          showToast('Aviso plan de salida: ' + String(res.error).slice(0, 44), false);
-        } else {
-          writeSessionCache(authState.token);
-        }
-      }).catch(function () {
-        showToast('Sin red al guardar en Sala', false);
-      });
-    }, 1500);
-    state.pendingFlushTimers.push(tid);
-    saveUndo(tid);
-
-    state.salidaPlan = payload.expediente;
-    if (nextMark === 'no') {
-      state.colaListas.splice(idx, 1);
-      state.activeId = null;
-      selectDefaultItem();
-      syncResumenCountLS(state.colaListas.length);
-      showToast('Sacada de tu montón', true);
-    } else {
-      item.libroMarca = nextMark;
-      showToast(nextMark === 'va' ? 'Confirmada: «Va» en tu montón' : 'Marca limpiada', true);
-    }
-    writeSessionCache(authState.token);
-    render();
+    commit(item.id, payload, function () {
+      state.salidaPlan = payload.expediente;
+      if (nextMark === 'no') {
+        state.colaListas = state.colaListas.filter(function (x) { return x.nombre !== nombre; });
+        if (state.activeId === item.id) { state.activeId = null; selectDefaultItem(); }
+        syncResumenCountLS(state.colaListas.length);
+      } else item.libroMarca = nextMark;
+    }, 'Marca comprobada en Sala');
   }
 
   function publishQueuePiece(nombre, finalCopy, postUrl) {
-    var idx = state.colaListas.findIndex(function (x) { return x.nombre === nombre; });
-    if (idx < 0) return;
-    var item = state.colaListas[idx];
-    state.colaListas.splice(idx, 1);
-    state.inlinePublishName = null;
-    state.activeId = null;
-    selectDefaultItem();
-    writePublicadaLS(item.nombre, postUrl, item.sello);
-    if (state.expStatus === 'ok') syncResumenCountLS(state.colaListas.length);
-    writeSessionCache(authState.token);
-    render();
-
+    var item = state.colaListas.find(function (x) { return x.nombre === nombre; });
+    if (!item || item.id !== state.activeId) return;
+    if (!postUrl) return showToast('Falta el enlace de la publicación', false);
+    try {
+      var parsedUrl = new URL(postUrl);
+      if (parsedUrl.protocol !== 'https:' || !parsedUrl.hostname || parsedUrl.username || parsedUrl.password) throw new Error('url');
+    } catch (_e) { return showToast('Revisa la liga de la publicación', false); }
     var payload = buildPublishPayload({
-      token: authState.token,
-      fecha: todayIso(),
-      pieza: item.nombre,
-      finalCopy: finalCopy,
-      originalCopy: item.copy_texto,
-      postUrl: postUrl,
-      role: authState.role
+      token: authState.token, fecha: todayIso(), pieza: item.nombre, finalCopy: finalCopy,
+      originalCopy: item.copy_texto, postUrl: postUrl, role: authState.role
     });
-    postSalaGas(payload).then(function (res) {
-      if (res && isReadOnlyError(res.error)) {
-        showToast('Acceso de solo lectura en Sala', false);
-      } else if (res && res.error) {
-        showToast('Guardada local · ' + String(res.error).slice(0, 40), false);
-      } else {
-        showToast('Publicada y anotada en Sala', false);
-      }
-    }).catch(function () {
-      showToast('Anotada en este dispositivo', false);
-    });
+    commit(item.id, payload, function () {
+      state.colaListas = state.colaListas.filter(function (x) { return x.nombre !== nombre; });
+      if (state.inlinePublishName === nombre) state.inlinePublishName = null;
+      if (state.activeId === item.id) { state.activeId = null; selectDefaultItem(); }
+      if (state.expStatus === 'ok') syncResumenCountLS(state.colaListas.length);
+    }, 'En PUBLICADAS · destinos por verificar', true);
   }
 
   function copyClip(text, btn, okLabel) {
@@ -1348,12 +1670,12 @@
   function renderKpiStrip() {
     var loadingExp = state.loadingExp;
     var hasQueue = state.colaListas.length > 0 || state.expStatus === 'ok';
-    var listasVal = hasQueue
+    var listasVal = staleSource('expedientes') && !state.colaListas.length ? '—' : hasQueue
       ? String(state.colaListas.length)
       : (state.resumenCount != null ? String(state.resumenCount) : '—');
     var ritmo = state.salidaPlan.por_semana || 3;
     var semanas = hasQueue && state.colaListas.length > 0 ? Math.ceil(state.colaListas.length / ritmo) : 0;
-    var listasSub = state.expStatus === 'error' && !hasQueue
+    var listasSub = staleSource('expedientes') || state.expStatus === 'error' && hasQueue ? 'Último corte sin verificar' : state.expStatus === 'error' && !hasQueue
       ? 'Sala sin respuesta'
       : (loadingExp && !hasQueue
         ? 'Consultando Sala…'
@@ -1361,14 +1683,15 @@
 
     var sinRevisarListas = state.colaListas.filter(function (x) { return !x.libroMarca; }).length;
     var porDecidirVal = (state.porAprobar.length + (hasQueue ? sinRevisarListas : 0));
-    var porDecidirTxt = (!state.loadingDia || state.porAprobar.length || hasQueue) ? String(porDecidirVal) : '—';
-    var borTxt = state.porAprobar.length === 1 ? '1 borrador' : (state.porAprobar.length + ' borradores');
+    var porDecidirTxt = !staleSource('dia') && !staleSource('expedientes') && !state.loadingDia && !state.usingBackup && state.expStatus === 'ok' ? String(porDecidirVal) : '—';
+    var borTxt = state.usingBackup || staleSource('dia') ? 'Borradores sin confirmar' : state.porAprobar.length === 1 ? '1 borrador' : (state.porAprobar.length + ' borradores');
     var porDecidirSub = borTxt + ' · ' + (hasQueue ? (sinRevisarListas + ' de salida') : 'consultando salida');
 
     var m = state.marketingSummary;
     var leadsTxt = m && m.leads != null ? String(m.leads) : '—';
-    var leadsSub = m && m.period ? m.period : 'CRM + Meta';
+    var leadsSub = (m && m.period ? m.period : 'CRM + Meta') + (staleSource('marketing') ? ' · sin actualizar' : '');
     var autoPppKpi = formatAutoPppKpi(m);
+    if (staleSource(autoPppKpi.autoActive ? 'auto_ppp' : 'marketing')) autoPppKpi.sub += ' · sin actualizar';
 
     return '<div class="ep-kpi-strip" aria-label="Resumen del embudo">' +
       '<div class="ep-kpi">' +
@@ -1527,10 +1850,10 @@
         '</div>' +
         (pubOpen
           ? '<div class="ep-inline-box">' +
-              '<label for="epPostUrl">Liga del post ya publicado (opcional)</label>' +
+              '<label for="epPostUrl">Liga del post ya publicado</label>' +
               '<input id="epPostUrl" class="ep-input" type="url" placeholder="https://www.instagram.com/p/...">'+
               '<div class="ep-inline-actions">' +
-                '<button class="ep-btn ep-btn-success ep-btn-sm" type="button" data-ep-confirm-publish="' + esc(item.nombre) + '"><i class="ti ti-check"></i> Confirmar publicación</button>' +
+                '<button class="ep-btn ep-btn-success ep-btn-sm" type="button" data-ep-confirm-publish="' + esc(item.nombre) + '"><i class="ti ti-check"></i> Registrar enlace</button>' +
                 '<button class="ep-btn ep-btn-ghost ep-btn-sm" type="button" id="epCancelPublish">Cancelar</button>' +
               '</div>' +
             '</div>'
@@ -1555,9 +1878,8 @@
             '<small>' + esc(item.formato) + '</small>' +
             '<strong>' + esc(item.titulo) + '</strong>' +
             '<div class="ep-grid-btns">' +
-              '<button class="ep-btn ep-btn-outline ep-btn-sm" type="button" data-ep-focus="' + esc(item.id) + '">Revisar</button>' +
               (isApprove
-                ? '<button class="ep-btn ep-btn-success ep-btn-sm" type="button" data-ep-approve="' + esc(item.id) + '">Aprobar</button>'
+                ? '<button class="ep-btn ep-btn-success ep-btn-sm" type="button" data-ep-focus="' + esc(item.id) + '">Ver y decidir</button>'
                 : '<button class="ep-btn ep-btn-success ep-btn-sm" type="button" data-ep-focus="' + esc(item.id) + '">Publicar</button>') +
             '</div>' +
           '</div>' +
@@ -1578,7 +1900,7 @@
     } else if (!list.length && (state.loadingExp || state.loadingDia)) {
       queueHtml = '<p class="ep-side-empty"><i class="ti ti-loader-2 spin"></i> Leyendo piezas de la Sala…</p>';
     } else if (!list.length) {
-      queueHtml = '<p class="ep-side-empty">No hay piezas pendientes en tu cola ahora.</p>';
+      queueHtml = '<p class="ep-side-empty">' + (state.usingBackup ? 'Falta actualizar la Mesa.' : 'No hay piezas pendientes en tu cola ahora.') + '</p>';
     } else {
       queueHtml = '<div class="ep-queue-list">' +
         list.map(function (item, idx) {
@@ -1658,7 +1980,7 @@
       return;
     }
 
-    if (!authState.canOpenMarketing) {
+    if (!authState.canOpenMarketing || !authState.token) {
       hostEl.innerHTML =
         '<div class="ep-shell"><div class="ep-gate-card">' +
           '<i class="ti ti-shield-lock"></i>' +
@@ -1677,14 +1999,15 @@
       statusPill = '<span class="ep-status-pill loading"><i class="ti ti-loader-2 spin"></i> Actualizando Sala…</span>';
     } else if (state.expStatus === 'error') {
       statusPill = '<button class="ep-status-pill warn" type="button" id="epRetryBtn"><i class="ti ti-cloud-off"></i> Sala sin respuesta · Reintentar</button>';
-    } else if (state.usingBackup) {
+    } else if (state.usingBackup || staleSource('dia') || staleSource('expedientes')) {
       statusPill = '<button class="ep-status-pill warn" type="button" id="epRetryBtn"><i class="ti ti-history"></i> Respaldo · Reintentar Sala</button>';
     } else {
-      statusPill = '<span class="ep-status-pill ok"><i class="ti ti-circle-check"></i> ' + (state.sourceMode === 'edge' ? 'Edge en línea' : 'Sala en línea') + '</span>';
+      statusPill = '<span class="ep-status-pill ok"><i class="ti ti-circle-check"></i> Mesa conectada</span>';
     }
 
     var mainColHtml = '';
-    if (!hasItems && state.expStatus === 'error') {
+    if (sala.tab!==0) mainColHtml='';
+    else if (!hasItems && state.expStatus === 'error') {
       mainColHtml =
         '<div class="ep-empty-card">' +
           '<i class="ti ti-cloud-off"></i>' +
@@ -1702,6 +2025,8 @@
           '<h3>Cargando tus publicaciones…</h3>' +
           '<p>Consultando Sala de Edición, catálogo de imágenes y métricas reales.</p>' +
         '</div>';
+    } else if (!activeItem && (state.usingBackup || staleSource('dia') || staleSource('expedientes'))) {
+      mainColHtml = '<p class="ep-side-empty">Falta comprobar los pendientes en Sala.</p>';
     } else if (!activeItem) {
       mainColHtml =
         '<div class="ep-empty-card">' +
@@ -1715,16 +2040,19 @@
       mainColHtml = renderFocusCard(activeItem);
     }
 
+    var fuera=sala.tab!==0;
+    var seccion=fuera?[null,calendarioVista,informeSala,comoVa,libroVista][sala.tab]():'';
+    var notas=sourceWarnings(state.sources,state.embudoJson,Date.now());
     hostEl.innerHTML =
-      '<div class="ep-shell">' +
+      '<div class="ep-shell">' + tabsSala() +
         '<div class="ep-head">' +
           '<div>' +
-            '<p class="eyebrow">Embudo comercial</p>' +
-            '<h2>Publicaciones y demanda</h2>' +
+            '<p class="eyebrow">Sala de Edición</p>' +
+            '<h2>'+esc(SALA_VISTAS[sala.tab])+'</h2>' +
           '</div>' +
           '<div class="ep-head-controls">' +
             statusPill +
-            '<div class="ep-mode-switch" role="group" aria-label="Vista de piezas">' +
+            '<div class="ep-mode-switch" role="group" aria-label="Vista de piezas"'+(fuera?' hidden':'')+'>' +
               '<button type="button" class="' + (state.viewMode === 'focus' ? 'on' : '') + '" id="epViewFocus">1 a la vez</button>' +
               '<button type="button" class="' + (state.viewMode === 'grid' ? 'on' : '') + '" id="epViewGrid">Cuadrícula</button>' +
             '</div>' +
@@ -1732,12 +2060,16 @@
           '</div>' +
         '</div>' +
 
-        renderKpiStrip() +
+        (notas ? '<p class="ep-sala-nota">'+esc(notas)+'</p>':'') +
+        (fuera?seccion:
+        (activeItem && (blocked(activeItem.id) || awaitingLink(activeItem)) && !state.pending ?
+          '<div role="alert">' + (awaitingLink(activeItem) ? 'Enlace por conciliar. Falta el recibo de PUBLICADAS. ' : 'Falta confirmar esta acción en Sala. ') +
+          '<button class="ep-btn" id="epReconciled" type="button">Comprobar de nuevo en Sala</button></div>' : '') +
 
         '<div class="ep-workspace">' +
           '<div class="ep-main-col">' + mainColHtml + '</div>' +
           renderSideCol() +
-        '</div>' +
+        '</div>') +
 
         '<div class="ep-toast" id="epToast" hidden role="status" aria-live="polite">' +
           '<span id="epToastMsg">Listo</span>' +
@@ -1770,15 +2102,23 @@
 
   function wireEvents() {
     if (!hostEl) return;
+    if(q('epBusca')){
+      q('epBusca').oninput=function(e){sala.buscar=e.target.value;sala.limite=20;q('epFilas').innerHTML=resultadosCola();};
+      q('epFiltro').onchange=function(e){sala.filtro=e.target.value;sala.limite=20;q('epFilas').innerHTML=resultadosCola();};
+    }
     hostEl.querySelectorAll('img[data-ep-fallback]').forEach(function (img) {
       img.addEventListener('error', function () {
         img.src = svgLamina({ l1: img.alt || 'Yo Desarrollo', l2: 'Vista previa no disponible' });
       }, { once: true });
     });
 
-    if (q('epRefreshBtn')) q('epRefreshBtn').onclick = function () { loadLiveData(true); };
-    if (q('epRetryBtn')) q('epRetryBtn').onclick = function () { loadLiveData(true); };
-    if (q('epEmptyRetryBtn')) q('epEmptyRetryBtn').onclick = function () { loadLiveData(true); };
+    if (q('epReconciled')) q('epReconciled').onclick = function () {
+      var item = getActiveItem();
+      reconcileItem(item);
+    };
+    if (q('epRefreshBtn')) q('epRefreshBtn').onclick = refrescarSala;
+    if (q('epRetryBtn')) q('epRetryBtn').onclick = refrescarSala;
+    if (q('epEmptyRetryBtn')) q('epEmptyRetryBtn').onclick = refrescarSala;
     if (q('epEmptySalaBtn')) q('epEmptySalaBtn').onclick = function () {
       if (typeof authState.onOpenClassic === 'function') authState.onOpenClassic('sala');
     };
@@ -1788,6 +2128,8 @@
     if (q('epViewFocus')) q('epViewFocus').onclick = function () { state.viewMode = 'focus'; render(); };
     if (q('epViewGrid')) q('epViewGrid').onclick = function () { state.viewMode = 'grid'; render(); };
     if (q('epToastUndo')) q('epToastUndo').onclick = undoLast;
+    if(state.mounted && !/^(admin|editor|editor2)$/i.test(authState.role))hostEl.querySelectorAll('[data-ep-approve],[data-ep-toggle-cambio],[data-ep-discard],[data-ep-book],[data-ep-toggle-publish]').forEach(function(el){el.disabled=true;el.title='Solo lectura';});
+    if (state.pending) showToast(state.pending.sent ? 'Guardando en Sala…' : 'Aún puedes cancelar el envío', !state.pending.sent);
     if (q('epToggleMobQueue')) q('epToggleMobQueue').onclick = function () {
       state.showAllQueueMobile = !state.showAllQueueMobile;
       render();
@@ -1837,11 +2179,13 @@
 
   // Delegación global de clics dentro de #seccionEmbudo
   document.addEventListener('click', function (e) {
-    if (!hostEl || !hostEl.contains(e.target)) return;
+    if (!state.mounted || !hostEl || !hostEl.contains(e.target)) return;
+    if(eventosSala(e))return;
     var t;
 
     if ((t = e.target.closest('[data-ep-filter]'))) {
       var k = t.getAttribute('data-ep-filter');
+      state.inlineCambioId = state.inlinePublishName = null;
       state.activeKind = k === 'queue' ? 'queue' : 'approve';
       var list = getVisibleList();
       if (list[0]) {
@@ -1854,6 +2198,8 @@
 
     if ((t = e.target.closest('[data-ep-focus]'))) {
       state.activeId = t.getAttribute('data-ep-focus');
+      var focused = getActiveItem();
+      if (focused) state.activeKind = focused.kind;
       state.slideIdx = 0;
       state.viewMode = 'focus';
       state.inlineCambioId = null;
@@ -1958,6 +2304,10 @@
     if (!nextAuth || typeof nextAuth !== 'object') return;
     var prevReady = authState.profileReady && authState.canOpenMarketing;
     var prevToken = authState.token;
+    if (prevToken && (prevToken !== nextAuth.token || authState.role !== String(nextAuth.role || 'vista'))) {
+      purge();
+      prevReady = false;
+    }
     authState.token = String(nextAuth.token || '');
     authState.altToken = String(nextAuth.altToken || '');
     authState.role = String(nextAuth.role || 'vista');
@@ -1970,10 +2320,11 @@
 
     if (!authState.profileReady || !authState.canOpenMarketing || !authState.token) {
       if (prevReady) purge();
-      else safeReRender();
+      safeReRender();
       return;
     }
 
+    iniciarLuces();
     if (prevToken !== authState.token || !prevReady) {
       if (state.mounted) loadLiveData(false);
     } else {
@@ -1981,19 +2332,42 @@
     }
   }
 
+  var vigilancia=null;
+  function verificarVigencia(){
+    if(!state.mounted||document.hidden||!authState.canOpenMarketing||!authState.profileReady||!authState.token||
+        state.loadingDia||state.loadingExp||state.pending||hasPendingEdit()||root.navigator.onLine===false)return;
+    if(document.activeElement && hostEl.contains(document.activeElement) && /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName))return;
+    if(hostEl.querySelector('details[open]')||q('epZoomOverlay')&&!q('epZoomOverlay').hidden)return;
+    if(sala.tab===3)refrescarSala();else loadLiveData(true);
+  }
+  function detenerLuces(){
+    if(vigilancia!==null)clearInterval(vigilancia);vigilancia=null;
+    if(root.removeEventListener)root.removeEventListener('online',verificarVigencia);
+    if(root.YodEmbudoEstado)root.YodEmbudoEstado.detener();
+  }
+  function iniciarLuces(){
+    if(!state.mounted||!authState.profileReady||!authState.canOpenMarketing||!authState.token)return;
+    if(vigilancia===null && typeof setInterval==='function' && root.addEventListener){
+      vigilancia=setInterval(verificarVigencia,5*60000);
+      root.addEventListener('online',verificarVigencia);
+    }
+    mostrarLuces();
+  }
   function mount(el, initialAuth) {
     hostEl = el || hostEl;
+    var nuevaEntrada=!state.mounted;
     state.mounted = true;
     applyAuth(initialAuth || authState);
-    if (authState.profileReady && authState.canOpenMarketing && authState.token && !state.loadingDia && !state.loadingExp && !state.porAprobar.length && !state.colaListas.length) {
+    if (authState.profileReady && authState.canOpenMarketing && authState.token && !state.loadingDia && !state.loadingExp && nuevaEntrada && !state.pending && !hasPendingEdit()) {
       loadLiveData(false);
     } else {
-      render();
+      safeReRender();
     }
   }
 
   function unmount() {
     state.mounted = false;
+    detenerLuces();
   }
 
   function updateAuth(nextAuth) {
@@ -2001,8 +2375,7 @@
   }
 
   function setMarketing(summary) {
-    if (!summary || typeof summary !== 'object') return;
-    state.marketingSummary = summary;
+    state.marketingSummary = summary && typeof summary === 'object' ? summary : null;
     safeReRender();
   }
 

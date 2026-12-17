@@ -1149,3 +1149,37 @@
     min-height: 44px;
   }
 }
+
+/* Vistas de Sala. Conservan el marco del Embudo. */
+#seccionEmbudo .ep-sala-tabs{display:flex;gap:clamp(10px,2vw,26px);border-bottom:1px solid var(--line,#dcd5ca);overflow-x:auto;scrollbar-width:thin}
+#seccionEmbudo .ep-sala-tabs button{cursor:pointer;flex:none;white-space:nowrap;border-radius:0;border:0;background:none;color:var(--muted,#706759);font:600 14px/1.25 "Instrument Sans",sans-serif;padding:15px 1px 12px;border-bottom:3px solid transparent}
+#seccionEmbudo .ep-sala-tabs button[aria-current]{color:var(--ink);border-bottom-color:var(--gold,#8a7139)}
+#seccionEmbudo .ep-sala-tabs button:focus-visible,#seccionEmbudo .ep-sala-carta summary:focus-visible{outline:2px solid var(--gold,#917036);outline-offset:-2px}
+#seccionEmbudo .ep-mode-switch[hidden]{display:none!important}
+#seccionEmbudo .ep-agenda{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(295px,100%),1fr));gap:14px;align-items:start}
+#seccionEmbudo .ep-sala-carta{padding:clamp(15px,2.5vw,24px);background:var(--card,#fff);border:1px solid var(--line,#e2dbd0);border-radius:16px;min-width:0;overflow-wrap:anywhere}
+#seccionEmbudo .ep-sala-carta h3{font:400 29px/1.1 'Instrument Serif',Georgia,serif;margin:8px 0;color:var(--ink)}
+#seccionEmbudo .ep-sala-carta p,#seccionEmbudo .ep-sala-nota{font-size:14px;line-height:1.45;margin:8px 0 12px;color:var(--ink)}
+#seccionEmbudo .ep-sala-nota{font-size:13px;color:var(--muted,#6b6254);margin:0}
+#seccionEmbudo .ep-sala-sello{font-size:12px;font-weight:600;color:var(--ink);border-left:3px solid var(--gold,#9c7d48);padding-left:9px}
+#seccionEmbudo .ep-sala-carta details{margin-top:14px;font-size:13px}
+#seccionEmbudo .ep-sala-carta summary{font-weight:600;cursor:pointer;padding:7px 0}
+#seccionEmbudo .ep-sala-carta ul{padding:0;margin:6px 0}
+#seccionEmbudo .ep-sala-carta li,#seccionEmbudo .ep-sala-linea{list-style:none;display:flex;gap:6px 14px;align-items:baseline;justify-content:space-between;flex-wrap:wrap;padding:12px 0;border-top:1px solid var(--line,#e2dbd0);font-size:14px}
+#seccionEmbudo .ep-sala-linea small,#seccionEmbudo .ep-sala-carta small{color:var(--muted,#6a5d49);font-size:12px}
+#seccionEmbudo .ep-sala-busca{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+#seccionEmbudo .ep-sala-busca input,#seccionEmbudo .ep-sala-busca select{flex:1 1 170px;width:100%;min-width:0;font:inherit;font-size:16px;padding:11px;border:1px solid var(--line,#d7cfc1);border-radius:10px;background:var(--paper,#fff);color:var(--ink)}
+#seccionEmbudo .ep-sala-carta .ep-inline-actions{flex-wrap:wrap;display:flex;gap:8px}
+#seccionEmbudo .ep-sala-carta .ep-inline-actions a{text-decoration:none}
+#seccionEmbudo .ep-sala-carta .ep-inline-actions:empty{display:none}
+#seccionEmbudo .ep-shell details small{line-height:1.5}
+#seccionEmbudo .ep-head .eyebrow{margin:0 0 5px}
+@media(max-width:570px){
+#seccionEmbudo .ep-sala-tabs{justify-content:space-between;gap:5px}
+#seccionEmbudo .ep-sala-tabs button{font-size:clamp(11px,3vw,13px)}
+#seccionEmbudo .ep-head-controls{flex-wrap:wrap;gap:7px}
+#seccionEmbudo .ep-shell .ep-head h2{font-size:32px}
+#seccionEmbudo .ep-shell{gap:12px}
+#seccionEmbudo .ep-sala-carta .ep-inline-actions .ep-btn{font-size:13px;min-height:40px}
+#seccionEmbudo .ep-toast{max-width:calc(100vw - 24px);white-space:normal}
+}

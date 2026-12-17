@@ -1,7 +1,7 @@
 {
   "model_revision": "2026-12-16.sala-auto.1",
   "proposal_id": "CHG-EMBUDO-AUTO-20261216",
-  "summary": "Corregir bloqueo «Validando tu acceso…» en revisarPuertaEmbudo de os/app.js cuando la máscara de Sala/PPP/Métricas se abre antes de resolver state.profileReady, evitando recargas duplicadas y actualizando os/versiones.json a 20261217-sala-puerta1.",
+  "summary": "Integrar la revisión de Sala por versión, el calendario, Embudo, Cómo va y Libro en el Portal vigente. Barra de estado por fuente con alertas accesibles, control de vigencia y relectura manual. Mantiene el circuito de sesión y los contratos ya modelados de Sala, Edge y salud de accesos.",
   "components": [
     "GAS-CATALOGO",
     "GAS-PORTERO",
@@ -21,7 +21,10 @@
     "node scripts/verificar-impacto.cjs --repo yodesarrollomx/yod-portal",
     "node scripts/versiones.cjs --check",
     "node --test tests/os-embudo-puerta.test.cjs tests/embudo-pila.test.cjs tests/os-navigation.test.cjs",
-    "node verify-os.cjs && node verify-portal.cjs && node verify-accesos.cjs"
+    "node verify-os.cjs && node verify-portal.cjs && node verify-accesos.cjs",
+    "node --test tests/*.cjs",
+    "node verify-obra-app.cjs",
+    "Pruebas de navegador con sesión, desconexión, datos vencidos y lectura recuperada."
   ],
-  "rollback": "Revertir el merge commit de este PR en yodesarrollomx/yod-portal."
+  "rollback": "Revertir el merge en Portal y regenerar la versión. No hay migración de datos, cambios de agenda ni de permisos."
 }

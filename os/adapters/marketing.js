@@ -2,7 +2,15 @@
   'use strict';
   var ENDPOINT='https://script.google.com/macros/s/AKfycbztAKA7K5QwO6k45PqjixYLNppLypzCpoz2KvNIkML8kciBLZVKKoais8__0DnYuEQQOg/exec';
 
-  function number(value){var parsed=Number(String(value==null?'':value).replace(/[^0-9.-]/g,''));return Number.isFinite(parsed)?parsed:0;}
+  function number(value){
+    if(typeof value==='number')return Number.isFinite(value)?value:null;
+    if(typeof value!=='string')return null;
+    var raw=value.trim().replace(/^(?:MXN\s*)?\$?\s*/i,'');
+    if(!/^-?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(raw))return null;
+    var parsed=Number(raw.replace(/,/g,''));
+    return Number.isFinite(parsed)?parsed:null;
+  }
+  function rate(n,d){return n!==null&&d>0?n/d:null;}
   function normalizeAutoPpp(raw){
     if(!raw||typeof raw!=='object'||Array.isArray(raw))return null;
     return {
@@ -21,7 +29,7 @@
   function summarize(data){
     data=data&&typeof data==='object'?data:{};var kpis=data.kpis||{},spend=data.gasto||{};
     var leads=number(kpis.leads),appointments=number(kpis.citas),clients=number(kpis.clientes),spendCurrent=number(spend.semana_actual);
-    return {leads:leads,appointments:appointments,clients:clients,untouched24h:number(kpis.nuevos_sin_tocar_24h),spend:spendCurrent,costPerLead:leads?spendCurrent/leads:0,appointmentRate:leads?appointments/leads:0,clientRate:leads?clients/leads:0,period:data.meta&&data.meta.periodo||'',autoPpp:normalizeAutoPpp(data.auto_ppp)};
+    return {leads:leads,appointments:appointments,clients:clients,untouched24h:number(kpis.nuevos_sin_tocar_24h),spend:spendCurrent,costPerLead:rate(spendCurrent,leads),appointmentRate:rate(appointments,leads),clientRate:rate(clients,leads),period:data.meta&&data.meta.periodo||'',autoPpp:normalizeAutoPpp(data.auto_ppp)};
   }
   async function load(token){
     if(!token)throw new Error('sin_sesion');
