@@ -1,30 +1,29 @@
 {
-  "model_revision": "2026-12-16.sala-auto.1",
-  "proposal_id": "CHG-EMBUDO-AUTO-20261216",
-  "summary": "Integrar la revisión de Sala por versión, el calendario, Embudo, Cómo va y Libro en el Portal vigente. Barra de estado por fuente con alertas accesibles, control de vigencia y relectura manual. Mantiene el circuito de sesión y los contratos ya modelados de Sala, Edge y salud de accesos.",
+  "model_revision": "2026-12-17.despacho-manus.1",
+  "proposal_id": "CHG-DESPACHO-MANUS-20261217",
+  "summary": "Desde el puesto clásico habilitado, mostrar encargos públicos de lectura en una computadora remota. Un formulario propio confirma el gasto antes de iniciar. La vista presenta actividad, créditos, respuesta, detención y acceso al visor privado de Manus. No modifica el flujo de voz, la matriz de permisos ni los demás tableros.",
   "components": [
-    "GAS-CATALOGO",
-    "GAS-PORTERO",
-    "SYS-CONTROL",
+    "SYS-YOD-OS",
     "SYS-DESPACHO",
-    "SYS-MARKETING",
-    "SYS-MERCADO",
-    "SYS-OBRA",
-    "SYS-OBRA-CLIENTE",
-    "SYS-POTENCIALES",
+    "SYS-DESPACHO-3D",
+    "GAS-PORTERO",
+    "SVC-AUTON-CLOUD",
+    "STORE-AUTON-ESTADO",
     "SYS-SALA",
-    "SYS-TRACK",
-    "SYS-YOD-OS"
+    "SYS-INVERSION",
+    "SYS-AMALAYA",
+    "SYS-EMD"
   ],
   "tests": [
     "node scripts/arquitectura.cjs --check",
     "node scripts/verificar-impacto.cjs --repo yodesarrollomx/yod-portal",
     "node scripts/versiones.cjs --check",
-    "node --test tests/os-embudo-puerta.test.cjs tests/embudo-pila.test.cjs tests/os-navigation.test.cjs",
-    "node verify-os.cjs && node verify-portal.cjs && node verify-accesos.cjs",
     "node --test tests/*.cjs",
+    "node verify-os.cjs",
+    "node verify-portal.cjs",
+    "node verify-accesos.cjs",
     "node verify-obra-app.cjs",
-    "Pruebas de navegador con sesión, desconexión, datos vencidos y lectura recuperada."
+    "Pruebas sintéticas de sesión, aislamiento, confirmación, estados inciertos y control del gasto."
   ],
-  "rollback": "Revertir el merge en Portal y regenerar la versión. No hay migración de datos, cambios de agenda ni de permisos."
+  "rollback": "Revertir el PR del portal para retirar la interfaz. No reenviar encargos en curso ni alterar los registros de tareas de la nube."
 }
