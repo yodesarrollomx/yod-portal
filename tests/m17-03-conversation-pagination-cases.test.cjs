@@ -981,9 +981,10 @@ test('O2-05 (R3-03): slow-only reload while unconfirmed (before appearing in rea
       return ack;
     }
 
-    // Slow-only transport (NO mintFastSession, fast: null, NO /fast/operations!)
+    // Slow-only transport (NO mintFastSession, fast: null, NO /fast/operations!) with authenticated actor_id
+    const actorA = 'direccion@aurumarquitectos.com';
     const transport = {
-      resolveCurrent: async () => ({...CURRENT, case_id: caseId}),
+      resolveCurrent: async () => ({...CURRENT, case_id: caseId, actor_id: actorA}),
       read: async () => structuredClone(state),
       enqueue: async p => {
         enqueueCalls.push(structuredClone(p));
@@ -1006,27 +1007,39 @@ test('O2-05 (R3-03): slow-only reload while unconfirmed (before appearing in rea
     assert.equal(conv1.pending.request_id, 'r09-id-1');
     assert.equal(state.jobs.length, 0, 'not yet visible in read() before reload');
 
-    // Verify minimal receipt in sessionStorage contains NO secrets/tokens/history
+    // Verify minimal opaque v2 receipt in sessionStorage: ZERO plaintext message, ZERO actor email/secrets/tokens/history
     const storedRaw = backing.get('yod:despacho:pending:v1:' + caseId);
-    assert.ok(storedRaw, 'minimal unconfirmed receipt stored in sessionStorage');
+    assert.ok(storedRaw, 'minimal opaque unconfirmed receipt stored in sessionStorage');
     const stored = JSON.parse(storedRaw);
+    assert.equal(stored.version, 2);
+    assert.equal(stored.operation, 'enqueue');
     assert.equal(stored.request_id, 'r09-id-1');
     assert.equal(stored.case_id, caseId);
     assert.equal(stored.attempt_count, 1);
+    assert.match(stored.actor_key, /^[a-f0-9]{64}$/);
     assert.match(stored.payload_hash, /^[a-f0-9]{64}$/);
+    assert.equal(Object.prototype.hasOwnProperty.call(stored, 'message'), false, 'R4-03: ZERO plaintext message in sessionStorage');
+    assert.equal(storedRaw.includes('Autoriza la orden'), false, 'R4-03: message text absent from sessionStorage');
+    assert.equal(storedRaw.includes(actorA), false, 'R4-03: actor email hashed, not plaintext');
     assert.equal(storedRaw.includes('Bearer'), false);
     assert.equal(storedRaw.includes('endpoint'), false);
 
-    // REAL BROWSER RELOAD: close conv1 and instantiate a brand-new Conversation WITHOUT any manual recovery handoff!
+    // REAL BROWSER RELOAD (same authenticated actor A): brand-new Conversation WITHOUT any manual recovery handoff!
     conv1.close();
     const conv2 = new Conversation({transport, fast: null, uuid: () => 'r09-id-' + (++seq)});
     assert.equal(await conv2.open(), true);
     assert.equal(conv2.status, 'unconfirmed', 'reloaded Conversation restores unconfirmed status before read() shows job');
     assert.equal(conv2.pending?.request_id, 'r09-id-1', 'exact original request_id restored automatically');
+    assert.equal(conv2.pending?.message, null, 'no plaintext message leaked from sessionStorage');
     assert.equal(conv2.canSend, true, 'explicit retry is allowed');
+    // Calling retryPending() without draft text after reload returns false (never pulls plaintext from storage)
+    assert.equal(await conv2.retryPending(), false);
+    // Sending an unrelated draft text while opaque r09-id-1 is unconfirmed refuses to reuse r09-id-1 for wrong payload
+    assert.equal(await conv2.send('Mensaje totalmente diferente'), false);
+    assert.equal(enqueueCalls.length, 1);
 
-    // Explicit retry via retryPending() -> MUST reuse r09-id-1 with incremented attempt_id (NEVER r09-id-2)!
-    assert.equal(await conv2.retryPending(), true);
+    // Explicit retry with matching draft -> MUST reuse r09-id-1 with incremented attempt_id (NEVER r09-id-2)!
+    assert.equal(await conv2.send('Autoriza la orden de compra #42'), true);
     assert.equal(seq, 1, 'r09-id-2 was NEVER minted on retry after reload');
     assert.equal(enqueueCalls.length, 2);
     assert.equal(enqueueCalls[0].request_id, 'r09-id-1');
@@ -1148,4 +1161,236 @@ test('O2-06 (R3-04) Portal: correlated 1,001 jobs (~8.4 MB) and 1,320 jobs (~11 
     assert.equal(reloaded.model.processing, false);
     reloaded.close();
   }
+});
+
+// ============================================================================
+// M17-03 R4 · Cierre de R4-02, R4-03 y R4-04 en Portal 3D
+// ============================================================================
+
+test('R4-02 Portal: Conversation.cancel() distinguishes requested/confirmed/rejected/uncertain; 409 already_committed returns false, keeps turn alive and never leaves a cancelled notice after refresh()', async () => {
+  const {Conversation} = await import('../despacho3d/conversation.mjs');
+  const {FastLaneError} = await import('../despacho3d/fast-lane.mjs');
+  const b = makeBackend('caso-r4-02');
+
+  // 1. Rejected (409 already_committed): cancel() MUST return false, NOT mark cancelledRequests, NOT abort turn, and refresh() shows real reply with 0 cancelled notice!
+  let resolveTurn1 = null;
+  let serverOps = [];
+  const fastRejected = {
+    warm: async () => true,
+    operations: async ({case_id}) => ({ok: true, case_id, operations: serverOps}),
+    cancel: async () => { throw new FastLaneError('already_committed'); },
+    turn: async ({request_id, signal}) => new Promise((resolve, reject) => {
+      signal.addEventListener('abort', () => reject(new FastLaneError('cancelled')));
+      resolveTurn1 = () => resolve({final: {request_id, reply: 'Respuesta realmente persistida en Cloud.', model: 'gpt-6-luna'}, saved: true});
+    })
+  };
+  const c1 = new Conversation({transport: b, fast: fastRejected, uuid: () => 'req-r4-02-rej'});
+  assert.equal(await c1.open(), true);
+  const flight1 = c1.send('Compromiso en vuelo');
+  await new Promise(r => setImmediate(r));
+  const cancelRes1 = await c1.cancel('req-r4-02-rej');
+  assert.equal(cancelRes1, false, 'R4-02: 409 already_committed MUST return false');
+  assert.equal(c1.lastCancelOutcome?.state, 'rejected');
+  assert.equal(c1.cancelStates.get('req-r4-02-rej'), 'rejected');
+  assert.equal(c1.cancelledRequests.has('req-r4-02-rej'), false, 'MUST NOT mark locally cancelled');
+  assert.equal(c1.fastNotice.includes('cancelada'), false, 'MUST NOT show cancelled notice');
+
+  // Turn completes normally (was NOT aborted!) and persists to Sheets -> refresh() shows reply cleanly!
+  resolveTurn1();
+  assert.equal(await flight1, true);
+  b.state.conversation.push(
+    {case_id: 'caso-r4-02', message_id: 'u1', request_id: 'req-r4-02-rej', role: 'user', created_at: b.state.state.updated_at, body_json: JSON.stringify({message: 'Compromiso en vuelo', request_id: 'req-r4-02-rej'})},
+    {case_id: 'caso-r4-02', message_id: 'a1', request_id: 'req-r4-02-rej', role: 'assistant', created_at: b.state.state.updated_at, body_json: JSON.stringify({reply: 'Respuesta realmente persistida en Cloud.', request_id: 'req-r4-02-rej'})}
+  );
+  serverOps = [{request_id: 'req-r4-02-rej', state: 'confirmed', message: 'Compromiso en vuelo', result: {request_id: 'req-r4-02-rej', reply: 'Respuesta realmente persistida en Cloud.'}}];
+  assert.equal(await c1.refresh(), true);
+  assert.equal(c1.model.messages.some(m => m.request_id === 'req-r4-02-rej' && m.role === 'assistant'), true);
+  assert.equal(c1.fastNotice, '', 'no false cancelled notice after refresh()');
+  c1.close();
+
+  // 2. Uncertain (network/5xx failure during cancel): returns false, NOT marked cancelled, honest uncertainty notice reconciled on refresh()!
+  const b2 = makeBackend('caso-r4-02-unc');
+  let ops2 = [];
+  const fastUncertain = {
+    warm: async () => true,
+    operations: async ({case_id}) => ({ok: true, case_id, operations: ops2}),
+    cancel: async () => { throw new FastLaneError('unavailable'); },
+    turn: async () => new Promise(() => {})
+  };
+  const c2 = new Conversation({transport: b2, fast: fastUncertain, uuid: () => 'req-r4-02-unc'});
+  await c2.open();
+  void c2.send('Cancelación incierta');
+  await new Promise(r => setImmediate(r));
+  assert.equal(await c2.cancel('req-r4-02-unc'), false, 'network failure during cancel MUST return false');
+  assert.equal(c2.lastCancelOutcome?.state, 'uncertain');
+  assert.equal(c2.cancelledRequests.has('req-r4-02-unc'), false);
+  assert.match(c2.fastNotice, /No se pudo confirmar la cancelación/i);
+  // On refresh(), server reports the turn actually persisted -> uncertainty clears and real answer displays!
+  c2.busy = false;
+  b2.state.conversation.push(
+    {case_id: 'caso-r4-02-unc', message_id: 'u2', request_id: 'req-r4-02-unc', role: 'user', created_at: b2.state.state.updated_at, body_json: JSON.stringify({message: 'Cancelación incierta', request_id: 'req-r4-02-unc'})},
+    {case_id: 'caso-r4-02-unc', message_id: 'a2', request_id: 'req-r4-02-unc', role: 'assistant', created_at: b2.state.state.updated_at, body_json: JSON.stringify({reply: 'Sí se guardó.', request_id: 'req-r4-02-unc'})}
+  );
+  ops2 = [{request_id: 'req-r4-02-unc', state: 'confirmed', message: 'Cancelación incierta', result: {request_id: 'req-r4-02-unc', reply: 'Sí se guardó.'}}];
+  assert.equal(await c2.refresh(), true);
+  assert.equal(c2.fastNotice, '', 'uncertainty notice cleared once refresh confirms real server state');
+  c2.close();
+
+  // 3. Confirmed (positive control): Cloud returns {ok:true, state:'cancelled'} -> returns true, marks cancelled!
+  const b3 = makeBackend('caso-r4-02-ok');
+  const fastConfirmed = {
+    warm: async () => true,
+    cancel: async () => ({ok: true, state: 'cancelled'}),
+    turn: async ({signal}) => new Promise((_, reject) => { signal.addEventListener('abort', () => reject(new FastLaneError('cancelled'))); })
+  };
+  const c3 = new Conversation({transport: b3, fast: fastConfirmed, uuid: () => 'req-r4-02-ok'});
+  await c3.open();
+  const flight3 = c3.send('Sí cancelable');
+  await new Promise(r => setImmediate(r));
+  assert.equal(await c3.cancel('req-r4-02-ok'), true);
+  assert.equal(c3.lastCancelOutcome?.state, 'confirmed');
+  assert.equal(c3.cancelledRequests.has('req-r4-02-ok'), true);
+  assert.equal(await flight3, false);
+  c3.close();
+});
+
+test('R4-03 Portal: actor-bound opaque recovery receipt isolates Actor A vs Actor B in the same tab/case, fails closed without actor identity, and stores ZERO plaintext message in sessionStorage', async () => {
+  const {Conversation} = await import('../despacho3d/conversation.mjs');
+  const backing = new Map();
+  const prevStorage = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+  Object.defineProperty(globalThis, 'sessionStorage', {
+    configurable: true,
+    value: {
+      getItem: k => (backing.has(k) ? backing.get(k) : null),
+      setItem: (k, v) => { backing.set(String(k), String(v)); },
+      removeItem: k => { backing.delete(String(k)); }
+    }
+  });
+
+  try {
+    const caseId = 'caso-r4-03-iso';
+    let currentActor = 'actor-a@aurumarquitectos.com';
+    const state = makeSnapshot(caseId);
+    const enqCalls = [];
+    let failOnce = true;
+
+    const transport = {
+      resolveCurrent: async () => ({...CURRENT, case_id: caseId, ...(currentActor ? {actor_id: currentActor} : {})}),
+      read: async () => structuredClone(state),
+      enqueue: async p => {
+        enqCalls.push({actor: currentActor, payload: structuredClone(p)});
+        if (failOnce) { failOnce = false; throw Error('timeout'); }
+        const ack = {ok: true, state: 'queued', case_id: p.case_id, request_id: p.request_id, job_id: 'job-' + enqCalls.length, source_revision: p.expected_revision};
+        state.jobs.push({case_id: p.case_id, job_id: ack.job_id, enqueue_request_id: p.request_id, status: 'queued'});
+        state.conversation.push({case_id: p.case_id, message_id: 'u-' + enqCalls.length, job_id: ack.job_id, request_id: p.request_id, role: 'user', created_at: state.state.updated_at, body_json: JSON.stringify({message: p.message, request_id: p.request_id})});
+        return ack;
+      }
+    };
+
+    // 1. Actor A sends and hits unconfirmed -> opaque receipt saved bound to Actor A (NO plaintext!)
+    const convA = new Conversation({transport, fast: null, uuid: () => 'actor-a-req-1'});
+    assert.equal(await convA.open(), true);
+    assert.equal(await convA.send('Información confidencial de Actor A'), false);
+    assert.equal(convA.status, 'unconfirmed');
+    const rawA = backing.get('yod:despacho:pending:v1:' + caseId);
+    assert.ok(rawA);
+    assert.equal(rawA.includes('confidencial'), false, 'zero plaintext message in sessionStorage');
+    assert.equal(rawA.includes('actor-a@'), false, 'zero plaintext actor email in sessionStorage');
+    convA.close();
+
+    // 2. Actor B opens the SAME case_id in the SAME tab -> MUST NOT inherit Actor A pending or text!
+    currentActor = 'actor-b@aurumarquitectos.com';
+    const convB = new Conversation({transport, fast: null, uuid: () => 'actor-b-req-1'});
+    assert.equal(await convB.open(), true);
+    assert.equal(convB.pending, null, 'Actor B MUST NOT see Actor A pending operation');
+    assert.equal(convB.status, 'ready');
+    assert.equal(await convB.retryPending(), false, 'Actor B retryPending() MUST return false');
+    assert.equal(await convB.retryPending('Información confidencial de Actor A'), false, 'Actor B cannot replay Actor A request');
+    assert.equal(backing.has('yod:despacho:pending:v1:' + caseId), false, 'Actor A receipt invalidated on actor switch');
+    assert.equal(enqCalls.length, 1, '0 requests of Actor A resent by Actor B');
+
+    // Actor B sends their own message -> mints Actor B own request_id!
+    assert.equal(await convB.send('Mensaje propio de Actor B'), true);
+    assert.equal(enqCalls.length, 2);
+    assert.equal(enqCalls[1].payload.request_id, 'actor-b-req-1');
+    convB.close();
+
+    // 3. Unverified/missing actor identity fails closed (never persists or restores receipts)
+    state.jobs = [];
+    state.conversation = [];
+    failOnce = true;
+    currentActor = null;
+    const convAnon = new Conversation({transport, fast: null, uuid: () => 'anon-req-1'});
+    assert.equal(await convAnon.open(), true);
+    assert.equal(await convAnon.send('Sin actor verificado'), false);
+    assert.equal(backing.has('yod:despacho:pending:v1:' + caseId), false, 'no unattributed receipt written without actor identity');
+    convAnon.close();
+  } finally {
+    if (prevStorage) Object.defineProperty(globalThis, 'sessionStorage', prevStorage);
+    else delete globalThis.sessionStorage;
+  }
+});
+
+test('R4-04 Portal: single job with 1,001 & 1,320 correlated events recovers 100% across pages; truncated server hiding 1 event with has_more=false is REJECTED with incomplete_history', async () => {
+  const {Conversation} = await import('../despacho3d/conversation.mjs');
+
+  // 1. Positive control: 1 single job with 1,320 correlated events streamed across 2 pages -> exact 1,320 recovered!
+  const caseId = 'caso-r4-04-portal';
+  const allEvents = Array.from({length: 1320}, (_, i) => ({
+    case_id: caseId, event_id: `ev-${i}`, job_id: 'job-0', request_id: 'req-0', kind: `paso_${i}`, created_at: '2026-12-18T00:00:00Z'
+  }));
+  const multiPageTransport = {
+    resolveCurrent: async () => ({...CURRENT, case_id: caseId}),
+    read: async p => {
+      if (!p.limit && !p.cursor) return {ok: false, error: 'response_limit'};
+      const startEvt = p.cursor === 'p:2:1:800' ? 800 : 0;
+      const sliceEv = allEvents.slice(startEvt, startEvt + 800);
+      const nextEvt = startEvt + sliceEv.length;
+      const hasMore = nextEvt < allEvents.length;
+      return makeSnapshot(caseId, {
+        conversation: startEvt === 0 ? [
+          {case_id: caseId, message_id: 'u-0', job_id: 'job-0', request_id: 'req-0', role: 'user', created_at: '2026-12-18T00:00:00Z', body_json: JSON.stringify({message: 'Inicio', request_id: 'req-0'})},
+          {case_id: caseId, message_id: 'a-0', job_id: 'job-0', request_id: 'req-0', role: 'assistant', created_at: '2026-12-18T00:00:00Z', body_json: JSON.stringify({reply: 'Listo', request_id: 'req-0'})}
+        ] : [],
+        jobs: [{case_id: caseId, job_id: 'job-0', enqueue_request_id: 'req-0', status: 'completed'}],
+        events: sliceEv,
+        pagination: {cursor: p.cursor || null, next_cursor: hasMore ? `p:2:1:${nextEvt}` : null, has_more: hasMore, page_size: startEvt === 0 ? 2 : 0, total_count: 2, total_jobs: 1, total_events: 1320, active_jobs_count: 0, processing: false}
+      });
+    }
+  };
+  const convOk = new Conversation({transport: multiPageTransport});
+  assert.equal(await convOk.open(), true);
+  assert.equal(await convOk.loadAllPages({limit: 50}), true);
+  assert.equal(convOk.model.events.length, 1320, 'exact 1,320 correlated events recovered');
+  assert.equal(new Set(convOk.model.events.map(e => e.id)).size, 1320, '0 duplicate events');
+  convOk.close();
+
+  // 2. Negative: server silently drops 1 event (returns 1,000 events with total_events=1,001 & has_more=false) ->
+  //    loadAllPages() MUST REJECT with incomplete_history (NEVER declare silent success)!
+  const truncatedTransport = {
+    resolveCurrent: async () => ({...CURRENT, case_id: caseId}),
+    read: async p => {
+      if (!p.limit && !p.cursor) return {ok: false, error: 'response_limit'};
+      if (!p.cursor) {
+        return makeSnapshot(caseId, {
+          conversation: [{case_id: caseId, message_id: 'u-0', job_id: 'job-0', request_id: 'req-0', role: 'user', created_at: '2026-12-18T00:00:00Z', body_json: JSON.stringify({message: 'Inicio', request_id: 'req-0'})}],
+          jobs: [{case_id: caseId, job_id: 'job-0', enqueue_request_id: 'req-0', status: 'completed'}],
+          events: allEvents.slice(0, 500),
+          pagination: {cursor: null, next_cursor: 'p:1:1:500', has_more: true, page_size: 1, total_count: 1, total_jobs: 1, total_events: 1001, active_jobs_count: 0, processing: false}
+        });
+      }
+      // Second page lies with has_more=false after delivering only 500 more (total 1,000 != 1,001!)
+      return makeSnapshot(caseId, {
+        conversation: [],
+        jobs: [{case_id: caseId, job_id: 'job-0', enqueue_request_id: 'req-0', status: 'completed'}],
+        events: allEvents.slice(500, 1000),
+        pagination: {cursor: 'p:1:1:500', next_cursor: null, has_more: false, page_size: 0, total_count: 1, total_jobs: 1, total_events: 1001, active_jobs_count: 0, processing: false}
+      });
+    }
+  };
+  const convBad = new Conversation({transport: truncatedTransport});
+  assert.equal(await convBad.open(), true);
+  assert.equal(await convBad.loadAllPages({limit: 50}), false, 'truncated server MUST NOT declare silent success');
+  assert.equal(convBad.diagnostic?.code, 'incomplete_history');
+  convBad.close();
 });

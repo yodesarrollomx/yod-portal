@@ -1,8 +1,8 @@
 import {validateAutonStatus} from './auton-status.mjs?v=1';
 import {registeredBoard} from './project-station.mjs';
 // Local transport contract. The authenticated server chooses the private case.
-// No endpoint, credential, or full history lives in browser storage; only a minimal
-// tab-scoped unconfirmed slow-send recovery receipt is kept until reconciled (R3-03).
+// No endpoint, credential, plaintext message, or full history lives in browser storage;
+// only a minimal opaque actor-bound unconfirmed slow-send receipt is kept until reconciled (R3-03/R4-03).
 import {validateDriveSelection} from './drive-selection.mjs';
 import {validateAvatarProfile} from './avatar-profile.mjs?v=126';
 import {createFastLaneClient} from './fast-lane.mjs';
@@ -29,11 +29,31 @@ function sha256Hex(input){
  return Array.from(h,v=>v.toString(16).padStart(8,'0')).join('');
 }
 function pendingPayloadHash(caseId,message){return sha256Hex(JSON.stringify({case_id:String(caseId),message:String(message||'').trim()}));}
+function actorKeyHash(actorId){return sha256Hex('actor:'+String(actorId).trim().toLowerCase());}
+function extractActorFromRecord(v){
+ if(!v||typeof v!=='object')return null;
+ for(const k of ['actor_id','actor','user_id','user_email','sub']){
+  if(typeof v[k]==='string'&&v[k].trim().length>0&&v[k].trim().length<=256)return v[k].trim().toLowerCase();
+ }
+ if(v.session&&typeof v.session==='object'){
+  for(const k of ['actor_id','actor','user_id','user_email','sub']){
+   if(typeof v.session[k]==='string'&&v.session[k].trim().length>0&&v.session[k].trim().length<=256)return v.session[k].trim().toLowerCase();
+  }
+ }
+ return null;
+}
 function resolveRecoveryStore(injected){
  if(injected===false)return null;
  if(injected&&typeof injected.getItem==='function'&&typeof injected.setItem==='function'&&typeof injected.removeItem==='function')return injected;
  try{const s=globalThis.sessionStorage;if(s&&typeof s.getItem==='function'&&typeof s.setItem==='function'&&typeof s.removeItem==='function')return s;}catch{/* storage unavailable */}
  return null;
+}
+function assertCompleteTotals(model){
+ const p=model?.pagination;
+ if(!p||p.has_more!==false)return;
+ if(Number.isSafeInteger(p.total_count)&&model.messages.length!==p.total_count)throw Error('incomplete_history');
+ if(Number.isSafeInteger(p.total_jobs)&&model.jobs.length!==p.total_jobs)throw Error('incomplete_history');
+ if(Number.isSafeInteger(p.total_events)&&model.events.length!==p.total_events)throw Error('incomplete_history');
 }
 const text=(v,max=256)=>typeof v==='string'&&v.length>0&&v.length<=max;
 const date=v=>typeof v==='string'&&Number.isFinite(Date.parse(v));
@@ -42,8 +62,8 @@ const date=v=>typeof v==='string'&&Number.isFinite(Date.parse(v));
 const initialState=(v,id)=>v.state?.case_id===id&&v.state.revision===''&&v.state.active_job_id===''&&v.state.updated_at===''&&['conversation','jobs','events'].every(k=>Array.isArray(v[k])&&v[k].length===0);
 const active=new Set(['queued','running','claimed']);
 const FAST_FALLBACK=new Set(['unavailable','unauthorized','fast_lane_unavailable','model_unavailable','context_unavailable']);
-const FAST_NOTICES={busy:'El autón sigue respondiendo el mensaje anterior. Espera un momento y vuelve a enviar.',rate_limited:'Demasiados mensajes seguidos. Espera unos minutos.',model_failed:'La respuesta no se completó. Tu mensaje no se guardó; puedes volver a enviarlo.',storage_unavailable:'No se pudo guardar temporalmente la respuesta. Puedes reintentar con la misma solicitud sin repetirla.',auth_unavailable:'El servicio del modelo rechazó la conexión. Tu mensaje no se guardó.',provider_busy:'El modelo está saturado. Tu mensaje no se guardó; vuelve a intentarlo.',cancelled:'',request_cancelled:'La acción fue cancelada y no se aplicó.',request_id_payload_mismatch:'El identificador de solicitud ya corresponde a otro mensaje distinto.',request_id_reused:'Ese identificador de solicitud ya fue utilizado.',invalid_request:'No se pudo enviar ese mensaje.'};
-const diagnosticCodes=new Set(['unauthorized','session_changed','timeout','unavailable','despacho_not_ready','invalid_selection','invalid_snapshot','invalid_message','invalid_job','invalid_event','seleccion_invalida','enlace_invalido','outside_os','case_changed','session_pending','transport_busy','lock_busy','response_limit','invalid_response','request_id_payload_mismatch','request_id_reused','request_cancelled','invalid_cursor']);
+const FAST_NOTICES={busy:'El autón sigue respondiendo el mensaje anterior. Espera un momento y vuelve a enviar.',rate_limited:'Demasiados mensajes seguidos. Espera unos minutos.',model_failed:'La respuesta no se completó. Tu mensaje no se guardó; puedes volver a enviarlo.',storage_unavailable:'No se pudo guardar temporalmente la respuesta. Puedes reintentar con la misma solicitud sin repetirla.',auth_unavailable:'El servicio del modelo rechazó la conexión. Tu mensaje no se guardó.',provider_busy:'El modelo está saturado. Tu mensaje no se guardó; vuelve a intentarlo.',cancelled:'',request_cancelled:'La acción fue cancelada y no se aplicó.',cancel_uncertain:'No se pudo confirmar la cancelación. Actualiza el expediente para verificar el estado real de tu solicitud.',request_id_payload_mismatch:'El identificador de solicitud ya corresponde a otro mensaje distinto.',request_id_reused:'Ese identificador de solicitud ya fue utilizado.',invalid_request:'No se pudo enviar ese mensaje.'};
+const diagnosticCodes=new Set(['unauthorized','session_changed','timeout','unavailable','despacho_not_ready','invalid_selection','invalid_snapshot','invalid_message','invalid_job','invalid_event','seleccion_invalida','enlace_invalido','outside_os','case_changed','session_pending','transport_busy','lock_busy','response_limit','invalid_response','request_id_payload_mismatch','request_id_reused','request_cancelled','invalid_cursor','incomplete_history']);
 const transientCodes=new Set(['timeout','unavailable','transport_busy','lock_busy','session_pending']);
 const diagnosticCode=e=>diagnosticCodes.has(e?.message)?e.message:'unavailable';
 function checked(v){if(v?.ok===false)throw Error(diagnosticCodes.has(v.error)?v.error:'unavailable');return v;}
@@ -202,13 +222,40 @@ export function validateConversation(v,id){
  return model;
 }
 export class Conversation {
- constructor({transport,notify=()=>{},uuid=()=>crypto.randomUUID(),timeout=55000,fast=null,sessions=null,now=()=>Date.now(),recoveryStore=undefined}){Object.assign(this,{transport,notify,uuid,timeout,now,fastOverride:fast,sessions,recoveryStoreOption:recoveryStore,sessionPinRelease:null,fastClientRef:null,fastTurns:[],fastNotice:'',fastNoticeRequestId:null,fastNoticesByRequest:new Map(),diagnosticRequestId:null,fastDownUntil:0,fastAbort:null,selection:null,model:null,pending:null,pendingPayloadHash:null,accepted:null,status:'disconnected',busy:false,epoch:0,profile:null,stale:false,profileListeners:new Set(),attemptSeq:0,lastAttemptId:null,attemptHistory:new Map(),cancelledRequests:new Set(),activeRequestId:null,fallbackRequestId:null,recoverySnapshot:null,paginatedMode:false,pageLimit:null});}
+ constructor({transport,notify=()=>{},uuid=()=>crypto.randomUUID(),timeout=55000,fast=null,sessions=null,now=()=>Date.now(),recoveryStore=undefined,actorId=null,getActor=null}){Object.assign(this,{transport,notify,uuid,timeout,now,fastOverride:fast,sessions,recoveryStoreOption:recoveryStore,actorIdOption:actorId,getActorOption:getActor,currentActor:null,lastSnapshotActor:null,sessionPinRelease:null,fastClientRef:null,fastTurns:[],fastNotice:'',fastNoticeRequestId:null,fastNoticesByRequest:new Map(),cancelStates:new Map(),lastCancelOutcome:null,diagnosticRequestId:null,fastDownUntil:0,fastAbort:null,selection:null,model:null,pending:null,pendingPayloadHash:null,accepted:null,status:'disconnected',busy:false,epoch:0,profile:null,stale:false,profileListeners:new Set(),attemptSeq:0,lastAttemptId:null,attemptHistory:new Map(),cancelledRequests:new Set(),activeRequestId:null,fallbackRequestId:null,recoverySnapshot:null,paginatedMode:false,pageLimit:null});}
  recoveryStore(){return resolveRecoveryStore(this.recoveryStoreOption);}
+ // R4-03: Resolve authenticated actor identity; fail closed (null) if unverified so receipts NEVER cross actors.
+ resolveActorIdentity(){
+  if(typeof this.getActorOption==='function'){
+   try{const a=this.getActorOption();if(text(a,256))return a.trim().toLowerCase();}catch{/* ignore */}
+  }
+  if(text(this.actorIdOption,256))return this.actorIdOption.trim().toLowerCase();
+  const fromSelection=extractActorFromRecord(this.selection);
+  if(fromSelection)return fromSelection;
+  if(text(this.currentActor,256))return this.currentActor;
+  const fromModel=extractActorFromRecord(this.model);
+  if(fromModel)return fromModel;
+  if(text(this.lastSnapshotActor,256))return this.lastSnapshotActor;
+  const tr=typeof this.transport==='function'?this.transport():this.transport;
+  if(tr){
+   try{
+    const ta=typeof tr.getActor==='function'?tr.getActor():extractActorFromRecord(tr);
+    if(text(ta,256))return ta.trim().toLowerCase();
+   }catch{/* ignore */}
+  }
+  return null;
+ }
+ resolveActorKey(){
+  const actor=this.resolveActorIdentity();
+  return actor?actorKeyHash(actor):null;
+ }
+ // R4-03: Persist ONLY an opaque, actor-bound v2 receipt (ZERO plaintext message in sessionStorage).
  savePendingReceipt(pending,attemptCount){
   const store=this.recoveryStore();
-  if(!store||!pending||!text(pending.case_id)||!text(pending.request_id)||!text(pending.expected_revision)||typeof pending.message!=='string'||!pending.message.trim())return;
+  const actorKey=this.resolveActorKey();
+  if(!store||!actorKey||!pending||!text(pending.case_id)||!text(pending.request_id)||!text(pending.expected_revision)||typeof pending.message!=='string'||!pending.message.trim())return;
   const trimmed=pending.message.trim();
-  const receipt={v:1,case_id:pending.case_id,request_id:pending.request_id,expected_revision:pending.expected_revision,payload_hash:pendingPayloadHash(pending.case_id,trimmed),attempt_count:Number.isSafeInteger(attemptCount)&&attemptCount>=1?attemptCount:1,message_len:trimmed.length,message:trimmed,created_at:new Date(this.now()).toISOString()};
+  const receipt={version:2,case_id:pending.case_id,operation:'enqueue',actor_key:actorKey,request_id:pending.request_id,payload_hash:pendingPayloadHash(pending.case_id,trimmed),expected_revision:pending.expected_revision,attempt_count:Number.isSafeInteger(attemptCount)&&attemptCount>=1?attemptCount:1,created_at:new Date(this.now()).toISOString()};
   try{store.setItem(PENDING_RECOVERY_PREFIX+pending.case_id,JSON.stringify(receipt));}catch{/* storage best-effort */}
  }
  loadPendingReceipt(caseId){
@@ -216,12 +263,13 @@ export class Conversation {
   if(!store||!text(caseId))return null;
   let raw=null;try{raw=store.getItem(PENDING_RECOVERY_PREFIX+caseId);}catch{return null;}
   if(typeof raw!=='string'||!raw)return null;
+  const actorKey=this.resolveActorKey();
+  // Fail closed if actor identity is unverified: clear foreign/unattributed receipt and never restore.
+  if(!actorKey){this.clearPendingReceipt(caseId);return null;}
   let rec=null;try{rec=JSON.parse(raw);}catch{this.clearPendingReceipt(caseId);return null;}
-  if(!rec||rec.v!==1||rec.case_id!==caseId||!text(rec.request_id)||!text(rec.expected_revision)||!text(rec.payload_hash,128)||!Number.isSafeInteger(rec.attempt_count)||rec.attempt_count<1||!Number.isSafeInteger(rec.message_len)||rec.message_len<1||rec.message_len>8000||!date(rec.created_at)){this.clearPendingReceipt(caseId);return null;}
+  if(!rec||rec.version!==2||rec.case_id!==caseId||rec.operation!=='enqueue'||!text(rec.actor_key,128)||!text(rec.request_id)||!text(rec.expected_revision)||!text(rec.payload_hash,128)||!Number.isSafeInteger(rec.attempt_count)||rec.attempt_count<1||!date(rec.created_at)||Object.prototype.hasOwnProperty.call(rec,'message')){this.clearPendingReceipt(caseId);return null;}
+  if(rec.actor_key!==actorKey){this.clearPendingReceipt(caseId);return null;}
   if(Math.abs(this.now()-Date.parse(rec.created_at))>PENDING_RECOVERY_TTL_MS){this.clearPendingReceipt(caseId);return null;}
-  if(rec.message!==undefined){
-   if(typeof rec.message!=='string'||rec.message.length>8000||pendingPayloadHash(caseId,rec.message.trim())!==rec.payload_hash){this.clearPendingReceipt(caseId);return null;}
-  }
   return rec;
  }
  clearPendingReceipt(caseId,expectedRequestId=null){
@@ -249,15 +297,20 @@ export class Conversation {
    ||this.fastTurns.some(t=>t.request_id===reqId);
   if(alreadyVisible){this.clearPendingReceipt(caseId,reqId);return;}
   if(!this.pending){
-   this.pending={case_id:receipt.case_id,expected_revision:receipt.expected_revision,request_id:reqId,message:typeof receipt.message==='string'?receipt.message:''};
+   this.pending={case_id:receipt.case_id,expected_revision:receipt.expected_revision,request_id:reqId,message:null};
    this.pendingPayloadHash=receipt.payload_hash;
    if(receipt.attempt_count>this.attemptSeq)this.attemptSeq=receipt.attempt_count;
    this.status='unconfirmed';
   }
  }
- async retryPending(){
-  if(!this.pending||this.status!=='unconfirmed'||!text(this.pending.message,8000))return false;
-  return this.send(this.pending.message);
+ // R4-03: If the draft is already in memory (pre-reload), retry directly; after reload with an opaque
+ // receipt (no plaintext in sessionStorage), the caller MUST supply the matching draft text.
+ async retryPending(draftMessage=null){
+  if(!this.pending||this.status!=='unconfirmed')return false;
+  if(text(this.pending.message,8000))return this.send(this.pending.message);
+  if(typeof draftMessage!=='string'||!draftMessage.trim()||draftMessage.length>8000)return false;
+  if(this.pendingPayloadHash&&pendingPayloadHash(this.pending.case_id,draftMessage.trim())!==this.pendingPayloadHash)return false;
+  return this.send(draftMessage);
  }
  nextAttemptId(requestId){
   const attemptId=requestId+':att-'+(++this.attemptSeq);
@@ -328,7 +381,10 @@ export class Conversation {
   const completedJobs=new Set(jobs.filter(j=>j.status==='completed').map(j=>j.request_id));
   const confirmedIds=new Set([...persistedRequests,...completedJobs]);
   for(const reqId of confirmedIds){
-   if(!this.cancelledRequests.has(reqId))this.clearNoticeForRequest(reqId);
+   if(!this.cancelledRequests.has(reqId)){
+    this.clearNoticeForRequest(reqId);
+    if(this.cancelStates.get(reqId)==='uncertain')this.cancelStates.set(reqId,'rejected');
+   }
   }
   this.fastTurns=this.fastTurns.filter(t=>{
    if(this.cancelledRequests.has(t.request_id))return false;
@@ -379,6 +435,10 @@ export class Conversation {
    if(!op||!text(op.request_id))continue;
    if(op.state==='cancelled'){
     this.cancelledRequests.add(op.request_id);
+    if(this.cancelStates.get(op.request_id)==='uncertain'){
+     this.cancelStates.set(op.request_id,'confirmed');
+     this.setFastNotice(FAST_NOTICES.request_cancelled,op.request_id);
+    }
     this.fastTurns=this.fastTurns.filter(t=>t.request_id!==op.request_id);
     if(this.pending?.request_id===op.request_id){this.pending=null;this.pendingPayloadHash=null;}
     this.clearPendingReceipt(caseId,op.request_id);
@@ -387,6 +447,7 @@ export class Conversation {
    if(this.cancelledRequests.has(op.request_id))continue;
    if(persistedAssistants.has(op.request_id)){
     this.clearNoticeForRequest(op.request_id);
+    if(this.cancelStates.get(op.request_id)==='uncertain')this.cancelStates.set(op.request_id,'rejected');
     this.clearPendingReceipt(caseId,op.request_id);
     this.fastTurns=this.fastTurns.filter(t=>t.request_id!==op.request_id);
     continue;
@@ -394,6 +455,7 @@ export class Conversation {
    const existing=this.fastTurns.find(t=>t.request_id===op.request_id);
    if(['outbox_enqueued','confirmed','completed'].includes(op.state)&&typeof op.result?.reply==='string'&&op.result.reply){
     this.clearNoticeForRequest(op.request_id);
+    if(this.cancelStates.get(op.request_id)==='uncertain')this.cancelStates.set(op.request_id,'rejected');
     if(this.pending?.request_id===op.request_id){this.pending=null;this.pendingPayloadHash=null;}
     this.clearPendingReceipt(caseId,op.request_id);
     if(existing){
@@ -409,24 +471,60 @@ export class Conversation {
   }
   this.reconcileFast();
  }
+ // R4-02: Explicit 4-state cancel protocol (requested -> confirmed | rejected | uncertain).
+ // Never marks cancelled locally or displays a cancelled notice when Cloud rejects with 409 already_committed/already_completed.
  async cancel(requestId=null){
   const target=text(requestId)?requestId:(this.activeRequestId||this.pending?.request_id||this.fastTurns.find(t=>t.phase!=='done')?.request_id||null);
   if(!text(target))return false;
-  this.cancelledRequests.add(target);
-  if(this.activeRequestId===target){this.fastAbort?.abort();this.fastAbort=null;this.activeRequestId=null;}
-  this.fastTurns=this.fastTurns.filter(t=>t.request_id!==target);
-  if(this.pending?.request_id===target){this.pending=null;this.pendingPayloadHash=null;}
-  if(this.selection?.case_id)this.clearPendingReceipt(this.selection.case_id,target);
-  if(this.accepted?.request_id===target)this.accepted=null;
-  if(this.fallbackRequestId===target)this.fallbackRequestId=null;
-  this.setFastNotice(FAST_NOTICES.request_cancelled,target);
-  this.status=this.selection?this.idleStatus:'disconnected';
-  this.emit();
+  const finalizeLocalCancel=()=>{
+   this.cancelStates.set(target,'confirmed');
+   this.lastCancelOutcome={request_id:target,state:'confirmed'};
+   this.cancelledRequests.add(target);
+   if(this.activeRequestId===target){this.fastAbort?.abort();this.fastAbort=null;this.activeRequestId=null;}
+   this.fastTurns=this.fastTurns.filter(t=>t.request_id!==target);
+   if(this.pending?.request_id===target){this.pending=null;this.pendingPayloadHash=null;}
+   if(this.selection?.case_id)this.clearPendingReceipt(this.selection.case_id,target);
+   if(this.accepted?.request_id===target)this.accepted=null;
+   if(this.fallbackRequestId===target)this.fallbackRequestId=null;
+   this.setFastNotice(FAST_NOTICES.request_cancelled,target);
+   this.status=this.selection?this.idleStatus:'disconnected';
+   this.emit();
+   return true;
+  };
   const client=this.fastClient();
-  if(client&&typeof client.cancel==='function'&&this.selection?.case_id){
-   try{await client.cancel({case_id:this.selection.case_id,request_id:target});}catch{/* server cancel is best-effort alongside local tombstone */}
+  const hasServerCancel=!!(client&&typeof client.cancel==='function'&&this.selection?.case_id);
+  if(!hasServerCancel)return finalizeLocalCancel();
+
+  const epoch=this.epoch,caseId=this.selection.case_id;
+  this.cancelStates.set(target,'requested');
+  this.lastCancelOutcome={request_id:target,state:'requested'};
+  this.emit();
+
+  let serverRes=null,serverErr=null;
+  try{serverRes=await client.cancel({case_id:caseId,request_id:target});}
+  catch(error){serverErr=error;}
+  if(epoch!==this.epoch)return false;
+
+  if(!serverErr&&serverRes?.ok===true&&serverRes?.state==='cancelled'){
+   return finalizeLocalCancel();
   }
-  return true;
+  const errCode=serverErr?.code||serverErr?.message||serverRes?.error||'unavailable';
+  if(errCode==='already_committed'||errCode==='already_completed'){
+   this.cancelStates.set(target,'rejected');
+   this.lastCancelOutcome={request_id:target,state:'rejected',error:errCode};
+   this.cancelledRequests.delete(target);
+   this.clearNoticeForRequest(target);
+   await this.syncServerOperations(caseId,epoch);
+   if(epoch!==this.epoch)return false;
+   this.emit();
+   return false;
+  }
+  this.cancelStates.set(target,'uncertain');
+  this.lastCancelOutcome={request_id:target,state:'uncertain',error:errCode};
+  this.cancelledRequests.delete(target);
+  this.setFastNotice(FAST_NOTICES.cancel_uncertain,target);
+  this.emit();
+  return false;
  }
  // Serializable pure in-memory recovery snapshot (zero browser storage) for client reload during fallback.
  exportRecoveryState(){
@@ -489,21 +587,26 @@ export class Conversation {
   if(!transport||typeof transport[method]!=='function')throw Error('unavailable');
   let timer;try{return await Promise.race([transport[method](structuredClone(payload)),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('timeout')),this.timeout);})]);}finally{clearTimeout(timer);}
  }
- close(){this.epoch++;this.releaseSessionPin();this.fastAbort?.abort();this.fastAbort=null;this.activeRequestId=null;this.fallbackRequestId=null;this.fastTurns=[];this.fastNotice='';this.fastNoticeRequestId=null;this.fastNoticesByRequest.clear();this.diagnosticRequestId=null;this.fastClientRef=null;this.requestedCaseId=null;this.selection=null;this.model=null;this.pending=null;this.pendingPayloadHash=null;this.accepted=null;this.diagnostic=null;this.stale=false;this.paginatedMode=false;this.pageLimit=null;this.status='disconnected';this.busy=false;this.emit();}
+ close(){this.epoch++;this.releaseSessionPin();this.fastAbort?.abort();this.fastAbort=null;this.activeRequestId=null;this.fallbackRequestId=null;this.fastTurns=[];this.fastNotice='';this.fastNoticeRequestId=null;this.fastNoticesByRequest.clear();this.cancelStates.clear();this.lastCancelOutcome=null;this.diagnosticRequestId=null;this.fastClientRef=null;this.requestedCaseId=null;this.selection=null;this.currentActor=null;this.lastSnapshotActor=null;this.model=null;this.pending=null;this.pendingPayloadHash=null;this.accepted=null;this.diagnostic=null;this.stale=false;this.paginatedMode=false;this.pageLimit=null;this.status='disconnected';this.busy=false;this.emit();}
  async readHistoryPage(caseId,{cursor=null,limit=null}={}){
   const payload={case_id:caseId,...(cursor!==null?{cursor}:{}),...(limit!==null?{limit}:{})};
-  return validateConversation(checked(await this.call('read',payload)),caseId);
+  const raw=checked(await this.call('read',payload));
+  const snapActor=extractActorFromRecord(raw);
+  if(snapActor)this.lastSnapshotActor=snapActor;
+  return validateConversation(raw,caseId);
  }
  async readWithPaginationFallback(caseId,{initialLimit=null}={}){
   const limit=Number.isSafeInteger(initialLimit)?initialLimit:(this.paginatedMode?(this.pageLimit||DEFAULT_HISTORY_PAGE_LIMIT):null);
   try{
    const model=await this.readHistoryPage(caseId,{limit});
+   assertCompleteTotals(model);
    if(limit!==null||model.pagination?.has_more){this.paginatedMode=true;this.pageLimit=limit||this.pageLimit||DEFAULT_HISTORY_PAGE_LIMIT;}
    return model;
   }catch(err){
    if(diagnosticCode(err)==='response_limit'&&limit===null){
     const fallbackLimit=this.pageLimit||DEFAULT_HISTORY_PAGE_LIMIT;
     const model=await this.readHistoryPage(caseId,{limit:fallbackLimit});
+    assertCompleteTotals(model);
     this.paginatedMode=true;this.pageLimit=fallbackLimit;
     return model;
    }
@@ -516,9 +619,11 @@ export class Conversation {
   this.close();this.recoverySnapshot=null;this.requestedCaseId=caseId;this.forgetProfile();const epoch=this.epoch;this.busy=true;this.status='loading';this.emit();
   let step='expediente';
   try{
-   const selection=validateSelection(checked(await this.call('resolveCurrent',this.requestedCaseId?{case_id:this.requestedCaseId}:{})));
+   const rawSel=checked(await this.call('resolveCurrent',this.requestedCaseId?{case_id:this.requestedCaseId}:{}));
+   const selection=validateSelection(rawSel);
    if(epoch!==this.epoch)return false;
    if(this.requestedCaseId&&selection.case_id!==this.requestedCaseId)throw Error('case_changed');
+   this.currentActor=extractActorFromRecord(rawSel);
    step='historial';
    const initialLimit=Number.isSafeInteger(options?.pageLimit)?options.pageLimit:null;
    const model=await this.readWithPaginationFallback(selection.case_id,{initialLimit});
@@ -529,7 +634,7 @@ export class Conversation {
    if(epoch!==this.epoch)return false;
    this.reconcileStoredPending(selection.case_id);
    if(selection.can_enqueue&&selection.agent_ready)void this.fastClient()?.warm(selection.case_id);return true;
-  }catch(error){if(epoch===this.epoch){const code=diagnosticCode(error);if(['unauthorized','session_changed','case_changed'].includes(code)&&this.requestedCaseId)this.clearPendingReceipt(this.requestedCaseId);this.releaseSessionPin();this.selection=null;this.model=null;if(!transientCodes.has(code))this.forgetProfile();this.diagnostic={step,code};this.status='unavailable';}return false;}
+  }catch(error){if(epoch===this.epoch){const code=diagnosticCode(error);if(['unauthorized','session_changed','case_changed'].includes(code)){if(this.requestedCaseId)this.clearPendingReceipt(this.requestedCaseId);if(this.selection?.case_id)this.clearPendingReceipt(this.selection.case_id);}this.releaseSessionPin();this.selection=null;this.currentActor=null;this.lastSnapshotActor=null;this.model=null;if(!transientCodes.has(code))this.forgetProfile();this.diagnostic={step,code};this.status='unavailable';}return false;}
   finally{if(epoch===this.epoch){this.busy=false;this.emit();}}
  }
  async loadMore({limit=DEFAULT_HISTORY_PAGE_LIMIT}={}){
@@ -544,7 +649,7 @@ export class Conversation {
    const jobs=mergeJobPages(this.model.jobs,nextModel.jobs);
    const events=mergeConversationPages(this.model.events,nextModel.events);
    if(messages.length>MAX_ASSEMBLED_HISTORY_ITEMS||jobs.length>MAX_ASSEMBLED_HISTORY_ITEMS||events.length>MAX_ASSEMBLED_HISTORY_ITEMS)throw Error('response_limit');
-   this.model={
+   const assembled={
     ...this.model,
     revision:nextModel.revision,
     updated_at:nextModel.updated_at||this.model.updated_at,
@@ -554,6 +659,8 @@ export class Conversation {
     processing:jobs.some(j=>active.has(j.status))||nextModel.pagination?.processing===true,
     pagination:nextModel.pagination
    };
+   assertCompleteTotals(assembled);
+   this.model=assembled;
    if(this.pending&&(jobs.some(j=>j.request_id===this.pending.request_id)||messages.some(m=>m.request_id===this.pending.request_id))){this.clearPendingReceipt(this.selection.case_id,this.pending.request_id);this.clearNoticeForRequest(this.pending.request_id);this.pending=null;this.pendingPayloadHash=null;this.status=this.idleStatus;}
    this.reconcileFast();
    return true;
@@ -570,15 +677,22 @@ export class Conversation {
    if(!ok)return false;
    pages++;
   }
-  return !this.hasMoreHistory;
+  if(this.hasMoreHistory)return false;
+  try{assertCompleteTotals(this.model);}
+  catch(error){this.diagnostic={step:'paginación',code:diagnosticCode(error)};return false;}
+  return true;
  }
  async refresh(){
   if(this.busy||!this.selection)return false;
   const epoch=this.epoch;this.busy=true;this.emit();
   try{
-   const selection=validateSelection(checked(await this.call('resolveCurrent',this.requestedCaseId?{case_id:this.requestedCaseId}:{})));
+   const rawSel=checked(await this.call('resolveCurrent',this.requestedCaseId?{case_id:this.requestedCaseId}:{}));
+   const selection=validateSelection(rawSel);
    if(epoch!==this.epoch)return false;
    if(selection.case_id!==this.selection.case_id)throw Error('case_changed');
+   const nextActor=extractActorFromRecord(rawSel);
+   if(this.currentActor&&nextActor&&this.currentActor!==nextActor)throw Error('session_changed');
+   if(nextActor)this.currentActor=nextActor;
    // R2-06A: Automatic paginated fallback on response_limit in refresh() as well as open().
    const model=await this.readWithPaginationFallback(this.selection.case_id);
    if(epoch!==this.epoch)return false;
@@ -597,7 +711,7 @@ export class Conversation {
     this.stale=true;this.status='reconnecting';
    }else{
     if(this.selection?.case_id)this.clearPendingReceipt(this.selection.case_id);
-    this.releaseSessionPin();this.model=null;this.forgetProfile();this.selection=null;this.pending=null;this.pendingPayloadHash=null;this.accepted=null;this.stale=false;this.status='unavailable';
+    this.releaseSessionPin();this.model=null;this.forgetProfile();this.selection=null;this.currentActor=null;this.lastSnapshotActor=null;this.pending=null;this.pendingPayloadHash=null;this.accepted=null;this.stale=false;this.status='unavailable';
    }
    this.diagnostic={step:'actualización',code};
   }return false;}
@@ -623,6 +737,7 @@ export class Conversation {
    turn.reply=result.final.reply;turn.phase='done';turn.finished=this.now();turn.saved=result.saved===true;
    turn.meta={...turn.meta,model:result.final.model,tier:result.final.tier,ttft_ms:result.final.ttft_ms,total_ms:result.final.total_ms};
    this.clearNoticeForRequest(requestId);
+   if(this.cancelStates.get(requestId)==='uncertain')this.cancelStates.set(requestId,'rejected');
    this.status=this.idleStatus;return true;
   }catch(error){
    if(epoch!==this.epoch)return false;
@@ -688,7 +803,7 @@ export class Conversation {
     this.accepted={job_id:ack.job_id,request_id:this.pending.request_id,message:this.pending.message};this.clearPendingReceipt(currentCaseId,currentReqId);this.pending=null;this.pendingPayloadHash=null;this.clearNoticeForRequest(currentReqId);this.status='processing';confirmed=true;
    }
   }catch(error){if(epoch===this.epoch&&!this.cancelledRequests.has(currentReqId)){
-   if(['unauthorized','session_changed'].includes(error?.message)){this.clearPendingReceipt(currentCaseId);this.releaseSessionPin();this.forgetProfile();this.selection=null;this.model=null;this.pending=null;this.pendingPayloadHash=null;this.accepted=null;this.diagnostic={step:'envío',code:error.message};this.status='unavailable';}
+   if(['unauthorized','session_changed'].includes(error?.message)){this.clearPendingReceipt(currentCaseId);this.releaseSessionPin();this.forgetProfile();this.selection=null;this.currentActor=null;this.lastSnapshotActor=null;this.model=null;this.pending=null;this.pendingPayloadHash=null;this.accepted=null;this.diagnostic={step:'envío',code:error.message};this.status='unavailable';}
    else this.status='unconfirmed';
   }}
   finally{if(this.activeRequestId===currentReqId)this.activeRequestId=null;if(epoch===this.epoch){this.busy=false;this.emit();}}
