@@ -9,8 +9,28 @@ export class FastLaneError extends Error {
 }
 const KNOWN = new Set(['unauthorized', 'unavailable', 'busy', 'rate_limited', 'model_failed', 'auth_unavailable', 'provider_busy',
   'model_unavailable', 'context_unavailable', 'invalid_request', 'cancelled', 'fast_lane_unavailable',
-  'request_id_payload_mismatch', 'request_id_reused', 'request_cancelled', 'already_committed', 'already_completed', 'invalid_cursor', 'storage_unavailable']);
+  'request_id_payload_mismatch', 'request_id_reused', 'request_cancelled', 'already_committed', 'already_completed', 'invalid_cursor', 'storage_unavailable',
+  'quota_exceeded', 'background_quota_paused', 'director_reserve_forbidden', 'director_reserve_exhausted', 'billing_ledger_unavailable',
+  'financial_authority_unavailable', 'financial_read_stale', 'goals_not_ready', 'action_pending', 'goal_busy', 'not_found']);
 const known = code => (KNOWN.has(code) ? code : 'unavailable');
+
+export function extractCacheMeta(data = null, headers = null) {
+  const getHeader = name => (headers && typeof headers.get === 'function' ? headers.get(name) : null);
+  const source = typeof data?.source === 'string' ? data.source : getHeader('x-yod-cache-source');
+  const as_of = typeof data?.as_of === 'string' ? data.as_of : getHeader('x-yod-cache-as-of');
+  const rawAge = Number.isFinite(data?.age_ms) ? data.age_ms : Number(getHeader('x-yod-cache-age-ms'));
+  const revision = typeof data?.revision === 'string' ? data.revision : (typeof data?.source_revision === 'string' ? data.source_revision : getHeader('x-yod-cache-revision'));
+  const rawStale = typeof data?.stale === 'boolean' ? data.stale : (getHeader('x-yod-cache-stale') === 'true' ? true : getHeader('x-yod-cache-stale') === 'false' ? false : null);
+  if (!source && !as_of && !revision && rawStale === null) return null;
+  return {
+    source: source || null,
+    as_of: as_of || null,
+    age_ms: Number.isFinite(rawAge) && rawAge >= 0 ? Math.round(rawAge) : null,
+    revision: revision || null,
+    stale: rawStale === true,
+    ...(data?.degraded === true ? {degraded: true} : {})
+  };
+}
 
 export function validateFastSession(value, caseId, now = Date.now()) {
   if (!value || value.ok !== true || value.case_id !== caseId || typeof value.token !== 'string' || !TOKEN.test(value.token) ||
@@ -39,8 +59,8 @@ export async function* readEvents(body) {
 
 export function createFastLaneClient({mint, fetchImpl = (...args) => globalThis.fetch(...args), now = () => Date.now()} = {}) {
   if (typeof mint !== 'function') throw new TypeError('mint is required');
-  let session = null, minting = null;
-  const forget = () => { session = null; };
+  let session = null, minting = null, lastCacheMeta = null;
+  const forget = () => { session = null; lastCacheMeta = null; };
   async function ensure(caseId) {
     if (session && session.case_id === caseId && session.expires_at - now() > 60000) return session;
     if (!minting) {
@@ -52,12 +72,33 @@ export function createFastLaneClient({mint, fetchImpl = (...args) => globalThis.
     }
     return minting;
   }
+  /** Reads /fast/hello including M17-04 freshness metadata (source, as_of, age_ms, revision, stale). */
+  async function hello(caseId, retried = false) {
+    const current = await ensure(caseId);
+    let response;
+    try {
+      response = await fetchImpl(current.endpoint + '/fast/hello', {headers: {Authorization: 'Bearer ' + current.token}, cache: 'no-store', credentials: 'omit'});
+    } catch { throw new FastLaneError('unavailable'); }
+    if (response.status === 401) { forget(); if (retried) throw new FastLaneError('unauthorized'); return hello(caseId, true); }
+    let data = null; try { data = await response.json(); } catch { /* keep null */ }
+    if (!response.ok) throw new FastLaneError(known(data?.error));
+    const cacheMeta = extractCacheMeta(data, response.headers);
+    if (cacheMeta) lastCacheMeta = cacheMeta;
+    return {...(data || {}), ...(cacheMeta ? {cache_meta: cacheMeta} : {})};
+  }
   /** Prepares the credential and the server-side case cache; never throws. */
   async function warm(caseId) {
     try {
       const current = await ensure(caseId);
       const response = await fetchImpl(current.endpoint + '/fast/hello', {headers: {Authorization: 'Bearer ' + current.token}, cache: 'no-store', credentials: 'omit'});
       if (response.status === 401) forget();
+      if (response.ok) {
+        try {
+          const data = typeof response.clone === 'function' ? await response.clone().json() : null;
+          const meta = extractCacheMeta(data, response.headers);
+          if (meta) lastCacheMeta = meta;
+        } catch { /* ignore body parse on warm */ }
+      }
       return response.ok;
     } catch { return false; }
   }
@@ -71,7 +112,7 @@ export function createFastLaneClient({mint, fetchImpl = (...args) => globalThis.
         headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + current.token}, body: JSON.stringify(payload)});
     } catch (error) { throw new FastLaneError(signal?.aborted ? 'cancelled' : 'unavailable'); }
     if (response.status === 401) { forget(); void response.body?.cancel?.(); if (retried) throw new FastLaneError('unauthorized'); return turn({case_id, message, request_id, attempt_id, signal, onEvent}, true); }
-    if (!response.ok) { let code = 'unavailable'; try { code = known((await response.json()).error); } catch { /* keep generic */ } throw new FastLaneError(response.status === 429 ? 'rate_limited' : code); }
+    if (!response.ok) { let code = 'unavailable'; try { code = known((await response.json()).error); } catch { /* keep generic */ } throw new FastLaneError(response.status === 429 && code === 'unavailable' ? 'rate_limited' : code); }
     if (!response.body) throw new FastLaneError('unavailable');
     let reply = '', final = null, saved = null, started = false;
     try {
@@ -137,5 +178,71 @@ export function createFastLaneClient({mint, fetchImpl = (...args) => globalThis.
     if (!response.ok) throw new FastLaneError(known(data?.error));
     return data;
   }
-  return {warm, turn, cancel, history, operations, forget};
+  async function billingStatus(caseId, retried = false) {
+    const current = await ensure(caseId);
+    let response;
+    try {
+      response = await fetchImpl(current.endpoint + '/fast/billing', {method: 'GET', cache: 'no-store', credentials: 'omit',
+        headers: {Authorization: 'Bearer ' + current.token}});
+    } catch { throw new FastLaneError('unavailable'); }
+    if (response.status === 401) { forget(); if (retried) throw new FastLaneError('unauthorized'); return billingStatus(caseId, true); }
+    let data = null; try { data = await response.json(); } catch { /* keep null */ }
+    if (!response.ok) throw new FastLaneError(known(data?.error));
+    return data;
+  }
+  async function createGoal({case_id, request_id = null, title, instruction, criterion} = {}, retried = false) {
+    if (request_id != null && !REQUEST_ID.test(request_id)) throw new FastLaneError('invalid_request');
+    const current = await ensure(case_id);
+    let response;
+    try {
+      response = await fetchImpl(current.endpoint + '/fast/goals/create', {method: 'POST', cache: 'no-store', credentials: 'omit',
+        headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + current.token},
+        body: JSON.stringify({...(request_id ? {request_id} : {}), title, instruction, criterion})});
+    } catch { throw new FastLaneError('unavailable'); }
+    if (response.status === 401) { forget(); if (retried) throw new FastLaneError('unauthorized'); return createGoal({case_id, request_id, title, instruction, criterion}, true); }
+    let data = null; try { data = await response.json(); } catch { /* keep null */ }
+    if (!response.ok) throw new FastLaneError(known(data?.error));
+    return data;
+  }
+  async function goalStatus({case_id, request_id = null} = {}, retried = false) {
+    if (request_id != null && !REQUEST_ID.test(request_id)) throw new FastLaneError('invalid_request');
+    const current = await ensure(case_id);
+    const qs = request_id ? '?request_id=' + encodeURIComponent(request_id) : '';
+    let response;
+    try {
+      response = await fetchImpl(current.endpoint + '/fast/goals/status' + qs, {method: 'GET', cache: 'no-store', credentials: 'omit',
+        headers: {Authorization: 'Bearer ' + current.token}});
+    } catch { throw new FastLaneError('unavailable'); }
+    if (response.status === 401) { forget(); if (retried) throw new FastLaneError('unauthorized'); return goalStatus({case_id, request_id}, true); }
+    let data = null; try { data = await response.json(); } catch { /* keep null */ }
+    if (!response.ok) throw new FastLaneError(known(data?.error));
+    return data;
+  }
+  async function reviewGoal({case_id, request_id = null, goal_id, action} = {}, retried = false) {
+    if (request_id != null && !REQUEST_ID.test(request_id)) throw new FastLaneError('invalid_request');
+    const current = await ensure(case_id);
+    let response;
+    try {
+      response = await fetchImpl(current.endpoint + '/fast/goals/review', {method: 'POST', cache: 'no-store', credentials: 'omit',
+        headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + current.token},
+        body: JSON.stringify({...(request_id ? {request_id} : {}), goal_id, action})});
+    } catch { throw new FastLaneError('unavailable'); }
+    if (response.status === 401) { forget(); if (retried) throw new FastLaneError('unauthorized'); return reviewGoal({case_id, request_id, goal_id, action}, true); }
+    let data = null; try { data = await response.json(); } catch { /* keep null */ }
+    if (!response.ok) throw new FastLaneError(known(data?.error));
+    return data;
+  }
+  async function listGoals({case_id} = {}, retried = false) {
+    const current = await ensure(case_id);
+    let response;
+    try {
+      response = await fetchImpl(current.endpoint + '/fast/goals', {method: 'GET', cache: 'no-store', credentials: 'omit',
+        headers: {Authorization: 'Bearer ' + current.token}});
+    } catch { throw new FastLaneError('unavailable'); }
+    if (response.status === 401) { forget(); if (retried) throw new FastLaneError('unauthorized'); return listGoals({case_id}, true); }
+    let data = null; try { data = await response.json(); } catch { /* keep null */ }
+    if (!response.ok) throw new FastLaneError(known(data?.error));
+    return data;
+  }
+  return {warm, hello, turn, cancel, history, operations, billingStatus, createGoal, goalStatus, reviewGoal, listGoals, lastCacheMeta: () => lastCacheMeta ? {...lastCacheMeta} : null, forget};
 }

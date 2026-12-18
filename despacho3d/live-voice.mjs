@@ -13,6 +13,11 @@ const NOTICES = {
   voice_unavailable: 'La voz no está disponible en el servidor. Puedes continuar por escrito en este puesto.',
   voice_creation_uncertain: 'No se confirmó el resultado de creación de esta conversación. No abriré otra sesión de este proyecto para evitar duplicados. El PPP y el chat siguen disponibles.',
   context_unavailable: 'No pudimos recuperar el expediente del proyecto.',
+  quota_exceeded: 'Se alcanzó el límite mensual del presupuesto ordinario para este proyecto.',
+  background_quota_paused: 'Las tareas en segundo plano están en pausa por umbral de presupuesto.',
+  director_reserve_forbidden: 'La reserva exclusiva de Dirección requiere autorización directa de Dirección.',
+  director_reserve_exhausted: 'Se agotó la reserva exclusiva de Dirección para este periodo.',
+  billing_ledger_unavailable: 'El registro económico no está disponible; nuevas operaciones de pago están pausadas.'
 };
 const interactionId=value=>typeof value==='string'&&/^[A-Za-z0-9_.:-]{1,256}$/.test(value);
 const interactionRevision=value=>typeof value==='string'&&/^[A-Za-z0-9_.:/+=|\-]{1,256}$/.test(value);
@@ -68,7 +73,7 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
     contextReady = false, finalSeen = false, disconnected = false, closedResolve = null, sequence = 0,
     disconnectTimer = null, statusFailures = 0, connectedAt = 0, prepared = null, preparing = null, mode = null, startTimer = null, retryingContext = false, interruptionId = null, helloFlight = null, helloReady = null, preparationEpoch = 0, activeCaseId = null, pendingBoard = null, boardFlight = null, boardSent = null, boardRetryAt = 0;
   let state = {phase: 'idle', notice: '', muted: false, fragments: 0, blocks: 0, saved: 0, pending: 0,
-    incomplete: false, finalized: false, status_pending: false, playback_blocked: false, context_retry_pending: false, context_complete: false, context_version: 0, context_fragments_total: 0, context_fragments_acked: 0, tools_enabled: false, input_detected:false, input_received:false, mode: null, output_paused:false, interruption_pending:false, local_speaking:false, ended_remotely:false, interruption_error:false, credential_pending:false, session_ending:false, creation_uncertain:false, timings:{}};
+    incomplete: false, finalized: false, status_pending: false, playback_blocked: false, context_retry_pending: false, context_complete: false, context_version: 0, context_fragments_total: 0, context_fragments_acked: 0, tools_enabled: false, goal_dispatch_mode: null, goal_intents: [], input_detected:false, input_received:false, mode: null, output_paused:false, interruption_pending:false, local_speaking:false, ended_remotely:false, interruption_error:false, credential_pending:false, session_ending:false, creation_uncertain:false, timings:{}};
   const timing = key => {if(!Object.hasOwn(state.timings,key))publish({timings:{...state.timings,[key]:Math.max(0,now()-began)}});};
   const preparation=createVoicePreparation({Peer,gather,now});
   const seen = new Set();
@@ -274,9 +279,16 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
       const toolsEnabled = (result.tools_enabled !== undefined ? result.tools_enabled === true : result.tools_ready === true) && result.context_ready === true && contextComplete && result.active === true && !closing;
       report(result); contextReady = result.context_ready === true && contextComplete; ready();
       if(contextReady){timing('context_ms');void flushBoard();}
-      publish({context_phase:result.context_phase||'preparing',context_attempts:result.context_attempts||0,context_error:result.context_error||null,context_complete:contextComplete,context_version:result.context_version||0,context_fragments_total:result.context_fragments_total||0,context_fragments_acked:result.context_fragments_acked||0,tools_ready:toolsEnabled,tools_enabled:toolsEnabled,documents_ready:toolsEnabled&&result.documents_ready===true,tasks_ready:toolsEnabled&&result.tasks_ready===true,actions_pending:result.actions?.length||0});
-      if(toolsEnabled&&actions&&credential&&canOperate()){const auth=credential,id=sessionId,own=epoch;
-        actions.consume(result.actions,{caseId:auth.case_id,active:()=>epoch===own&&!closing&&started&&canOperate()&&['listening','reconnecting','starting'].includes(state.phase),post:(path,data)=>post(path,{session_id:id,...data},auth,AbortSignal.timeout(15000))});
+      const dispatchMode = result.goal_dispatch_mode === 'server_direct' ? 'server_direct' : 'legacy_browser_rpc';
+      const serverIntents = Array.isArray(result.goal_intents) ? result.goal_intents : [];
+      const pendingCount = dispatchMode === 'server_direct'
+        ? serverIntents.filter(i => !['confirmed', 'rejected'].includes(i?.state)).length
+        : (result.actions?.length || 0);
+      publish({context_phase:result.context_phase||'preparing',context_attempts:result.context_attempts||0,context_error:result.context_error||null,context_complete:contextComplete,context_version:result.context_version||0,context_fragments_total:result.context_fragments_total||0,context_fragments_acked:result.context_fragments_acked||0,tools_ready:toolsEnabled,tools_enabled:toolsEnabled,documents_ready:toolsEnabled&&result.documents_ready===true,tasks_ready:toolsEnabled&&result.tasks_ready===true,goal_dispatch_mode:dispatchMode,goal_intents:serverIntents,actions_pending:pendingCount});
+      if(dispatchMode==='server_direct'){
+        if(actions&&credential&&canOperate())actions.observeServerIntents?.(serverIntents,{caseId:credential.case_id});
+      }else if(toolsEnabled&&actions&&credential&&canOperate()&&Array.isArray(result.actions)&&result.actions.length){const auth=credential,id=sessionId,own=epoch;
+        actions.consume(result.actions,{caseId:auth.case_id,goalDispatchMode:dispatchMode,active:()=>epoch===own&&!closing&&started&&canOperate()&&['listening','reconnecting','starting'].includes(state.phase),post:(path,data)=>post(path,{session_id:id,...data},auth,AbortSignal.timeout(15000))});
       }
       if (!result.active || now() >= result.expires_at) void stop('La sesión terminó. Puedes iniciar otra.');
       else if (state.phase === 'starting' && connectedAt && now() - connectedAt > 60000) void stop('No se confirmó el inicio. Vuelve a intentar.');
