@@ -1,13 +1,40 @@
 import {validateAutonStatus} from './auton-status.mjs?v=1';
 import {registeredBoard} from './project-station.mjs';
 // Local transport contract. The authenticated server chooses the private case.
-// No endpoint, credential, business record or browser persistence lives here.
+// No endpoint, credential, or full history lives in browser storage; only a minimal
+// tab-scoped unconfirmed slow-send recovery receipt is kept until reconciled (R3-03).
 import {validateDriveSelection} from './drive-selection.mjs';
 import {validateAvatarProfile} from './avatar-profile.mjs?v=126';
 import {createFastLaneClient} from './fast-lane.mjs';
 
 export const MAX_PAGE_MODEL_BYTES=1048576;
+export const MAX_ASSEMBLED_HISTORY_ITEMS=50000;
 export const DEFAULT_HISTORY_PAGE_LIMIT=50;
+const PENDING_RECOVERY_PREFIX='yod:despacho:pending:v1:';
+const PENDING_RECOVERY_TTL_MS=24*60*60*1000;
+const SHA256_K=new Uint32Array([0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2]);
+function sha256Hex(input){
+ const bytes=new TextEncoder().encode(String(input)),bitLen=bytes.length*8;
+ const padded=new Uint8Array(((bytes.length+9+63)&~63));padded.set(bytes);padded[bytes.length]=0x80;
+ const view=new DataView(padded.buffer);view.setUint32(padded.length-8,Math.floor(bitLen/0x100000000),false);view.setUint32(padded.length-4,bitLen>>>0,false);
+ const h=new Uint32Array([0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19]);
+ const w=new Uint32Array(64);
+ for(let o=0;o<padded.length;o+=64){
+  for(let i=0;i<16;i++)w[i]=view.getUint32(o+i*4,false);
+  for(let i=16;i<64;i++){const s0=((w[i-15]>>>7)|(w[i-15]<<25))^((w[i-15]>>>18)|(w[i-15]<<14))^(w[i-15]>>>3);const s1=((w[i-2]>>>17)|(w[i-2]<<15))^((w[i-2]>>>19)|(w[i-2]<<13))^(w[i-2]>>>10);w[i]=(w[i-16]+s0+w[i-7]+s1)>>>0;}
+  let a=h[0],b=h[1],c=h[2],d=h[3],e=h[4],f=h[5],g=h[6],k=h[7];
+  for(let i=0;i<64;i++){const S1=((e>>>6)|(e<<26))^((e>>>11)|(e<<21))^((e>>>25)|(e<<7));const ch=(e&f)^((~e)&g);const t1=(k+S1+ch+SHA256_K[i]+w[i])>>>0;const S0=((a>>>2)|(a<<30))^((a>>>13)|(a<<19))^((a>>>22)|(a<<10));const maj=(a&b)^(a&c)^(b&c);const t2=(S0+maj)>>>0;k=g;g=f;f=e;e=(d+t1)>>>0;d=c;c=b;b=a;a=(t1+t2)>>>0;}
+  h[0]=(h[0]+a)>>>0;h[1]=(h[1]+b)>>>0;h[2]=(h[2]+c)>>>0;h[3]=(h[3]+d)>>>0;h[4]=(h[4]+e)>>>0;h[5]=(h[5]+f)>>>0;h[6]=(h[6]+g)>>>0;h[7]=(h[7]+k)>>>0;
+ }
+ return Array.from(h,v=>v.toString(16).padStart(8,'0')).join('');
+}
+function pendingPayloadHash(caseId,message){return sha256Hex(JSON.stringify({case_id:String(caseId),message:String(message||'').trim()}));}
+function resolveRecoveryStore(injected){
+ if(injected===false)return null;
+ if(injected&&typeof injected.getItem==='function'&&typeof injected.setItem==='function'&&typeof injected.removeItem==='function')return injected;
+ try{const s=globalThis.sessionStorage;if(s&&typeof s.getItem==='function'&&typeof s.setItem==='function'&&typeof s.removeItem==='function')return s;}catch{/* storage unavailable */}
+ return null;
+}
 const text=(v,max=256)=>typeof v==='string'&&v.length>0&&v.length<=max;
 const date=v=>typeof v==='string'&&Number.isFinite(Date.parse(v));
 // The canonical backend returns this exact empty state before the first turn.
@@ -115,6 +142,20 @@ export function mergeConversationPages(existing=[],incoming=[]){
  }
  return merged;
 }
+function mergeJobPages(existing=[],incoming=[]){
+ const incomingIds=new Set();
+ for(const item of Array.isArray(incoming)?incoming:[]){if(item&&text(item.id))incomingIds.add(item.id);}
+ const seen=new Set(),merged=[];
+ for(const item of Array.isArray(existing)?existing:[]){
+  if(!item||!text(item.id)||seen.has(item.id)||incomingIds.has(item.id))continue;
+  seen.add(item.id);merged.push(item);
+ }
+ for(const item of Array.isArray(incoming)?incoming:[]){
+  if(!item||!text(item.id)||seen.has(item.id))continue;
+  seen.add(item.id);merged.push(item);
+ }
+ return merged;
+}
 function validatePagination(p,count){
  if(p===undefined)return {cursor:null,next_cursor:null,has_more:false,page_size:count,total_count:count};
  if(!p||typeof p!=='object'||Array.isArray(p))throw Error('invalid_snapshot');
@@ -125,7 +166,11 @@ function validatePagination(p,count){
  if(p.page_size!==undefined&&(!Number.isSafeInteger(p.page_size)||p.page_size<0))throw Error('invalid_snapshot');
  if(p.total_count!==undefined&&(!Number.isSafeInteger(p.total_count)||p.total_count<0))throw Error('invalid_snapshot');
  if(p.page_bytes!==undefined&&(!Number.isSafeInteger(p.page_bytes)||p.page_bytes<0))throw Error('invalid_snapshot');
- return {cursor:p.cursor??null,next_cursor:p.next_cursor??null,has_more:p.has_more,page_size:p.page_size??count,...(p.total_count!==undefined?{total_count:p.total_count}:{}),...(p.page_bytes!==undefined?{page_bytes:p.page_bytes}:{})};
+ if(p.total_jobs!==undefined&&(!Number.isSafeInteger(p.total_jobs)||p.total_jobs<0))throw Error('invalid_snapshot');
+ if(p.total_events!==undefined&&(!Number.isSafeInteger(p.total_events)||p.total_events<0))throw Error('invalid_snapshot');
+ if(p.active_jobs_count!==undefined&&(!Number.isSafeInteger(p.active_jobs_count)||p.active_jobs_count<0))throw Error('invalid_snapshot');
+ if(p.processing!==undefined&&typeof p.processing!=='boolean')throw Error('invalid_snapshot');
+ return {cursor:p.cursor??null,next_cursor:p.next_cursor??null,has_more:p.has_more,page_size:p.page_size??count,...(p.total_count!==undefined?{total_count:p.total_count}:{}),...(p.page_bytes!==undefined?{page_bytes:p.page_bytes}:{}),...(p.total_jobs!==undefined?{total_jobs:p.total_jobs}:{}),...(p.total_events!==undefined?{total_events:p.total_events}:{}),...(p.active_jobs_count!==undefined?{active_jobs_count:p.active_jobs_count}:{}),...(p.processing!==undefined?{processing:p.processing}:{})};
 }
 export function validateConversation(v,id){
  if(!v||v.ok!==true||v.case_id!==id||!text(v.source_revision)||!v.context||v.context.identity?.case_id!==id||!text(v.context.identity.name,200)||(!date(v.state?.updated_at)&&!initialState(v,id))||!Array.isArray(v.conversation)||v.conversation.length>1000||!Array.isArray(v.jobs)||v.jobs.length>1000||!Array.isArray(v.events)||v.events.length>1000||JSON.stringify(v).length>2097152)throw Error('invalid_snapshot');
@@ -150,14 +195,70 @@ export function validateConversation(v,id){
  const memory=sourceRows(v.context.memory).map(([title,body,evidence,next],index)=>({id:'memory-'+index,title,body,evidence,next,url:safeDocumentUrl(evidence)}));
  const documents=sourceRows(v.context.documents).map(([source_id,title,source,role],index)=>({id:'document-'+index,source_id,title,source,role,url:safeDocumentUrl(source)}));
  const pagination=validatePagination(v.pagination,messages.length);
- const model={case_id:id,revision:v.source_revision,updated_at:v.state.updated_at||null,messages,jobs,events,memory,documents,decisions:[],processing:jobs.some(j=>active.has(j.status)),pagination};
+ const model={case_id:id,revision:v.source_revision,updated_at:v.state.updated_at||null,messages,jobs,events,memory,documents,decisions:[],processing:jobs.some(j=>active.has(j.status))||pagination.processing===true,pagination};
  // Preserve every validated row and never truncate; a single unpaginated page stays
  // bounded by MAX_PAGE_MODEL_BYTES while full multi-MB histories stream via pagination.
  if(JSON.stringify(model).length>MAX_PAGE_MODEL_BYTES)throw Error('invalid_snapshot');
  return model;
 }
 export class Conversation {
- constructor({transport,notify=()=>{},uuid=()=>crypto.randomUUID(),timeout=55000,fast=null,sessions=null,now=()=>Date.now()}){Object.assign(this,{transport,notify,uuid,timeout,now,fastOverride:fast,sessions,sessionPinRelease:null,fastClientRef:null,fastTurns:[],fastNotice:'',fastNoticeRequestId:null,fastNoticesByRequest:new Map(),diagnosticRequestId:null,fastDownUntil:0,fastAbort:null,selection:null,model:null,pending:null,accepted:null,status:'disconnected',busy:false,epoch:0,profile:null,stale:false,profileListeners:new Set(),attemptSeq:0,lastAttemptId:null,attemptHistory:new Map(),cancelledRequests:new Set(),activeRequestId:null,fallbackRequestId:null,recoverySnapshot:null,paginatedMode:false,pageLimit:null});}
+ constructor({transport,notify=()=>{},uuid=()=>crypto.randomUUID(),timeout=55000,fast=null,sessions=null,now=()=>Date.now(),recoveryStore=undefined}){Object.assign(this,{transport,notify,uuid,timeout,now,fastOverride:fast,sessions,recoveryStoreOption:recoveryStore,sessionPinRelease:null,fastClientRef:null,fastTurns:[],fastNotice:'',fastNoticeRequestId:null,fastNoticesByRequest:new Map(),diagnosticRequestId:null,fastDownUntil:0,fastAbort:null,selection:null,model:null,pending:null,pendingPayloadHash:null,accepted:null,status:'disconnected',busy:false,epoch:0,profile:null,stale:false,profileListeners:new Set(),attemptSeq:0,lastAttemptId:null,attemptHistory:new Map(),cancelledRequests:new Set(),activeRequestId:null,fallbackRequestId:null,recoverySnapshot:null,paginatedMode:false,pageLimit:null});}
+ recoveryStore(){return resolveRecoveryStore(this.recoveryStoreOption);}
+ savePendingReceipt(pending,attemptCount){
+  const store=this.recoveryStore();
+  if(!store||!pending||!text(pending.case_id)||!text(pending.request_id)||!text(pending.expected_revision)||typeof pending.message!=='string'||!pending.message.trim())return;
+  const trimmed=pending.message.trim();
+  const receipt={v:1,case_id:pending.case_id,request_id:pending.request_id,expected_revision:pending.expected_revision,payload_hash:pendingPayloadHash(pending.case_id,trimmed),attempt_count:Number.isSafeInteger(attemptCount)&&attemptCount>=1?attemptCount:1,message_len:trimmed.length,message:trimmed,created_at:new Date(this.now()).toISOString()};
+  try{store.setItem(PENDING_RECOVERY_PREFIX+pending.case_id,JSON.stringify(receipt));}catch{/* storage best-effort */}
+ }
+ loadPendingReceipt(caseId){
+  const store=this.recoveryStore();
+  if(!store||!text(caseId))return null;
+  let raw=null;try{raw=store.getItem(PENDING_RECOVERY_PREFIX+caseId);}catch{return null;}
+  if(typeof raw!=='string'||!raw)return null;
+  let rec=null;try{rec=JSON.parse(raw);}catch{this.clearPendingReceipt(caseId);return null;}
+  if(!rec||rec.v!==1||rec.case_id!==caseId||!text(rec.request_id)||!text(rec.expected_revision)||!text(rec.payload_hash,128)||!Number.isSafeInteger(rec.attempt_count)||rec.attempt_count<1||!Number.isSafeInteger(rec.message_len)||rec.message_len<1||rec.message_len>8000||!date(rec.created_at)){this.clearPendingReceipt(caseId);return null;}
+  if(Math.abs(this.now()-Date.parse(rec.created_at))>PENDING_RECOVERY_TTL_MS){this.clearPendingReceipt(caseId);return null;}
+  if(rec.message!==undefined){
+   if(typeof rec.message!=='string'||rec.message.length>8000||pendingPayloadHash(caseId,rec.message.trim())!==rec.payload_hash){this.clearPendingReceipt(caseId);return null;}
+  }
+  return rec;
+ }
+ clearPendingReceipt(caseId,expectedRequestId=null){
+  const store=this.recoveryStore();
+  if(!store||!text(caseId))return;
+  const key=PENDING_RECOVERY_PREFIX+caseId;
+  try{
+   if(expectedRequestId){
+    const raw=store.getItem(key);
+    if(typeof raw==='string'&&raw){
+     const rec=JSON.parse(raw);
+     if(rec&&rec.request_id&&rec.request_id!==expectedRequestId)return;
+    }
+   }
+   store.removeItem(key);
+  }catch{/* storage best-effort */}
+ }
+ reconcileStoredPending(caseId){
+  const receipt=this.loadPendingReceipt(caseId);
+  if(!receipt)return;
+  const reqId=receipt.request_id;
+  const alreadyVisible=this.cancelledRequests.has(reqId)
+   ||this.model?.jobs.some(j=>j.request_id===reqId)
+   ||this.model?.messages.some(m=>m.request_id===reqId)
+   ||this.fastTurns.some(t=>t.request_id===reqId);
+  if(alreadyVisible){this.clearPendingReceipt(caseId,reqId);return;}
+  if(!this.pending){
+   this.pending={case_id:receipt.case_id,expected_revision:receipt.expected_revision,request_id:reqId,message:typeof receipt.message==='string'?receipt.message:''};
+   this.pendingPayloadHash=receipt.payload_hash;
+   if(receipt.attempt_count>this.attemptSeq)this.attemptSeq=receipt.attempt_count;
+   this.status='unconfirmed';
+  }
+ }
+ async retryPending(){
+  if(!this.pending||this.status!=='unconfirmed'||!text(this.pending.message,8000))return false;
+  return this.send(this.pending.message);
+ }
  nextAttemptId(requestId){
   const attemptId=requestId+':att-'+(++this.attemptSeq);
   this.lastAttemptId=attemptId;
@@ -250,7 +351,7 @@ export class Conversation {
   this.clearNoticeForRequest(request_id);
   if(this.diagnostic&&!this.diagnosticRequestId)this.diagnostic=null;
   if(this.fastNotice&&!this.fastNoticeRequestId)this.fastNotice='';
-  if(matchesPending)this.pending=null;
+  if(matchesPending){this.clearPendingReceipt(this.selection.case_id,request_id);this.pending=null;this.pendingPayloadHash=null;}
   if(matchesAccepted)this.accepted=null;
   if(persisted){
    this.fastTurns=this.fastTurns.filter(t=>t.request_id!==request_id);
@@ -279,25 +380,28 @@ export class Conversation {
    if(op.state==='cancelled'){
     this.cancelledRequests.add(op.request_id);
     this.fastTurns=this.fastTurns.filter(t=>t.request_id!==op.request_id);
-    if(this.pending?.request_id===op.request_id)this.pending=null;
+    if(this.pending?.request_id===op.request_id){this.pending=null;this.pendingPayloadHash=null;}
+    this.clearPendingReceipt(caseId,op.request_id);
     continue;
    }
    if(this.cancelledRequests.has(op.request_id))continue;
    if(persistedAssistants.has(op.request_id)){
     this.clearNoticeForRequest(op.request_id);
+    this.clearPendingReceipt(caseId,op.request_id);
     this.fastTurns=this.fastTurns.filter(t=>t.request_id!==op.request_id);
     continue;
    }
    const existing=this.fastTurns.find(t=>t.request_id===op.request_id);
    if(['outbox_enqueued','confirmed','completed'].includes(op.state)&&typeof op.result?.reply==='string'&&op.result.reply){
     this.clearNoticeForRequest(op.request_id);
-    if(this.pending?.request_id===op.request_id)this.pending=null;
+    if(this.pending?.request_id===op.request_id){this.pending=null;this.pendingPayloadHash=null;}
+    this.clearPendingReceipt(caseId,op.request_id);
     if(existing){
      existing.reply=op.result.reply;existing.phase='done';existing.saved=op.state==='confirmed';existing.finished=this.now();
     }else{
      this.fastTurns.push({id:op.request_id,request_id:op.request_id,message:op.message||'',reply:op.result.reply,phase:'done',saved:op.state==='confirmed',meta:op.result,created_at:op.created_at||new Date(this.now()).toISOString(),finished:this.now()});
     }
-   }else if(op.state==='in_progress'||op.state==='generated_pending_persist'){
+   }else if(op.state==='in_progress'||op.state==='generated_pending_persist'||op.state==='committing'){
     if(!existing){
      this.fastTurns.push({id:op.request_id,request_id:op.request_id,message:op.message||'',reply:op.result?.reply||'',phase:'thinking',saved:false,meta:op.result||null,created_at:op.created_at||new Date(this.now()).toISOString(),finished:0});
     }
@@ -311,7 +415,8 @@ export class Conversation {
   this.cancelledRequests.add(target);
   if(this.activeRequestId===target){this.fastAbort?.abort();this.fastAbort=null;this.activeRequestId=null;}
   this.fastTurns=this.fastTurns.filter(t=>t.request_id!==target);
-  if(this.pending?.request_id===target)this.pending=null;
+  if(this.pending?.request_id===target){this.pending=null;this.pendingPayloadHash=null;}
+  if(this.selection?.case_id)this.clearPendingReceipt(this.selection.case_id,target);
   if(this.accepted?.request_id===target)this.accepted=null;
   if(this.fallbackRequestId===target)this.fallbackRequestId=null;
   this.setFastNotice(FAST_NOTICES.request_cancelled,target);
@@ -384,7 +489,7 @@ export class Conversation {
   if(!transport||typeof transport[method]!=='function')throw Error('unavailable');
   let timer;try{return await Promise.race([transport[method](structuredClone(payload)),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('timeout')),this.timeout);})]);}finally{clearTimeout(timer);}
  }
- close(){this.epoch++;this.releaseSessionPin();this.fastAbort?.abort();this.fastAbort=null;this.activeRequestId=null;this.fallbackRequestId=null;this.fastTurns=[];this.fastNotice='';this.fastNoticeRequestId=null;this.fastNoticesByRequest.clear();this.diagnosticRequestId=null;this.fastClientRef=null;this.requestedCaseId=null;this.selection=null;this.model=null;this.pending=null;this.accepted=null;this.diagnostic=null;this.stale=false;this.paginatedMode=false;this.pageLimit=null;this.status='disconnected';this.busy=false;this.emit();}
+ close(){this.epoch++;this.releaseSessionPin();this.fastAbort?.abort();this.fastAbort=null;this.activeRequestId=null;this.fallbackRequestId=null;this.fastTurns=[];this.fastNotice='';this.fastNoticeRequestId=null;this.fastNoticesByRequest.clear();this.diagnosticRequestId=null;this.fastClientRef=null;this.requestedCaseId=null;this.selection=null;this.model=null;this.pending=null;this.pendingPayloadHash=null;this.accepted=null;this.diagnostic=null;this.stale=false;this.paginatedMode=false;this.pageLimit=null;this.status='disconnected';this.busy=false;this.emit();}
  async readHistoryPage(caseId,{cursor=null,limit=null}={}){
   const payload={case_id:caseId,...(cursor!==null?{cursor}:{}),...(limit!==null?{limit}:{})};
   return validateConversation(checked(await this.call('read',payload)),caseId);
@@ -422,8 +527,9 @@ export class Conversation {
    if(savedRecovery)this.applyRecoveryState(savedRecovery);
    await this.syncServerOperations(selection.case_id,epoch);
    if(epoch!==this.epoch)return false;
+   this.reconcileStoredPending(selection.case_id);
    if(selection.can_enqueue&&selection.agent_ready)void this.fastClient()?.warm(selection.case_id);return true;
-  }catch(error){if(epoch===this.epoch){this.releaseSessionPin();this.selection=null;this.model=null;if(!transientCodes.has(diagnosticCode(error)))this.forgetProfile();this.diagnostic={step,code:diagnosticCode(error)};this.status='unavailable';}return false;}
+  }catch(error){if(epoch===this.epoch){const code=diagnosticCode(error);if(['unauthorized','session_changed','case_changed'].includes(code)&&this.requestedCaseId)this.clearPendingReceipt(this.requestedCaseId);this.releaseSessionPin();this.selection=null;this.model=null;if(!transientCodes.has(code))this.forgetProfile();this.diagnostic={step,code};this.status='unavailable';}return false;}
   finally{if(epoch===this.epoch){this.busy=false;this.emit();}}
  }
  async loadMore({limit=DEFAULT_HISTORY_PAGE_LIMIT}={}){
@@ -434,16 +540,21 @@ export class Conversation {
    const nextModel=await this.readHistoryPage(this.selection.case_id,{cursor,limit});
    if(epoch!==this.epoch)return false;
    if(nextModel.pagination.has_more&&nextModel.pagination.next_cursor===cursor)throw Error('invalid_cursor');
+   const messages=mergeConversationPages(this.model.messages,nextModel.messages);
+   const jobs=mergeJobPages(this.model.jobs,nextModel.jobs);
+   const events=mergeConversationPages(this.model.events,nextModel.events);
+   if(messages.length>MAX_ASSEMBLED_HISTORY_ITEMS||jobs.length>MAX_ASSEMBLED_HISTORY_ITEMS||events.length>MAX_ASSEMBLED_HISTORY_ITEMS)throw Error('response_limit');
    this.model={
     ...this.model,
     revision:nextModel.revision,
     updated_at:nextModel.updated_at||this.model.updated_at,
-    messages:mergeConversationPages(this.model.messages,nextModel.messages),
-    jobs:mergeConversationPages(this.model.jobs,nextModel.jobs),
-    events:mergeConversationPages(this.model.events,nextModel.events),
-    processing:this.model.processing||nextModel.processing,
+    messages,
+    jobs,
+    events,
+    processing:jobs.some(j=>active.has(j.status))||nextModel.pagination?.processing===true,
     pagination:nextModel.pagination
    };
+   if(this.pending&&(jobs.some(j=>j.request_id===this.pending.request_id)||messages.some(m=>m.request_id===this.pending.request_id))){this.clearPendingReceipt(this.selection.case_id,this.pending.request_id);this.clearNoticeForRequest(this.pending.request_id);this.pending=null;this.pendingPayloadHash=null;this.status=this.idleStatus;}
    this.reconcileFast();
    return true;
   }catch(error){
@@ -473,10 +584,11 @@ export class Conversation {
    if(epoch!==this.epoch)return false;
    this.selection=selection;this.setProfile(selection.avatar);this.diagnostic=null;this.diagnosticRequestId=null;this.stale=false;
    this.model=model;this.reconcileFast();
-   if(this.pending&&(model.jobs.some(j=>j.request_id===this.pending.request_id)||model.messages.some(m=>m.request_id===this.pending.request_id))){this.clearNoticeForRequest(this.pending.request_id);this.pending=null;}
+   if(this.pending&&(model.jobs.some(j=>j.request_id===this.pending.request_id)||model.messages.some(m=>m.request_id===this.pending.request_id))){this.clearPendingReceipt(this.selection.case_id,this.pending.request_id);this.clearNoticeForRequest(this.pending.request_id);this.pending=null;this.pendingPayloadHash=null;}
    if(this.accepted&&(model.messages.some(m=>m.job_id===this.accepted.job_id||(this.accepted.request_id&&m.request_id===this.accepted.request_id&&m.role==='assistant')))){if(this.accepted.request_id)this.clearNoticeForRequest(this.accepted.request_id);this.accepted=null;}
    await this.syncServerOperations(this.selection.case_id,epoch);
    if(epoch!==this.epoch)return false;
+   this.reconcileStoredPending(this.selection.case_id);
    this.status=this.pending?'unconfirmed':this.accepted||model.processing?'processing':'ready';return true;
   }catch(error){if(epoch===this.epoch){
    const code=diagnosticCode(error);
@@ -484,7 +596,8 @@ export class Conversation {
     // This is the last authorized view, not permission to send while offline.
     this.stale=true;this.status='reconnecting';
    }else{
-    this.releaseSessionPin();this.model=null;this.forgetProfile();this.selection=null;this.pending=null;this.accepted=null;this.stale=false;this.status='unavailable';
+    if(this.selection?.case_id)this.clearPendingReceipt(this.selection.case_id);
+    this.releaseSessionPin();this.model=null;this.forgetProfile();this.selection=null;this.pending=null;this.pendingPayloadHash=null;this.accepted=null;this.stale=false;this.status='unavailable';
    }
    this.diagnostic={step:'actualización',code};
   }return false;}
@@ -543,32 +656,39 @@ export class Conversation {
    const requestId=text(logicalRequestId)?logicalRequestId:this.uuid();
    if(this.cancelledRequests.has(requestId))return false;
    this.pending={case_id:this.selection.case_id,expected_revision:this.model.revision,request_id:requestId,message:message.trim()};
+   this.pendingPayloadHash=pendingPayloadHash(this.selection.case_id,this.pending.message);
+  }else if(!this.pending.message){
+   if(typeof message!=='string'||!message.trim()||message.length>8000)return false;
+   if(this.pendingPayloadHash&&pendingPayloadHash(this.selection.case_id,message.trim())!==this.pendingPayloadHash)return false;
+   this.pending.message=message.trim();
   }
-  if(this.cancelledRequests.has(this.pending.request_id)){this.pending=null;this.status=this.idleStatus;this.emit();return false;}
-  // R2-03: Propagate distinct technical attempt_id on enqueue while keeping logical request_id identical.
+  if(this.cancelledRequests.has(this.pending.request_id)){this.clearPendingReceipt(this.selection.case_id,this.pending.request_id);this.pending=null;this.pendingPayloadHash=null;this.status=this.idleStatus;this.emit();return false;}
+  // R2-03 + R3-03: Persist minimal unconfirmed recovery receipt BEFORE slow enqueue so a reload
+  // before the job appears in read() reuses the exact same request_id with an incremented attempt_id.
   const attemptId=this.nextAttemptId(this.pending.request_id);
+  this.savePendingReceipt(this.pending,this.attemptSeq);
   const enqueuePayload={...this.pending,attempt_id:attemptId};
-  const epoch=this.epoch,currentReqId=this.pending.request_id;this.activeRequestId=currentReqId;this.busy=true;this.status='sending';this.emit();
+  const epoch=this.epoch,currentReqId=this.pending.request_id,currentCaseId=this.pending.case_id;this.activeRequestId=currentReqId;this.busy=true;this.status='sending';this.emit();
   let confirmed=false;
   try{
    const ack=await this.call('enqueue',enqueuePayload);
    if(ack?.ok===false&&['unauthorized','session_changed'].includes(ack.error))throw Error(ack.error);
    if(epoch!==this.epoch||this.cancelledRequests.has(currentReqId))return false;
-   if(ack?.ok===false&&['stale_revision','case_busy','request_id_reused','request_id_payload_mismatch','request_cancelled'].includes(ack.error)){this.pending=null;this.status='conflict';this.diagnostic={step:'envío',code:ack.error};this.diagnosticRequestId=currentReqId;return false;}
+   if(ack?.ok===false&&['stale_revision','case_busy','request_id_reused','request_id_payload_mismatch','request_cancelled'].includes(ack.error)){this.clearPendingReceipt(currentCaseId,currentReqId);this.pending=null;this.pendingPayloadHash=null;this.status='conflict';this.diagnostic={step:'envío',code:ack.error};this.diagnosticRequestId=currentReqId;return false;}
    // R2-03: Shared authority may report that fast lane already completed this exact request_id -> 0 duplicate job!
    if(ack?.ok===true&&ack.case_id===this.pending.case_id&&ack.request_id===this.pending.request_id&&ack.state==='completed'&&ack.deduplicated===true){
     const msgText=this.pending.message;
-    this.pending=null;this.clearNoticeForRequest(currentReqId);
+    this.clearPendingReceipt(currentCaseId,currentReqId);this.pending=null;this.pendingPayloadHash=null;this.clearNoticeForRequest(currentReqId);
     if(typeof ack.reply==='string'&&ack.reply.trim()&&!this.model?.messages.some(m=>m.role==='assistant'&&m.request_id===currentReqId)){
      this.fastTurns.push({id:currentReqId,request_id:currentReqId,attempt_id:attemptId,message:msgText,reply:ack.reply,phase:'done',saved:true,meta:{source:'deduplicated'},created_at:new Date(this.now()).toISOString(),finished:this.now()});
     }
     this.status=this.idleStatus;confirmed=true;
    }else{
     if(ack?.ok!==true||ack.case_id!==this.pending.case_id||ack.request_id!==this.pending.request_id||ack.source_revision!==this.pending.expected_revision||!text(ack.job_id)||ack.state!=='queued')throw Error('unconfirmed');
-    this.accepted={job_id:ack.job_id,request_id:this.pending.request_id,message:this.pending.message};this.pending=null;this.clearNoticeForRequest(currentReqId);this.status='processing';confirmed=true;
+    this.accepted={job_id:ack.job_id,request_id:this.pending.request_id,message:this.pending.message};this.clearPendingReceipt(currentCaseId,currentReqId);this.pending=null;this.pendingPayloadHash=null;this.clearNoticeForRequest(currentReqId);this.status='processing';confirmed=true;
    }
   }catch(error){if(epoch===this.epoch&&!this.cancelledRequests.has(currentReqId)){
-   if(['unauthorized','session_changed'].includes(error?.message)){this.releaseSessionPin();this.forgetProfile();this.selection=null;this.model=null;this.pending=null;this.accepted=null;this.diagnostic={step:'envío',code:error.message};this.status='unavailable';}
+   if(['unauthorized','session_changed'].includes(error?.message)){this.clearPendingReceipt(currentCaseId);this.releaseSessionPin();this.forgetProfile();this.selection=null;this.model=null;this.pending=null;this.pendingPayloadHash=null;this.accepted=null;this.diagnostic={step:'envío',code:error.message};this.status='unavailable';}
    else this.status='unconfirmed';
   }}
   finally{if(this.activeRequestId===currentReqId)this.activeRequestId=null;if(epoch===this.epoch){this.busy=false;this.emit();}}

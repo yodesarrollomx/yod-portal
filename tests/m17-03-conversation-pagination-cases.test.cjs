@@ -924,3 +924,228 @@ test('R2-06B (V10): renewing expired active sessions under pressure for 7, 12 an
   assert.equal(pool.stats().evictions, 1);
   pool.forget();
 });
+
+// ============================================================================
+// M17-03 R3 · Bloqueantes R3-03 y R3-04 (pruebas O2-05 y O2-06)
+// ============================================================================
+
+test('O2-05 (R3-03): slow-only reload while unconfirmed (before appearing in read) reuses exact request_id via default sessionStorage with incremented attempt_id -> 1 job; two legitimate identical messages still create 2 distinct jobs', async () => {
+  const {Conversation} = await import('../despacho3d/conversation.mjs');
+
+  // Install standard Web Storage mock on globalThis.sessionStorage (simulating real browser tab reload, 0 manual handoff!)
+  const backing = new Map();
+  const prevSessionStorage = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+  Object.defineProperty(globalThis, 'sessionStorage', {
+    configurable: true,
+    value: {
+      getItem: k => (backing.has(k) ? backing.get(k) : null),
+      setItem: (k, v) => { backing.set(String(k), String(v)); },
+      removeItem: k => { backing.delete(String(k)); }
+    }
+  });
+
+  try {
+    const caseId = 'caso-o2-05-slow';
+    const state = makeSnapshot(caseId);
+    const receipts = new Map();
+    const enqueueCalls = [];
+    const delayedAcceptQueue = [];
+    let delayFirst = true;
+
+    function commitToPortero(p) {
+      if (receipts.has(p.request_id)) {
+        const existing = receipts.get(p.request_id);
+        existing.attempt_ids.push(p.attempt_id);
+        return {...existing, deduplicated: true};
+      }
+      const ack = {
+        ok: true,
+        state: 'queued',
+        case_id: p.case_id,
+        request_id: p.request_id,
+        job_id: 'job-slow-' + (receipts.size + 1),
+        source_revision: p.expected_revision,
+        attempt_ids: [p.attempt_id]
+      };
+      receipts.set(p.request_id, ack);
+      state.jobs.push({case_id: p.case_id, job_id: ack.job_id, enqueue_request_id: p.request_id, status: 'queued'});
+      state.conversation.push({
+        case_id: p.case_id,
+        message_id: 'msg-u-' + state.conversation.length,
+        job_id: ack.job_id,
+        request_id: p.request_id,
+        role: 'user',
+        created_at: state.state.updated_at,
+        body_json: JSON.stringify({message: p.message, request_id: p.request_id})
+      });
+      return ack;
+    }
+
+    // Slow-only transport (NO mintFastSession, fast: null, NO /fast/operations!)
+    const transport = {
+      resolveCurrent: async () => ({...CURRENT, case_id: caseId}),
+      read: async () => structuredClone(state),
+      enqueue: async p => {
+        enqueueCalls.push(structuredClone(p));
+        if (delayFirst) {
+          delayFirst = false;
+          // Delayed acceptance: request is still in flight to Portero, NOT yet visible in read(), and client times out!
+          delayedAcceptQueue.push(() => commitToPortero(structuredClone(p)));
+          throw Error('timeout');
+        }
+        return commitToPortero(structuredClone(p));
+      }
+    };
+
+    let seq = 0;
+    const conv1 = new Conversation({transport, fast: null, uuid: () => 'r09-id-' + (++seq)});
+    assert.equal(await conv1.open(), true);
+    assert.equal(conv1.fastClient(), null, 'strictly slow-only mode');
+    assert.equal(await conv1.send('Autoriza la orden de compra #42'), false);
+    assert.equal(conv1.status, 'unconfirmed');
+    assert.equal(conv1.pending.request_id, 'r09-id-1');
+    assert.equal(state.jobs.length, 0, 'not yet visible in read() before reload');
+
+    // Verify minimal receipt in sessionStorage contains NO secrets/tokens/history
+    const storedRaw = backing.get('yod:despacho:pending:v1:' + caseId);
+    assert.ok(storedRaw, 'minimal unconfirmed receipt stored in sessionStorage');
+    const stored = JSON.parse(storedRaw);
+    assert.equal(stored.request_id, 'r09-id-1');
+    assert.equal(stored.case_id, caseId);
+    assert.equal(stored.attempt_count, 1);
+    assert.match(stored.payload_hash, /^[a-f0-9]{64}$/);
+    assert.equal(storedRaw.includes('Bearer'), false);
+    assert.equal(storedRaw.includes('endpoint'), false);
+
+    // REAL BROWSER RELOAD: close conv1 and instantiate a brand-new Conversation WITHOUT any manual recovery handoff!
+    conv1.close();
+    const conv2 = new Conversation({transport, fast: null, uuid: () => 'r09-id-' + (++seq)});
+    assert.equal(await conv2.open(), true);
+    assert.equal(conv2.status, 'unconfirmed', 'reloaded Conversation restores unconfirmed status before read() shows job');
+    assert.equal(conv2.pending?.request_id, 'r09-id-1', 'exact original request_id restored automatically');
+    assert.equal(conv2.canSend, true, 'explicit retry is allowed');
+
+    // Explicit retry via retryPending() -> MUST reuse r09-id-1 with incremented attempt_id (NEVER r09-id-2)!
+    assert.equal(await conv2.retryPending(), true);
+    assert.equal(seq, 1, 'r09-id-2 was NEVER minted on retry after reload');
+    assert.equal(enqueueCalls.length, 2);
+    assert.equal(enqueueCalls[0].request_id, 'r09-id-1');
+    assert.equal(enqueueCalls[1].request_id, 'r09-id-1');
+    assert.equal(enqueueCalls[0].attempt_id, 'r09-id-1:att-1');
+    assert.equal(enqueueCalls[1].attempt_id, 'r09-id-1:att-2');
+
+    // Now the original delayed acceptance finally arrives at Portero!
+    for (const deliver of delayedAcceptQueue) deliver();
+    assert.equal(state.jobs.length, 1, 'EXACTLY 1 job in Portero after reload retry + late original acceptance');
+    assert.equal(state.jobs[0].enqueue_request_id, 'r09-id-1');
+    assert.equal(backing.has('yod:despacho:pending:v1:' + caseId), false, 'receipt cleared immediately upon confirmation');
+
+    // Complete job #1 so case is ready again
+    state.jobs[0].status = 'completed';
+    state.conversation.push({
+      case_id: caseId, message_id: 'msg-a-1', job_id: state.jobs[0].job_id, request_id: 'r09-id-1',
+      role: 'assistant', created_at: state.state.updated_at, body_json: JSON.stringify({reply: 'Orden #42 autorizada.', request_id: 'r09-id-1'})
+    });
+    assert.equal(await conv2.refresh(), true);
+    assert.equal(conv2.status, 'ready');
+
+    // Negative check: TWO legitimate identical-text messages (second after first completes) MUST create 2 distinct request_ids & 2 jobs!
+    assert.equal(await conv2.send('Autoriza la orden de compra #42'), true);
+    assert.equal(seq, 2, 'new legitimate identical-text message mints fresh request_id');
+    assert.equal(enqueueCalls[2].request_id, 'r09-id-2');
+    assert.equal(state.jobs.length, 2, '2 legitimate identical-text turns create 2 distinct jobs');
+    assert.deepEqual(state.jobs.map(j => j.enqueue_request_id), ['r09-id-1', 'r09-id-2']);
+    conv2.close();
+  } finally {
+    if (prevSessionStorage) Object.defineProperty(globalThis, 'sessionStorage', prevSessionStorage);
+    else delete globalThis.sessionStorage;
+  }
+});
+
+test('O2-06 (R3-04) Portal: correlated 1,001 jobs (~8.4 MB) and 1,320 jobs (~11 MB) pass open(), refresh(), reload and loadAllPages() with 0 losses, 0 duplicates, status ready and exact processing', async () => {
+  const {Conversation, paginateHistory} = await import('../despacho3d/conversation.mjs');
+
+  for (const jobCount of [1001, 1320]) {
+    const caseId = 'caso-o2-06-' + jobCount;
+    const payload = 'P'.repeat(3900);
+    const allMessages = [];
+    const allJobs = [];
+    const allEvents = [];
+    for (let i = 0; i < jobCount; i++) {
+      const jobId = `job-${i}`;
+      const reqId = `req-${i}`;
+      allJobs.push({case_id: caseId, job_id: jobId, enqueue_request_id: reqId, status: 'completed'});
+      allMessages.push(
+        {case_id: caseId, message_id: `u-${i}`, job_id: jobId, request_id: reqId, role: 'user', created_at: '2026-12-18T00:00:00Z', body_json: JSON.stringify({message: `[u-${i}] ${payload}`, request_id: reqId})},
+        {case_id: caseId, message_id: `a-${i}`, job_id: jobId, request_id: reqId, role: 'assistant', created_at: '2026-12-18T00:00:00Z', body_json: JSON.stringify({reply: `[a-${i}] ${payload}`, request_id: reqId})}
+      );
+      allEvents.push({case_id: caseId, event_id: `ev-${i}`, job_id: jobId, request_id: reqId, kind: 'completed', created_at: '2026-12-18T00:00:00Z'});
+    }
+    const jobsById = new Map(allJobs.map(j => [j.job_id, j]));
+    const eventsByJobId = new Map(allEvents.map(e => [e.job_id, e]));
+
+    const transport = {
+      resolveCurrent: async () => ({...CURRENT, case_id: caseId}),
+      read: async p => {
+        if (!p.limit && !p.cursor) return {ok: false, error: 'response_limit'};
+        const page = paginateHistory(allMessages, {cursor: p.cursor || null, limit: p.limit || 50, maxBytes: 256 * 1024});
+        const pageJobs = [];
+        const seenJ = new Set();
+        const pageEvents = [];
+        for (const m of page.items) {
+          const j = jobsById.get(m.job_id);
+          if (j && !seenJ.has(j.job_id)) {
+            seenJ.add(j.job_id);
+            pageJobs.push(j);
+            const ev = eventsByJobId.get(j.job_id);
+            if (ev) pageEvents.push(ev);
+          }
+        }
+        const activeJobs = allJobs.filter(j => ['queued', 'running', 'claimed'].includes(j.status));
+        for (const aj of activeJobs) { if (!seenJ.has(aj.job_id)) { seenJ.add(aj.job_id); pageJobs.push(aj); } }
+        return makeSnapshot(caseId, {
+          conversation: page.items,
+          jobs: pageJobs,
+          events: pageEvents,
+          pagination: {...page.pagination, total_jobs: allJobs.length, total_events: allEvents.length, active_jobs_count: activeJobs.length, processing: activeJobs.length > 0}
+        });
+      }
+    };
+
+    // 1. open() + full traversal
+    const conv = new Conversation({transport});
+    assert.equal(await conv.open(), true, `open() recovers ${jobCount} jobs without invalid_snapshot`);
+    assert.equal(conv.status, 'ready');
+    assert.equal(conv.model.processing, false);
+    assert.equal(await conv.loadAllPages({limit: 100}), true);
+    assert.equal(conv.model.jobs.length, jobCount, `exact ${jobCount} jobs assembled`);
+    assert.equal(conv.model.messages.length, jobCount * 2, `exact ${jobCount * 2} messages assembled`);
+    assert.equal(conv.model.events.length, jobCount, `exact ${jobCount} events assembled`);
+    assert.equal(new Set(conv.model.jobs.map(j => j.id)).size, jobCount, '0 duplicate jobs');
+    assert.equal(new Set(conv.model.messages.map(m => m.id)).size, jobCount * 2, '0 duplicate messages');
+    assert.equal(new Set(conv.model.events.map(e => e.id)).size, jobCount, '0 duplicate events');
+    assert.equal(conv.model.messages.at(-1).request_id, `req-${jobCount - 1}`);
+
+    // 2. refresh() + full traversal (with an active job appearing -> exact processing === true!)
+    allJobs[jobCount - 1].status = 'running';
+    assert.equal(await conv.refresh(), true, `refresh() works at ${jobCount} jobs`);
+    assert.equal(conv.status, 'processing');
+    assert.equal(conv.model.processing, true);
+    assert.equal(await conv.loadAllPages({limit: 100}), true);
+    assert.equal(conv.model.jobs.length, jobCount);
+    assert.equal(conv.model.processing, true);
+    conv.close();
+
+    // 3. Reload (new Conversation().open()) after job finishes -> status === 'ready', 0 losses, 0 duplicates
+    allJobs[jobCount - 1].status = 'completed';
+    const reloaded = new Conversation({transport});
+    assert.equal(await reloaded.open(), true);
+    assert.equal(reloaded.status, 'ready');
+    assert.equal(await reloaded.loadAllPages({limit: 100}), true);
+    assert.equal(reloaded.model.jobs.length, jobCount);
+    assert.equal(reloaded.model.messages.length, jobCount * 2);
+    assert.equal(reloaded.model.events.length, jobCount);
+    assert.equal(reloaded.model.processing, false);
+    reloaded.close();
+  }
+});

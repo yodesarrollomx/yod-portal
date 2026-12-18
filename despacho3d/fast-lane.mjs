@@ -9,7 +9,7 @@ export class FastLaneError extends Error {
 }
 const KNOWN = new Set(['unauthorized', 'unavailable', 'busy', 'rate_limited', 'model_failed', 'auth_unavailable', 'provider_busy',
   'model_unavailable', 'context_unavailable', 'invalid_request', 'cancelled', 'fast_lane_unavailable',
-  'request_id_payload_mismatch', 'request_id_reused', 'request_cancelled', 'invalid_cursor', 'storage_unavailable']);
+  'request_id_payload_mismatch', 'request_id_reused', 'request_cancelled', 'already_committed', 'already_completed', 'invalid_cursor', 'storage_unavailable']);
 const known = code => (KNOWN.has(code) ? code : 'unavailable');
 
 export function validateFastSession(value, caseId, now = Date.now()) {
