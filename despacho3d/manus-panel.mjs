@@ -104,7 +104,7 @@ export function mountManus({sidebar,anchor,selection,current,mint,doc=document,c
    rate.textContent=t.credits===null?'':'≈ US$'+usd(t.credits)+' al precio de lista Pro';
    viewer.hidden=!t.url;if(t.url)viewer.href=t.url;else viewer.removeAttribute('href');
    timeline.replaceChildren();
-   for(const item of t.activity.slice(0,4).sort((a,b)=>b.at-a.at)){
+   for(const item of [...t.activity].sort((a,b)=>b.at-a.at).slice(0,4)){
     const line=create(timeline,'li');create(line,'time','',when(item.at));create(line,'span','',item.text);
    }
    timeline.hidden=!timeline.childElementCount;

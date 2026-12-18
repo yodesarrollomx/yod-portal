@@ -49,6 +49,13 @@ test('only the active authorized classic case, explicit opening and no project t
  f.setCurrent(null);assert.equal(f.details.hidden,true);
  assert.equal(f.one('manus-answer').textContent,'');assert.equal(f.one('a').href,undefined);
 });
+test('the monitor keeps the four latest actions ordered by time',async()=>{
+ const result=state('running');
+ result.task.activity=[1,2,4,3,6,5].map(at=>({at,text:'Paso '+at}));
+ const f=await mount(()=>result);
+ await f.toggle(true);
+ assert.deepEqual(f.one('manus-feed').children.map(row=>row.children[1].textContent),['Paso 6','Paso 5','Paso 4','Paso 3']);
+});
 test('confirm exactly one start, schedule reads, confirm stop separately',async()=>{
  const f=await mount(b=>state(b.action==='start'?'running':'stopped'));
  await f.toggle(true);const draft=f.one('textarea');draft.value='Lee el encabezado público';draft.oninput();
