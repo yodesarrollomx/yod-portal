@@ -1,7 +1,7 @@
 {
-  "model_revision": "2026-12-17.despacho-manus.1",
-  "proposal_id": "CHG-DESPACHO-MANUS-20261217",
-  "summary": "Desde el puesto clásico habilitado, mostrar encargos públicos de lectura en una computadora remota. Un formulario propio confirma el gasto antes de iniciar. La vista presenta actividad, créditos, respuesta, detención y acceso al visor privado de Manus. No modifica el flujo de voz, la matriz de permisos ni los demás tableros.",
+  "model_revision": "2026-12-17.despacho-manus.2",
+  "proposal_id": "CHG-DESPACHO-MANUS-RETORNO-20261217",
+  "summary": "Recuperar la vista de lectura de Manus al volver del visor privado después de una caducidad en segundo plano. Solo en el mismo puesto, con autorización nueva del catálogo y del residente de la misma sesión. Se conserva la limpieza de datos al caducar.",
   "components": [
     "SYS-YOD-OS",
     "SYS-DESPACHO",
@@ -23,7 +23,7 @@
     "node verify-portal.cjs",
     "node verify-accesos.cjs",
     "node verify-obra-app.cjs",
-    "Pruebas sintéticas de sesión, aislamiento, confirmación, estados inciertos y control del gasto."
+    "Pruebas sintéticas de regreso, caducidad, purga, cambio de caso, revocación y ausencia de escrituras."
   ],
-  "rollback": "Revertir el PR del portal para retirar la interfaz. No reenviar encargos en curso ni alterar los registros de tareas de la nube."
+  "rollback": "Revertir este PR para volver a la reconexión manual. Se conservan permisos, duración de la autorización y registros de la nube."
 }
