@@ -353,7 +353,8 @@ test('formatAutoPppKpi y YodMarketing.summarize reflejan estado real de auto_ppp
 });
 
 test('Sala recupera una aprobación sin acuse sólo con la misma decisión y sin repetir el POST', async t => {
-  for (const mode of ['completa','parcial','distinta','otra fecha','otra pieza','sin sesión','reintento manual','acuse normal']) {
+  for (const mode of ['completa','parcial','distinta','otra fecha','otra pieza','sin sesión','reintento manual','acuse normal',
+      'relevo cerrado','relevo parcial','relevo heredado','relevo sin marca','relevo sobrante']) {
     await t.test(mode, async () => {
       const fecha = _internals.todayIso();
       const propuestas = [{id:'p1',titulo:'Ejemplo',laminas:['1','2','3','4']},
@@ -388,6 +389,13 @@ test('Sala recupera una aprobación sin acuse sólo con la misma decisión y sin
           if (mode==='sin sesión') context.YodEmbudoPila.purge();
           if (mode==='reintento manual' && reads===1) return response(dia);
           const laminas = ['si','si','si','si'];
+          if (mode.startsWith('relevo')) {
+            if (mode==='relevo parcial') laminas.pop();
+            if (mode==='relevo sobrante') laminas.push('si');
+            const entry = mode==='relevo heredado'?{laminas,heredada:'2001-01-01'}:{laminas};
+            return response({...dia,propuestas:propuestas.slice(1),
+              decisiones:{propuestas:mode==='relevo sin marca'?{}:{p1:entry}}});
+          }
           if (mode==='parcial') laminas.pop();
           if (mode==='distinta') laminas[2]='no';
           return response({...dia,fecha:mode==='otra fecha'?'2001-01-01':fecha,
@@ -414,13 +422,13 @@ test('Sala recupera una aprobación sin acuse sólo con la misma decisión y sin
         assert.equal(reads,2);
       }
       assert.equal(posts,1);
-      if (['completa','reintento manual','acuse normal'].includes(mode)) {
+      if (['completa','reintento manual','acuse normal','relevo cerrado'].includes(mode)) {
         assert.equal(storage.size,0);
         assert.match(host.innerHTML,/data-ep-approve="p2"/);
         assert.doesNotMatch(host.innerHTML,/id="epReconciled"/);
         if(mode!=='acuse normal'){
           click({target:{closest:s=>s==='[data-sala-tab],[data-sala-ir]'?{getAttribute:k=>k==='data-sala-tab'?'4':null}:null}});
-          assert.match(host.innerHTML,/Sí · Sí · Sí · Sí/);
+          assert.match(host.innerHTML,/Ejemplo[\s\S]*Sí · Sí · Sí · Sí/);
         }
       } else {
         assert.equal(storage.size,1);

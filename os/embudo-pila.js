@@ -1441,16 +1441,21 @@
     return 'decidir|' + payload.fecha + '|' + marks.join(',');
   }
   function checkDecision(read, item, action) {
-    var piece = Array.isArray(read.propuestas) && read.propuestas.find(function (p) { return p && p.id === item.id; });
+    if (!Array.isArray(read.propuestas) || read.fecha !== todayIso() || read.fecha !== state.fechaSala) return false;
     var map = read.decisiones && read.decisiones.propuestas;
     var entry = map && map[item.id];
-    if (!piece || read.fecha !== todayIso() || read.fecha !== state.fechaSala ||
-        !entry || !isProposalDone(piece, entry)) return false;
-    if (action === 'decidir') return true;
+    if (!entry || entry.heredada) return false;
+    var piece = read.propuestas.find(function (p) { return p && p.id === item.id; });
+    // armarDia_ quita del relevo las piezas cerradas de días previos.
+    // En ese caso cotejar el Libro con la tarjeta que se decidió.
+    if (!piece) {
+      if (!Array.isArray(entry.laminas) || entry.laminas.length !== item.laminas.length) return false;
+      piece = item.isEje ? {tipo:'eje', opciones:item.laminas} : {laminas:item.laminas};
+    }
     var count = item.isEje ? proposalCandidates(piece).length : (piece.laminas || []).length;
     var marks = extractMarks(entry);
-    return count === item.laminas.length && !entry.heredada &&
-      action === 'decidir|' + read.fecha + '|' + marks.slice(0, count).join(',');
+    if (count !== item.laminas.length || marks.length !== count || !isProposalDone(piece, entry)) return false;
+    return action === 'decidir' || action === 'decidir|' + read.fecha + '|' + marks.join(',');
   }
   function reconcileItem(item) {
     if (!item || state.pending || !authState.token || !authState.profileReady || !authState.canOpenMarketing) return;
@@ -1466,6 +1471,7 @@
         if (!checkDecision(read, item, action)) throw new Error('sin_decision');
         var pending = extractPendingProposals(read, state.mediaMap);
         lecturaDia(read);
+        if (!sala.dia.titulos[key]) sala.dia.titulos[key] = textoSala(item.titulo || key);
         estadoDeFuente('dia', true);
         state.usingBackup = false;
         state.porAprobar = pending;

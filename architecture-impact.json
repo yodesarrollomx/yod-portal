@@ -1,7 +1,7 @@
 {
-  "model_revision": "2026-12-18.sala-acuse.1",
-  "proposal_id": "CHG-SALA-ACUSE-20261218",
-  "summary": "Recuperar una decisión editorial si se pierde el acuse. Consultar el día sin caché y actualizar juntos el Libro y la mesa si coinciden fecha, pieza y marcas.",
+  "model_revision": "2026-12-18.sala-acuse.2",
+  "proposal_id": "CHG-SALA-ACUSE-RELEVO-20261218",
+  "summary": "Comprobar en el Libro la decisión del día aunque Sala ya haya sacado del relevo un carrusel de otra fecha. Exigir coincidencia de identificador y marcas completas.",
   "components": [
     "SYS-YOD-OS",
     "SYS-SALA",
@@ -26,7 +26,8 @@
     "node verify-portal.cjs",
     "node verify-accesos.cjs",
     "node verify-obra-app.cjs",
-    "Sala simulada con acuse perdido, lectura fresca, marcas parciales, rechazo, otra fecha y sesión cancelada. Una sola escritura."
+    "Sala simulada con acuse perdido, lectura fresca, marcas parciales, rechazo, otra fecha y sesión cancelada. Una sola escritura.",
+    "Relevo cerrado con tarjeta ausente. Probar coincidencia exacta, marcas incompletas, heredadas, sobrantes y sin registro."
   ],
   "rollback": "Revertir el PR del portal y su versión. Los datos de Sala se conservan."
 }

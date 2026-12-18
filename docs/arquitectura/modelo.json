@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "revision": "2026-12-18.sala-acuse.1",
+  "revision": "2026-12-18.sala-acuse.2",
   "checked_at": "2026-12-18",
   "priorities": [
     "vender_mas",
@@ -17453,6 +17453,45 @@
       "invariants": [
         "Una sola escritura. La comprobación solo lee con la sesión vigente.",
         "No confundir decisiones editoriales con entregas de producción ni publicaciones."
+      ],
+      "rollback": "Revertir el PR del portal y su versión. Los datos de Sala se conservan."
+    },
+    {
+      "id": "CHG-SALA-ACUSE-RELEVO-20261218",
+      "components": [
+        "SYS-YOD-OS",
+        "SYS-SALA",
+        "SYS-MARKETING",
+        "GAS-SALA",
+        "SYS-MERCADO",
+        "SYS-OBRA",
+        "SYS-OBRA-CLIENTE",
+        "SYS-TRACK",
+        "SYS-CONTROL",
+        "GAS-PORTERO",
+        "SYS-DESPACHO",
+        "GAS-CATALOGO",
+        "SYS-POTENCIALES"
+      ],
+      "proposal": "Comprobar en el Libro la decisión del día aunque Sala ya haya sacado del relevo un carrusel de otra fecha. Exigir coincidencia de identificador y marcas completas.",
+      "status": "propuesto",
+      "approval": "Dirección solicitó reparar el bloqueo al aprobar en la Sala.",
+      "tests": [
+        "node scripts/arquitectura.cjs --check",
+        "node scripts/verificar-impacto.cjs --repo yodesarrollomx/yod-portal",
+        "node scripts/versiones.cjs --check",
+        "node --test tests/*.cjs",
+        "node verify-os.cjs",
+        "node verify-portal.cjs",
+        "node verify-accesos.cjs",
+        "node verify-obra-app.cjs",
+        "Sala simulada con acuse perdido, lectura fresca, marcas parciales, rechazo, otra fecha y sesión cancelada. Una sola escritura.",
+        "Relevo cerrado con tarjeta ausente. Probar coincidencia exacta, marcas incompletas, heredadas, sobrantes y sin registro."
+      ],
+      "deployment": "PR del portal. Validar el Embudo en Pages sin generar decisiones de prueba.",
+      "invariants": [
+        "La ausencia de una tarjeta nunca basta para confirmar. Sin reenvíos ni cambios en el servidor.",
+        "Una decisión heredada o de otra fecha no acredita la nueva aprobación."
       ],
       "rollback": "Revertir el PR del portal y su versión. Los datos de Sala se conservan."
     }
