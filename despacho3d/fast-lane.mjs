@@ -9,7 +9,7 @@ export class FastLaneError extends Error {
 }
 const KNOWN = new Set(['unauthorized', 'unavailable', 'busy', 'rate_limited', 'model_failed', 'auth_unavailable', 'provider_busy',
   'model_unavailable', 'context_unavailable', 'invalid_request', 'cancelled', 'fast_lane_unavailable',
-  'request_id_payload_mismatch', 'request_id_reused', 'request_cancelled', 'invalid_cursor']);
+  'request_id_payload_mismatch', 'request_id_reused', 'request_cancelled', 'invalid_cursor', 'storage_unavailable']);
 const known = code => (KNOWN.has(code) ? code : 'unavailable');
 
 export function validateFastSession(value, caseId, now = Date.now()) {
@@ -124,5 +124,18 @@ export function createFastLaneClient({mint, fetchImpl = (...args) => globalThis.
     if (!response.ok) throw new FastLaneError(known(data?.error));
     return data;
   }
-  return {warm, turn, cancel, history, forget};
+  async function operations({case_id, limit = 50} = {}, retried = false) {
+    const current = await ensure(case_id);
+    const qs = Number.isInteger(limit) ? '?limit=' + String(limit) : '';
+    let response;
+    try {
+      response = await fetchImpl(current.endpoint + '/fast/operations' + qs, {method: 'GET', cache: 'no-store', credentials: 'omit',
+        headers: {Authorization: 'Bearer ' + current.token}});
+    } catch { throw new FastLaneError('unavailable'); }
+    if (response.status === 401) { forget(); if (retried) throw new FastLaneError('unauthorized'); return operations({case_id, limit}, true); }
+    let data = null; try { data = await response.json(); } catch { /* keep null */ }
+    if (!response.ok) throw new FastLaneError(known(data?.error));
+    return data;
+  }
+  return {warm, turn, cancel, history, operations, forget};
 }

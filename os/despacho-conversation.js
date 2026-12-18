@@ -25,7 +25,12 @@
     if(Object.prototype.hasOwnProperty.call(p,'cursor')&&p.cursor!==null&&!str(p.cursor,256))return;
     if(Object.prototype.hasOwnProperty.call(p,'limit')&&(!Number.isSafeInteger(p.limit)||p.limit<1||p.limit>200))return;
    }
-   if(m.method==='enqueue'&&(!keys(p,['case_id','expected_revision','request_id','message'])||!str(p.case_id,256)||!str(p.expected_revision,256)||!str(p.request_id,256)||!str(p.message,8000)))return;
+   if(m.method==='enqueue'){
+    if(!p||typeof p!=='object'||Array.isArray(p)||!str(p.case_id,256)||!str(p.expected_revision,256)||!str(p.request_id,256)||!str(p.message,8000))return;
+    var ek=Object.keys(p);
+    if(ek.some(function(k){return k!=='case_id'&&k!=='expected_revision'&&k!=='request_id'&&k!=='message'&&k!=='attempt_id';}))return;
+    if(Object.prototype.hasOwnProperty.call(p,'attempt_id')&&!str(p.attempt_id,256))return;
+   }
    if(m.method==='readGoals'&&(!keys(p,['case_id'])||!str(p.case_id,256)))return;
    if(m.method==='readOfficePermissions'&&(!keys(p,['case_id'])||!str(p.case_id,256)))return;
    if(m.method==='readOfficePending'&&(!keys(p,['case_id','space_id'])||!str(p.case_id,256)||p.space_id!=='juntas'))return;

@@ -651,3 +651,276 @@ test('V11 Portal: Conversation loads 525 KB, 2 MB and 10 MB histories via stable
   assert.equal(loopConv.diagnostic.code, 'invalid_cursor');
   loopConv.close();
 });
+
+// ============================================================================
+// R2-03, R2-05, R2-06A (refresh), R2-06B (renewal under pressure 7/12/32 + real consumers)
+// ============================================================================
+
+test('R2-03 Portal: attempt_id propagates across OS bridge/transport to enqueue; real reload recovers automatically from server /fast/operations without manual state handoff', async () => {
+  const fs = require('node:fs');
+  const vm = require('node:vm');
+  const {Conversation} = await import('../despacho3d/conversation.mjs');
+
+  // 1. Verify OS bridge & transport accept attempt_id on enqueue while rejecting arbitrary extra keys
+  const bridgeSrc = fs.readFileSync(require.resolve('../os/despacho-conversation.js'), 'utf8');
+  const transportSrc = fs.readFileSync(require.resolve('../os/despacho-transport.js'), 'utf8');
+  const listeners = {}, posts = [], calls = [];
+  const source = {postMessage: r => posts.push(r)};
+  const root = {location: {origin: 'https://portal.invalid'}, addEventListener: (n, f) => { listeners[n] = f; }, removeEventListener() {}, setTimeout, clearTimeout, console};
+  root.globalThis = root;
+  vm.runInNewContext(bridgeSrc, root);
+  const bHandle = root.YodDespachoConversation.bind({
+    isAuthorized: () => true, getIframeWindow: () => source, getEpoch: () => 1,
+    getTransport: () => ({enqueue: async p => { calls.push(p); return {ok: true, state: 'queued'}; }}),
+    timeout: 50
+  });
+  await listeners.message({
+    origin: root.location.origin, source,
+    data: {type: 'yod:case:request', version: 1, id: 'm1', method: 'enqueue', payload: {case_id: 'c1', expected_revision: 'r1', request_id: 'req-1', attempt_id: 'req-1:att-1', message: 'Hola'}}
+  });
+  await listeners.message({
+    origin: root.location.origin, source,
+    data: {type: 'yod:case:request', version: 1, id: 'm2', method: 'enqueue', payload: {case_id: 'c1', expected_revision: 'r1', request_id: 'req-1', attempt_id: 'req-1:att-1', extra: 'bad', message: 'Hola'}}
+  });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].attempt_id, 'req-1:att-1');
+  bHandle.dispose();
+
+  const tCtx = vm.createContext({AbortController, setTimeout, clearTimeout});
+  vm.runInContext(transportSrc, tCtx);
+  const sentBodies = [];
+  const tr = tCtx.YodDespachoTransport.create({
+    endpoint: 'https://script.google.com/macros/s/SYNTHETIC/exec',
+    getSession: () => ({ready: true, allowed: true, token: 'tok', epoch: 1}),
+    fetch: async (_u, o) => { sentBodies.push(JSON.parse(o.body)); return {ok: true, text: async () => '{"ok":true}'}; }
+  });
+  await tr.enqueue({case_id: 'c1', expected_revision: 'r1', request_id: 'req-1', attempt_id: 'req-1:att-1', message: 'Hola'});
+  assert.equal(sentBodies[0].payload.attempt_id, 'req-1:att-1');
+  await assert.rejects(tr.enqueue({case_id: 'c1', expected_revision: 'r1', request_id: 'req-1', attempt_id: 'req-1:att-1', forged: 1, message: 'Hola'}), /invalid_payload/);
+
+  // 2. Real Conversation reload WITHOUT passing any manual recovery object reconciles from server /fast/operations!
+  const b = makeBackend();
+  const serverOps = [
+    {request_id: 'req-srv-done', state: 'outbox_enqueued', message: 'Pregunta antes de recargar', result: {request_id: 'req-srv-done', reply: 'Respuesta ya lista en servidor'}},
+    {request_id: 'req-srv-inflight', state: 'in_progress', message: 'Operación en vuelo', result: null},
+    {request_id: 'req-srv-cancelled', state: 'cancelled', message: 'Cancelada antes de recargar', result: null}
+  ];
+  const fast = {
+    warm: async () => true,
+    operations: async ({case_id}) => ({ok: true, case_id, operations: serverOps}),
+    turn: async () => { throw Object.assign(Error('unavailable'), {code: 'unavailable', started: false}); }
+  };
+  const reloaded = new Conversation({transport: b, fast});
+  assert.equal(await reloaded.open(), true);
+  assert.equal(reloaded.fastTurns.some(t => t.request_id === 'req-srv-done' && t.reply === 'Respuesta ya lista en servidor'), true);
+  assert.equal(reloaded.fastTurns.some(t => t.request_id === 'req-srv-inflight' && t.phase === 'thinking'), true);
+  assert.equal(reloaded.canSend, false, 'in-progress server operation blocks duplicate send after real reload');
+  assert.equal(reloaded.cancelledRequests.has('req-srv-cancelled'), true, 'cancelled tombstone restored after real reload');
+  assert.equal(reloaded.reconcileLateResponse({request_id: 'req-srv-cancelled', reply: 'No resucitar'}), false);
+  reloaded.close();
+
+  // 3. Lost HTTP response after fast save -> fallback enqueue receives deduplicated completed receipt -> 0 duplicate job!
+  const bDedup = makeBackend();
+  bDedup.enqueue = async p => {
+    bDedup.enq.push(structuredClone(p));
+    return {ok: true, state: 'completed', deduplicated: true, origin: 'fast_lane', case_id: p.case_id, request_id: p.request_id, job_id: 'fast-existing-1', source_revision: p.expected_revision, reply: 'Respuesta deduplicada del servidor'};
+  };
+  const cDedup = new Conversation({
+    transport: bDedup,
+    fast: {warm: async () => true, turn: async () => { throw Object.assign(Error('unavailable'), {code: 'unavailable', started: false}); }},
+    uuid: () => 'req-dedup-fast-slow'
+  });
+  await cDedup.open();
+  assert.equal(await cDedup.send('Mensaje único'), true);
+  assert.equal(bDedup.enq.length, 1);
+  assert.equal(bDedup.enq[0].request_id, 'req-dedup-fast-slow');
+  assert.ok(bDedup.enq[0].attempt_id && bDedup.enq[0].attempt_id.startsWith('req-dedup-fast-slow:att-'));
+  assert.equal(cDedup.accepted, null, 'deduplicated completed turn does NOT enter processing/queued state');
+  assert.equal(cDedup.fastTurns[0].reply, 'Respuesta deduplicada del servidor');
+  cDedup.close();
+});
+
+test('R2-05 (V07/V08): stream cut after ACK binds notice to exact request_id; refresh() clears ONLY that request_id notice without erasing notices of other request_ids', async () => {
+  const {Conversation} = await import('../despacho3d/conversation.mjs');
+  const b = makeBackend();
+  let seq = 0;
+
+  const fast = {
+    warm: async () => true,
+    turn: async () => {
+      // Simulate stream cut AFTER server ACK (started=true) -> sets uncertainty notice bound to this request_id
+      throw Object.assign(Error('model_failed'), {code: 'model_failed', started: true});
+    }
+  };
+
+  const c = new Conversation({transport: b, fast, uuid: () => 'req-r205-' + (++seq)});
+  await c.open();
+
+  // Turn 1 fails after ACK -> notice bound to req-r205-1
+  assert.equal(await c.send('Primera pregunta'), false);
+  assert.match(c.fastNotice, /no se completó/i);
+  assert.equal(c.fastNoticeRequestId, 'req-r205-1');
+
+  // Turn 2 also fails after ACK -> second notice bound to req-r205-2
+  assert.equal(await c.send('Segunda pregunta'), false);
+  assert.equal(c.fastNoticesByRequest.size, 2);
+
+  // Server finishes req-r205-1 and delivers it in refresh(): notice for req-r205-1 MUST clear,
+  // while notice for STILL-FAILED req-r205-2 MUST stay intact!
+  b.state.conversation.push(
+    {case_id: CURRENT.case_id, message_id: 'u1', request_id: 'req-r205-1', role: 'user', created_at: b.state.state.updated_at, body_json: JSON.stringify({message: 'Primera pregunta', request_id: 'req-r205-1'})},
+    {case_id: CURRENT.case_id, message_id: 'a1', request_id: 'req-r205-1', role: 'assistant', created_at: b.state.state.updated_at, body_json: JSON.stringify({reply: 'Respuesta real 1', request_id: 'req-r205-1'})}
+  );
+  await c.refresh();
+  assert.equal(c.fastNoticesByRequest.has('req-r205-1'), false, 'req-r205-1 notice cleared automatically on refresh');
+  assert.equal(c.fastNoticesByRequest.has('req-r205-2'), true, 'other request_id notice MUST NOT be erased');
+  assert.ok(c.fastNotice.length > 0);
+
+  // Now req-r205-2 also arrives via refresh() -> fastNotice clears completely to ''!
+  b.state.conversation.push(
+    {case_id: CURRENT.case_id, message_id: 'u2', request_id: 'req-r205-2', role: 'user', created_at: b.state.state.updated_at, body_json: JSON.stringify({message: 'Segunda pregunta', request_id: 'req-r205-2'})},
+    {case_id: CURRENT.case_id, message_id: 'a2', request_id: 'req-r205-2', role: 'assistant', created_at: b.state.state.updated_at, body_json: JSON.stringify({reply: 'Respuesta real 2', request_id: 'req-r205-2'})}
+  );
+  await c.refresh();
+  assert.equal(c.fastNoticesByRequest.size, 0);
+  assert.equal(c.fastNotice, '', 'R2-05: no stuck uncertainty notice after valid response arrives on refresh');
+  c.close();
+});
+
+test('R2-06A Portal: Conversation.refresh() automatically recovers via pagination on response_limit without falling to unavailable', async () => {
+  const {Conversation, paginateHistory} = await import('../despacho3d/conversation.mjs');
+  const rows = Array.from({length: 150}, (_, i) => ({
+    case_id: CURRENT.case_id,
+    message_id: 'm-' + i,
+    request_id: 'req-' + i,
+    role: i % 2 ? 'assistant' : 'user',
+    created_at: '2026-12-17T00:00:00Z',
+    body_json: JSON.stringify(i % 2 ? {reply: `[${i}] ` + 'R'.repeat(3900)} : {message: `[${i}] ` + 'R'.repeat(3900)})
+  }));
+  let bigNow = false;
+  const transport = {
+    resolveCurrent: async () => CURRENT,
+    read: async p => {
+      if (!bigNow) return makeSnapshot(CURRENT.case_id, {conversation: rows.slice(0, 2)});
+      if (!p.limit && !p.cursor) throw Error('response_limit');
+      const page = paginateHistory(rows, {cursor: p.cursor || null, limit: p.limit || 50, maxBytes: 256 * 1024});
+      return makeSnapshot(CURRENT.case_id, {conversation: page.items, pagination: page.pagination});
+    }
+  };
+  const conv = new Conversation({transport});
+  assert.equal(await conv.open(), true);
+  assert.equal(conv.status, 'ready');
+  assert.equal(conv.model.messages.length, 2);
+
+  // History grows beyond unpaginated response_limit BEFORE refresh()!
+  bigNow = true;
+  assert.equal(await conv.refresh(), true, 'refresh() MUST recover via pagination instead of failing unavailable');
+  assert.equal(conv.status, 'ready');
+  assert.equal(conv.hasMoreHistory, true);
+  assert.equal(await conv.loadAllPages({limit: 100}), true);
+  assert.equal(conv.model.messages.length, rows.length);
+  conv.close();
+});
+
+test('R2-06B (V10): renewing expired active sessions under pressure for 7, 12 and 32 cases evicts ZERO active sessions; real Voice & Conversation consumers pin and release cleanly', async () => {
+  const {createFastSessionPool} = await import('../despacho3d/office-preparation.mjs');
+  const {Conversation} = await import('../despacho3d/conversation.mjs');
+  const {createLiveVoice} = await import('../despacho3d/live-voice.mjs');
+
+  // 1. Stress test renewal under saturation for 7, 12, and 32 active sessions!
+  for (const count of [7, 12, 32]) {
+    let clock = 1000;
+    const mint = async p => ({ok: true, case_id: p.case_id, token: TOKEN, endpoint: ENDPOINT, expires_at: clock + 200000});
+    const pool = createFastSessionPool({now: () => clock, maxCases: count});
+    const leases = [];
+    for (let i = 1; i <= count; i++) {
+      leases.push(await pool.acquire(`case-${i}`, mint));
+    }
+    assert.equal(pool.stats().active, count);
+    assert.equal(pool.stats().evictions, 0);
+
+    // Advance clock past renewal margin -> ALL `count` active sessions expire and renew under pressure!
+    clock += 150000;
+    for (let i = 1; i <= count; i++) {
+      const renewed = await pool.ensure(`case-${i}`, mint);
+      assert.equal(renewed.case_id, `case-${i}`);
+      assert.equal(renewed.expires_at, clock + 200000);
+    }
+    // Under saturation pressure, extra intruder MUST get session_pool_saturated and 0 active sessions evicted!
+    await assert.rejects(pool.ensure('intruder-extra', mint), /session_pool_saturated/);
+    assert.equal(pool.stats().size, count, `all ${count} renewed active sessions preserved`);
+    assert.equal(pool.stats().active, count, `pin count survived renewal for all ${count} cases`);
+    assert.equal(pool.stats().evictions, 0, `0 active sessions evicted for ${count}`);
+    for (let i = 1; i <= count; i++) assert.equal(pool.has(`case-${i}`), true);
+
+    // Stale release token cannot release a newer pin on the same case
+    const extraPinRelease = pool.pin('case-1');
+    leases[0].release();
+    leases[0].release(); // idempotent duplicate release
+    assert.equal(pool.stats().active, count, 'case-1 still pinned by newer token despite duplicate old release');
+    extraPinRelease();
+    leases.slice(1).forEach(l => l.release());
+    assert.equal(pool.stats().active, 0);
+    pool.forget();
+  }
+
+  // 2. Real consumers: Conversation & createLiveVoice pin on open/start, survive renewal under pressure, and release on close/stop!
+  let clock = 1000;
+  const pool = createFastSessionPool({now: () => clock, maxCases: 2});
+  const mint = async p => ({ok: true, case_id: p.case_id, token: TOKEN, endpoint: ENDPOINT, expires_at: clock + 200000});
+  const b1 = makeBackend('office-case-1');
+  const conv = new Conversation({transport: b1, sessions: pool});
+  assert.equal(await conv.open(), true);
+  await pool.ensure('office-case-1', mint);
+
+  class MiniPeer {
+    constructor() { this.iceGatheringState = 'complete'; this.connectionState = 'connected'; this.localDescription = {sdp: 'v=0\r\n'}; }
+    addTrack() {} addTransceiver() {}
+    createDataChannel() { return {readyState: 'open', send() {}, close() {}}; }
+    async createOffer() { return {type: 'offer', sdp: 'v=0\r\n'}; }
+    async setLocalDescription(d) { this.localDescription = d; }
+    async setRemoteDescription() {}
+    close() {}
+  }
+  const voice = createLiveVoice({
+    sessions: pool,
+    mint: p => pool.ensure(p.case_id, mint, {priority: true}),
+    fetchImpl: async url => {
+      if (url.endsWith('/voice/session')) return {ok: true, status: 200, json: async () => ({ok: true, mode: 'basic', session: {id: 'vs-pin-1'}, transport: {type: 'webrtc', sdp: 'v=0\r\nanswer'}})};
+      if (url.endsWith('/voice/close')) return {ok: true, status: 200, json: async () => ({ok: true, active: false, finalized: true})};
+      return {ok: true, status: 200, json: async () => ({ok: true, available: true, active: true, started: true, context_ready: true, expires_at: clock + 200000, fragments: 0, blocks: 0, saved: 0, pending: 0, incomplete: false})};
+    },
+    Peer: MiniPeer,
+    media: {getUserMedia: async () => ({getTracks: () => [{enabled: true, stop() {}}], getAudioTracks: () => [{enabled: true, stop() {}}]})},
+    audio: {srcObject: null, play: async () => {}, pause() {}},
+    closeTimeout: 50,
+    now: () => clock,
+    schedule: () => 1,
+    cancel: () => {}
+  });
+  try {
+    assert.equal(await voice.start('voice-case-2'), true);
+    assert.equal(pool.stats().active, 2, 'both Conversation and LiveVoice hold active pins');
+    // Renew both under saturation -> intruder rejected, 0 active sessions evicted!
+    clock += 150000;
+    await pool.ensure('office-case-1', mint);
+    await pool.ensure('voice-case-2', mint);
+    await assert.rejects(pool.ensure('case-3-intruder', mint), /session_pool_saturated/);
+    assert.equal(pool.stats().evictions, 0);
+    // Negative: invalidating one credential (401 -> forget(id)) must NOT drop the consumer's active reservation.
+    pool.forget('voice-case-2');
+    assert.equal(pool.stats().pins, 2, 'credential invalidation keeps the Voice pin token');
+    await pool.ensure('voice-case-2', mint);
+    await assert.rejects(pool.ensure('case-3-intruder', mint), /session_pool_saturated/);
+    assert.equal(pool.stats().evictions, 0);
+  } finally {
+    await voice.stop();
+    conv.close();
+  }
+  // After both consumers close/stop, pins are released -> case-3-intruder can evict an inactive slot cleanly!
+  assert.equal(pool.stats().active, 0);
+  const third = await pool.ensure('case-3-intruder', mint);
+  assert.equal(third.case_id, 'case-3-intruder');
+  assert.equal(pool.stats().evictions, 1);
+  pool.forget();
+});

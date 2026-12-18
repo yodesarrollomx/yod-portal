@@ -67,7 +67,9 @@ test('lost durable ACK retries the original ID and message without a duplicate',
  const {Conversation}=await load(),backend=server(),enqueue=backend.enqueue;let fail=true;
  backend.enqueue=async p=>{const result=await enqueue(p);if(fail){fail=false;throw Error('lost ACK');}return result;};
  const c=new Conversation({transport:backend,uuid:()=> 'request-1'});await c.open();assert.equal(await c.send('Mensaje'),false);assert.equal(c.status,'unconfirmed');
- assert.equal(await c.send('texto distinto que no se enviará'),true);assert.deepEqual(backend.calls[0],backend.calls[1]);assert.equal(backend.state.conversation.length,1);
+ assert.equal(await c.send('texto distinto que no se enviará'),true);
+ const {attempt_id:att0,...base0}=backend.calls[0],{attempt_id:att1,...base1}=backend.calls[1];
+ assert.deepEqual(base0,base1);assert.ok(att0&&att1&&att0!==att1,'each retry attempt carries a distinct attempt_id for the same request_id');assert.equal(backend.state.conversation.length,1);
 });
 test('a stopped turn is only resent by explicit action, with a new ID and the original text',async()=>{
  const {Conversation}=await load(),backend=server();let id=0;

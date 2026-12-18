@@ -51,13 +51,13 @@ function interactionProjection(value,caseId){
  data.draft_only=data.kind==='change_request'&&!data.request_id&&!data.mutation_confirmed;
  return data;
 }
-export function createLiveVoice({mint, forgetCredential=()=>{}, fetchImpl = (...args) => fetch(...args),
+export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null, fetchImpl = (...args) => fetch(...args),
   media = globalThis.navigator?.mediaDevices, Peer = globalThis.RTCPeerConnection, Stream = globalThis.MediaStream,
   audio, monitorFactory = createLocalInputMonitor, onChange = () => {}, canOperate = () => true, actions = null, onTranscript = () => {}, now = Date.now,
   schedule = setInterval, cancel = clearInterval, closeTimeout = 20000, disconnectGrace = 12000, maxStatusFailures = 3, startTimeout = 60000, signallingTimeout = 90000} = {}) {
   let typedMessage = null, typing = false;
   let inputMonitor = null, remoteSpeechObserved = false, automaticInterruptionId = null;
-  let credentialRenewal = null, credentialRetryAt = 0;
+  let credentialRenewal = null, credentialRetryAt = 0, sessionPinRelease = null;
   let closeReceipt = null, receiptTimer = null, leaving = false;
   const credentialMargin = 120000;
   // A confirmed uncertainty belongs to the credential's case, even after a cancelled attempt.
@@ -90,6 +90,7 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, fetchImpl = (...
     return value;
   }
   function release() {
+    sessionPinRelease?.(); sessionPinRelease = null;
     interactionSent.clear();
     inputMonitor?.close();inputMonitor=null;
     if (poll !== null) cancel(poll); poll = null;
@@ -329,6 +330,7 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, fetchImpl = (...
     forgetCloseReceipt(); leaving = false;
     if(uncertainCreations.has(caseId)){activeCaseId=caseId;publish({phase:'error',creation_uncertain:true,notice:NOTICES.voice_creation_uncertain});return false;}
     const token = ++epoch; controller = new AbortController(); began = now();activeCaseId=caseId;boardSent=null;boardRetryAt=0;interactionSent.clear();
+    sessionPinRelease?.(); sessionPinRelease = sessions?.pin?.(caseId) || null;
     interruptionId=null;automaticInterruptionId=null;remoteSpeechObserved=false;
     mode = null; started = contextReady = finalSeen = disconnected = false; seen.clear(); sequence = 0; polling = false; statusFailures = 0; connectedAt = 0;
     publish({phase: 'starting', notice: 'Abriendo el micrófono…', fragments: 0, blocks: 0, saved: 0,
