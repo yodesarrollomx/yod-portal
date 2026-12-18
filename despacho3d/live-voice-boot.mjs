@@ -1,4 +1,5 @@
-import {mountLiveVoice} from './live-voice-core.mjs?v=retro1';
+import {mountLiveVoice} from './live-voice-core.mjs?v=manus1';
 import {mountAvatarCard} from './avatar-card.mjs?v=126';
 
-mountLiveVoice({mountAvatarCard});
+import {mountManus} from './manus-panel.mjs?v=1';
+mountLiveVoice({mountAvatarCard,mountManus});

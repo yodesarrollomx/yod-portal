@@ -14,7 +14,7 @@ import {createVoiceActionExecutor,coalesceGoalReads} from './voice-actions.mjs?v
 import {groupTranscriptFragments} from './live-transcript.mjs';
 
 // The presentation supplies its portrait renderer; voice and business protocols stay shared.
-export function mountLiveVoice({mountAvatarCard}) {
+export function mountLiveVoice({mountAvatarCard,mountManus}) {
 const open = document.getElementById('voice-open');
 if (open) {
   const transport = coalesceGoalReads(createFrameTransport(window)), dialog = document.createElement('dialog');
@@ -67,6 +67,9 @@ if (open) {
   const node = id => dialog.querySelector('#' + id);
   const portraitHost=document.createElement('div');portraitHost.className='station-profile-portrait';sidebar.insertBefore(portraitHost,node('voice-title'));const portrait=mountAvatarCard({container:portraitHost,compact:true});
   const fragments = []; let selection = null, discussionDraftCase = null, generation = 0, dismissing = false, transcriptCase = null, freshTranscript = false, previousFocus = null, voiceCaseId = null, accessPaused = false;
+  const manus=mountManus?.({sidebar,anchor:voiceCard,mint:p=>transport.mintFastSession(p),
+    selection:()=>dialog.open&&!compactVoice&&!accessPaused&&selection&&!pilot(selection)?selection:null,
+    current:()=>window.YodResidentAgents?.getSelection?.()});
   let interaction=null,voiceInteractionEpoch=window.crypto.randomUUID();
   const classicInteractions=document.createElement('section');classicInteractions.className='station-interactions';classicInteractions.setAttribute('aria-label','Acciones en esta pantalla');classicInteractions.hidden=true;chatPanel.append(classicInteractions);
   const agentName=()=>selection?stationIdentity(selection).name:'Autón';
@@ -81,7 +84,7 @@ if (open) {
     }catch{}
   }
   function visibility(value){
-    setParentTeamHidden(value);
+    manus?.sync();setParentTeamHidden(value);
     window.dispatchEvent(new CustomEvent('yod-agents-visibility',{detail:value}));
   }
   const setText = (id,text) => {if(node(id).textContent!==text)node(id).textContent=text;};
@@ -317,7 +320,7 @@ if (open) {
       if(!compactVoice){workspace.open(fresh,tab);if(pilot(fresh)&&tab!=='ppp')puesto?.showView(tab);void portrait.open(fresh);}else workspace.setActive(false);
       if(!fresh.goals?.ready)node('voice-work').textContent='El seguimiento de objetivos aún no está conectado para este proyecto.';
       if(dialog.querySelector('.station-chat').open&&!chat.selection)void chat.open(AUTONES_MULTIPLES?selection.case_id:null);
-      setText('voice-title',agentName());
+      setText('voice-title',agentName());manus?.sync();
       renderVoiceState(voice.snapshot());
       node('voice-start').disabled = !fresh.can_enqueue||voice.stateForCase(fresh.case_id).creation_uncertain;
       if(!voice.stateForCase(fresh.case_id).creation_uncertain)node('voice-status').textContent = fresh.can_enqueue ?
@@ -428,7 +431,7 @@ if (open) {
       const s=resident.getSelection();
       const access=residentAccessDecision(state,selection);
       if(access==='recovering'){
-        accessPaused=true;workspace.setActive(false);renderChat(chat);
+        accessPaused=true;manus?.sync();workspace.setActive(false);renderChat(chat);
         setText('station-access','Recuperando acceso al proyecto. El puesto permanece abierto; las operaciones nuevas están en pausa.');
         node('station-access').hidden=false;node('voice-start').disabled=true;renderVoiceState(voice.snapshot());
         return;
@@ -447,11 +450,11 @@ if (open) {
         node('station-access').hidden=false;node('station-reconnect').hidden=false;
         void voice.stop();
       }
-      void prepareEntry();
+      manus?.sync();void prepareEntry();
     });
   }
   window.addEventListener('yod-residents-ready',bindResident);bindResident();
-  window.addEventListener('pagehide',()=>{clearInterval(preparationTimer);entrance.clear();unbind?.();transport.dispose();});
+  window.addEventListener('pagehide',()=>{clearInterval(preparationTimer);manus?.dispose();entrance.clear();unbind?.();transport.dispose();});
 }
 
 }
