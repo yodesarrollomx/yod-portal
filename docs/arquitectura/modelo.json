@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "revision": "2026-12-17.despacho-manus.1",
+  "revision": "2026-12-17.despacho-manus.2",
   "checked_at": "2026-12-17",
   "priorities": [
     "vender_mas",
@@ -17381,6 +17381,42 @@
         "Cancelar consultas y purgar la vista al cerrar el puesto o perder autoridad. Sólo consultar actividad mientras esté visible."
       ],
       "rollback": "Revertir el PR del portal para retirar la interfaz. No reenviar encargos en curso ni alterar los registros de tareas de la nube."
+    },
+    {
+      "id": "CHG-DESPACHO-MANUS-RETORNO-20261217",
+      "components": [
+        "SYS-YOD-OS",
+        "SYS-DESPACHO",
+        "SYS-DESPACHO-3D",
+        "GAS-PORTERO",
+        "SVC-AUTON-CLOUD",
+        "STORE-AUTON-ESTADO",
+        "SYS-SALA",
+        "SYS-INVERSION",
+        "SYS-AMALAYA",
+        "SYS-EMD"
+      ],
+      "proposal": "Recuperar la vista de lectura de Manus al volver del visor privado después de una caducidad en segundo plano. Solo en el mismo puesto, con autorización nueva del catálogo y del residente de la misma sesión. Se conserva la limpieza de datos al caducar.",
+      "status": "propuesto",
+      "approval": "Dirección pidió corregir los errores encontrados al probar la integración por API.",
+      "tests": [
+        "node scripts/arquitectura.cjs --check",
+        "node scripts/verificar-impacto.cjs --repo yodesarrollomx/yod-portal",
+        "node scripts/versiones.cjs --check",
+        "node --test tests/*.cjs",
+        "node verify-os.cjs",
+        "node verify-portal.cjs",
+        "node verify-accesos.cjs",
+        "node verify-obra-app.cjs",
+        "Pruebas sintéticas de regreso, caducidad, purga, cambio de caso, revocación y ausencia de escrituras."
+      ],
+      "deployment": "PR del portal y validación del retorno desde el visor privado con una sesión autorizada.",
+      "invariants": [
+        "El OS retira el iframe al cambiar de sesión. El retorno pertenece solo a la instancia viva de esa ficha.",
+        "Sin ampliar vigencias ni guardar credenciales o contenido. Comprobar de nuevo el catálogo y el puesto antes de abrir la vista.",
+        "Al volver solo se consulta estado. No restaurar borradores, confirmaciones ni voz."
+      ],
+      "rollback": "Revertir este PR para volver a la reconexión manual. Se conservan permisos, duración de la autorización y registros de la nube."
     }
   ],
   "data_contracts": [
