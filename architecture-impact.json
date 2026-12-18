@@ -1,18 +1,21 @@
 {
-  "model_revision": "2026-12-17.despacho-manus.2",
-  "proposal_id": "CHG-DESPACHO-MANUS-RETORNO-20261217",
-  "summary": "Recuperar la vista de lectura de Manus al volver del visor privado después de una caducidad en segundo plano. Solo en el mismo puesto, con autorización nueva del catálogo y del residente de la misma sesión. Se conserva la limpieza de datos al caducar.",
+  "model_revision": "2026-12-18.sala-acuse.1",
+  "proposal_id": "CHG-SALA-ACUSE-20261218",
+  "summary": "Recuperar una decisión editorial si se pierde el acuse. Consultar el día sin caché y actualizar juntos el Libro y la mesa si coinciden fecha, pieza y marcas.",
   "components": [
     "SYS-YOD-OS",
-    "SYS-DESPACHO",
-    "SYS-DESPACHO-3D",
-    "GAS-PORTERO",
-    "SVC-AUTON-CLOUD",
-    "STORE-AUTON-ESTADO",
     "SYS-SALA",
-    "SYS-INVERSION",
-    "SYS-AMALAYA",
-    "SYS-EMD"
+    "SYS-MARKETING",
+    "GAS-SALA",
+    "SYS-MERCADO",
+    "SYS-OBRA",
+    "SYS-OBRA-CLIENTE",
+    "SYS-TRACK",
+    "SYS-CONTROL",
+    "GAS-PORTERO",
+    "SYS-DESPACHO",
+    "GAS-CATALOGO",
+    "SYS-POTENCIALES"
   ],
   "tests": [
     "node scripts/arquitectura.cjs --check",
@@ -23,7 +26,7 @@
     "node verify-portal.cjs",
     "node verify-accesos.cjs",
     "node verify-obra-app.cjs",
-    "Pruebas sintéticas de regreso, caducidad, purga, cambio de caso, revocación y ausencia de escrituras."
+    "Sala simulada con acuse perdido, lectura fresca, marcas parciales, rechazo, otra fecha y sesión cancelada. Una sola escritura."
   ],
-  "rollback": "Revertir este PR para volver a la reconexión manual. Se conservan permisos, duración de la autorización y registros de la nube."
+  "rollback": "Revertir el PR del portal y su versión. Los datos de Sala se conservan."
 }

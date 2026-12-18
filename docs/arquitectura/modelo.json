@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "revision": "2026-12-17.despacho-manus.2",
-  "checked_at": "2026-12-17",
+  "revision": "2026-12-18.sala-acuse.1",
+  "checked_at": "2026-12-18",
   "priorities": [
     "vender_mas",
     "margen_y_control",
@@ -17417,6 +17417,44 @@
         "Al volver solo se consulta estado. No restaurar borradores, confirmaciones ni voz."
       ],
       "rollback": "Revertir este PR para volver a la reconexión manual. Se conservan permisos, duración de la autorización y registros de la nube."
+    },
+    {
+      "id": "CHG-SALA-ACUSE-20261218",
+      "components": [
+        "SYS-YOD-OS",
+        "SYS-SALA",
+        "SYS-MARKETING",
+        "GAS-SALA",
+        "SYS-MERCADO",
+        "SYS-OBRA",
+        "SYS-OBRA-CLIENTE",
+        "SYS-TRACK",
+        "SYS-CONTROL",
+        "GAS-PORTERO",
+        "SYS-DESPACHO",
+        "GAS-CATALOGO",
+        "SYS-POTENCIALES"
+      ],
+      "proposal": "Recuperar una decisión editorial si se pierde el acuse. Consultar el día sin caché y actualizar juntos el Libro y la mesa si coinciden fecha, pieza y marcas.",
+      "status": "propuesto",
+      "approval": "Dirección solicitó reparar el bloqueo al aprobar en la Sala.",
+      "tests": [
+        "node scripts/arquitectura.cjs --check",
+        "node scripts/verificar-impacto.cjs --repo yodesarrollomx/yod-portal",
+        "node scripts/versiones.cjs --check",
+        "node --test tests/*.cjs",
+        "node verify-os.cjs",
+        "node verify-portal.cjs",
+        "node verify-accesos.cjs",
+        "node verify-obra-app.cjs",
+        "Sala simulada con acuse perdido, lectura fresca, marcas parciales, rechazo, otra fecha y sesión cancelada. Una sola escritura."
+      ],
+      "deployment": "PR del portal. Validar el Embudo en Pages sin generar decisiones de prueba.",
+      "invariants": [
+        "Una sola escritura. La comprobación solo lee con la sesión vigente.",
+        "No confundir decisiones editoriales con entregas de producción ni publicaciones."
+      ],
+      "rollback": "Revertir el PR del portal y su versión. Los datos de Sala se conservan."
     }
   ],
   "data_contracts": [
