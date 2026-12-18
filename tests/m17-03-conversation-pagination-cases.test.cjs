@@ -1394,3 +1394,143 @@ test('R4-04 Portal: single job with 1,001 & 1,320 correlated events recovers 100
   assert.equal(convBad.diagnostic?.code, 'incomplete_history');
   convBad.close();
 });
+
+// ============================================================================
+// R5-02 · No false cancellation in slow-only or fast->slow fallback modes
+// ============================================================================
+
+test('R5-02 Portal: slow-only lost-ACK and fast->slow fallback with Cloud 200 fast_lane_only NEVER confirm cancel locally; refresh() shows live queued job with 0 cancelled notice; positive controls pass', async () => {
+  const {Conversation} = await import('../despacho3d/conversation.mjs');
+
+  // 1. Slow-only (fast: null), Portero saves queued job then ACK is lost -> cancel() MUST return false & 0 cancelled notice!
+  const case1 = 'caso-r5-02-slow';
+  const jobs1 = [];
+  const msgs1 = [];
+  const slowTransport = {
+    resolveCurrent: async () => ({...CURRENT, case_id: case1, actor_id: 'alejandro@yod.test'}),
+    read: async () => makeSnapshot(case1, {conversation: msgs1, jobs: jobs1}),
+    enqueue: async p => {
+      jobs1.push({case_id: case1, job_id: 'job-slow-1', enqueue_request_id: p.request_id, status: 'queued'});
+      msgs1.push({case_id: case1, message_id: 'u-slow-1', job_id: 'job-slow-1', request_id: p.request_id, role: 'user', created_at: '2026-12-18T14:00:00Z', body_json: JSON.stringify({message: p.message, request_id: p.request_id})});
+      throw Error('timeout'); // lost ACK after Portero persisted the queued job!
+    }
+  };
+  const cSlow = new Conversation({transport: slowTransport, fast: null, uuid: () => 'req-r5-slow-1', recoveryStore: false});
+  assert.equal(await cSlow.open(), true);
+  assert.equal(await cSlow.send('Encargo en carril lento'), false);
+  assert.equal(cSlow.status, 'unconfirmed');
+  assert.equal(cSlow.pending?.request_id, 'req-r5-slow-1');
+
+  const slowCancel = await cSlow.cancel('req-r5-slow-1');
+  assert.equal(slowCancel, false, 'slow-only cancel without Portero authority MUST return false');
+  assert.equal(cSlow.cancelStates.get('req-r5-slow-1'), 'uncertain');
+  assert.equal(cSlow.cancelledRequests.has('req-r5-slow-1'), false, 'MUST NOT add to cancelledRequests');
+  assert.ok(!cSlow.fastNotice.includes('La acción fue cancelada'), 'MUST NOT display confirmed cancellation notice');
+  assert.equal(cSlow.pending?.request_id, 'req-r5-slow-1', 'pending preserved until Portero reconciles');
+
+  assert.equal(await cSlow.refresh(), true);
+  assert.equal(cSlow.model.jobs.length, 1);
+  assert.equal(cSlow.model.jobs[0].status, 'queued');
+  assert.equal(cSlow.status, 'processing');
+  assert.equal(cSlow.fastNotice, '', 'refresh() clears uncertain notice when Portero shows live queued job');
+  assert.equal(cSlow.cancelStates.get('req-r5-slow-1'), 'rejected');
+  assert.equal(cSlow.cancelledRequests.has('req-r5-slow-1'), false);
+  cSlow.close();
+
+  // 2. Fallback fast -> slow with lost ACK while Cloud /fast/cancel returns 200 fast_lane_only (portero_confirmed:false) ->
+  //    cancel() MUST return false, NEVER confirm locally, and refresh() (even seeing Cloud /fast/operations cancelled tombstone!)
+  //    MUST show the live queued job in Portero with 0 cancelled notice!
+  const case2 = 'caso-r5-02-fb';
+  const jobs2 = [];
+  const msgs2 = [];
+  let cloudCancelledTombstone = false;
+  const fbTransport = {
+    resolveCurrent: async () => ({...CURRENT, case_id: case2, actor_id: 'alejandro@yod.test'}),
+    read: async () => makeSnapshot(case2, {conversation: msgs2, jobs: jobs2}),
+    enqueue: async p => {
+      jobs2.push({case_id: case2, job_id: 'job-fb-1', enqueue_request_id: p.request_id, status: 'queued'});
+      msgs2.push({case_id: case2, message_id: 'u-fb-1', job_id: 'job-fb-1', request_id: p.request_id, role: 'user', created_at: '2026-12-18T14:00:00Z', body_json: JSON.stringify({message: p.message, request_id: p.request_id})});
+      throw Error('timeout');
+    }
+  };
+  const fbFast = {
+    warm: async () => true,
+    turn: async () => { const e = Error('unavailable'); e.code = 'unavailable'; e.started = false; throw e; },
+    cancel: async ({request_id}) => {
+      cloudCancelledTombstone = true;
+      return {ok: true, request_id, state: 'cancelled', authority_scope: 'fast_lane_only', portero_confirmed: false, known_in_fast_lane: false};
+    },
+    operations: async () => ({
+      ok: true,
+      case_id: case2,
+      operations: cloudCancelledTombstone ? [{
+        request_id: 'req-r5-fb-1', case_id: case2, operation: 'conversation_turn', state: 'cancelled',
+        authority_scope: 'fast_lane_only', portero_confirmed: false, known_in_fast_lane: false
+      }] : []
+    })
+  };
+  const cFb = new Conversation({transport: fbTransport, fast: fbFast, uuid: () => 'req-r5-fb-1', recoveryStore: false});
+  assert.equal(await cFb.open(), true);
+  assert.equal(await cFb.send('Encargo fallback lento'), false);
+  assert.equal(cFb.status, 'unconfirmed');
+  assert.equal(cFb.pending?.request_id, 'req-r5-fb-1');
+
+  const fbCancel = await cFb.cancel('req-r5-fb-1');
+  assert.equal(fbCancel, false, 'Cloud 200 fast_lane_only MUST NOT confirm cancellation of fallback slow job');
+  assert.equal(cloudCancelledTombstone, true, 'Cloud was notified to block residual fast lane');
+  assert.equal(cFb.cancelStates.get('req-r5-fb-1'), 'uncertain');
+  assert.equal(cFb.cancelledRequests.has('req-r5-fb-1'), false);
+  assert.ok(!cFb.fastNotice.includes('La acción fue cancelada'), '0 false cancelled notice');
+
+  assert.equal(await cFb.refresh(), true);
+  assert.equal(cFb.model.jobs.length, 1);
+  assert.equal(cFb.model.jobs[0].status, 'queued');
+  assert.equal(cFb.status, 'processing');
+  assert.equal(cFb.fastNotice, '', 'refresh() ignores Cloud fast-lane tombstone when Portero has live queued job');
+  assert.equal(cFb.cancelStates.get('req-r5-fb-1'), 'rejected');
+  assert.equal(cFb.cancelledRequests.has('req-r5-fb-1'), false);
+  cFb.close();
+
+  // 3. Positive control A: slow job WITH authoritative transport.cancelTurn confirming {ok:true, state:'cancelled'} -> true, confirmed!
+  let porteroCancelCalled = 0;
+  const cAuth = new Conversation({
+    transport: {
+      ...slowTransport,
+      read: async () => makeSnapshot(case1),
+      enqueue: async () => { throw Error('timeout'); },
+      cancelTurn: async ({request_id}) => { porteroCancelCalled++; return {ok: true, state: 'cancelled', request_id}; }
+    },
+    fast: null,
+    uuid: () => 'req-r5-auth-ok',
+    recoveryStore: false
+  });
+  assert.equal(await cAuth.open(), true);
+  assert.equal(await cAuth.send('Cancelable en Portero'), false);
+  assert.equal(await cAuth.cancel('req-r5-auth-ok'), true);
+  assert.equal(porteroCancelCalled, 1);
+  assert.equal(cAuth.cancelStates.get('req-r5-auth-ok'), 'confirmed');
+  assert.equal(cAuth.cancelledRequests.has('req-r5-auth-ok'), true);
+  cAuth.close();
+
+  // 4. Positive control B: purely fast-lane operation cancelled pre-commit -> Cloud 200 fast_lane_only (known_in_fast_lane:true) -> true, confirmed!
+  let resolveFastOnly = null;
+  const cFastOnly = new Conversation({
+    transport: {resolveCurrent: async () => ({...CURRENT, case_id: case1}), read: async () => makeSnapshot(case1)},
+    fast: {
+      warm: async () => true,
+      turn: async ({request_id}) => new Promise(r => { resolveFastOnly = () => r({final: {request_id, reply: 'Tardía'}, saved: false}); }),
+      cancel: async ({request_id}) => ({ok: true, request_id, state: 'cancelled', authority_scope: 'fast_lane_only', portero_confirmed: false, known_in_fast_lane: true})
+    },
+    uuid: () => 'req-r5-fast-only',
+    recoveryStore: false
+  });
+  assert.equal(await cFastOnly.open(), true);
+  const inFlight = cFastOnly.send('Solo rápido');
+  await new Promise(r => setImmediate(r));
+  assert.equal(await cFastOnly.cancel('req-r5-fast-only'), true);
+  assert.equal(cFastOnly.cancelStates.get('req-r5-fast-only'), 'confirmed');
+  assert.equal(cFastOnly.cancelledRequests.has('req-r5-fast-only'), true);
+  resolveFastOnly();
+  assert.equal(await inFlight, false);
+  cFastOnly.close();
+});
