@@ -1,6 +1,6 @@
 # Propuestas para decidir
 
-> Generado desde modelo.json. No editar a mano. Revisión 2026-12-17.despacho-manus.2 · 2026-12-17.
+> Generado desde modelo.json. No editar a mano. Revisión 2026-12-18.sala-acuse.1 · 2026-12-18.
 
 Prioridad: vender más → margen y control → cobrar antes. Son hipótesis de mejora: no se activan por aparecer en este archivo. Responde por ID: «A sí», «B con estos cambios», «C no».
 

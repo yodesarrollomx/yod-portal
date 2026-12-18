@@ -351,3 +351,82 @@ test('formatAutoPppKpi y YodMarketing.summarize reflejan estado real de auto_ppp
   assert.equal(kpiOn.value, '4 citas · 2 cierres');
   assert.match(kpiOn.sub, /4 Cal \(3 grab\.\) · 2 Flujo \/ 1 fact\./);
 });
+
+test('Sala recupera una aprobación sin acuse sólo con la misma decisión y sin repetir el POST', async t => {
+  for (const mode of ['completa','parcial','distinta','otra fecha','otra pieza','sin sesión','reintento manual','acuse normal']) {
+    await t.test(mode, async () => {
+      const fecha = _internals.todayIso();
+      const propuestas = [{id:'p1',titulo:'Ejemplo',laminas:['1','2','3','4']},
+        {id:'p2',titulo:'Siguiente',laminas:['5']}];
+      const dia = {fecha,propuestas,decisiones:{propuestas:{}}};
+      const storage = new Map(), controls = {};
+      let click, send, posts = 0, reads = 0;
+      const host = {innerHTML:'',contains:()=>true,querySelectorAll:()=>[],
+        querySelector(selector) {
+          if (selector === '#epReconciled' && this.innerHTML.includes('id="epReconciled"')) {
+            return controls.retry || (controls.retry = {});
+          }
+          return null;
+        }};
+      const context = {
+        document:{addEventListener(type, fn){if (type==='click') click=fn;}},
+        sessionStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},
+        localStorage:{getItem:()=>null,setItem(){},removeItem(){}},
+        setTimeout(fn,ms){ if (ms===1500) send=fn; },clearTimeout(){}, AbortController,
+        async fetch(url, opts) {
+          const response = data => ({ok:true,status:200,json:async()=>data});
+          if (opts.method==='POST') {
+            posts++;
+            if (mode==='acuse normal') return response({ok:true,accion:'decidir',upstream:{ok:true,guardado:fecha+'T12:00:00'}});
+            throw Error('acuse perdido');
+          }
+          if (url.includes('/snapshot')) return response({dia,expedientes:{expedientes:{},publicadas:[]},
+            source_status:{dia:{status:'ok',updated_at:new Date().toISOString()}}});
+          if (!url.includes('recurso=dia')) return response({});
+          if (!url.includes('&fresco=1')) return response(dia);
+          reads++;
+          if (mode==='sin sesión') context.YodEmbudoPila.purge();
+          if (mode==='reintento manual' && reads===1) return response(dia);
+          const laminas = ['si','si','si','si'];
+          if (mode==='parcial') laminas.pop();
+          if (mode==='distinta') laminas[2]='no';
+          return response({...dia,fecha:mode==='otra fecha'?'2001-01-01':fecha,
+            decisiones:{propuestas:{[mode==='otra pieza'?'p3':'p1']:{laminas}}}});
+        }
+      };
+      context.window=context;
+      vm.runInNewContext(js,context);
+      const app=context.YodEmbudoPila;
+      const tick=()=>new Promise(r=>setImmediate(r));
+      app.mount(host,{token:'prueba',role:'admin',profileReady:true,canOpenMarketing:true,salaGas:'https://example.invalid'});
+      await tick();
+      const press=(selector,value)=>click({target:{closest:s=>s===selector?{getAttribute:()=>value}:null}});
+      assert.match(host.innerHTML,/data-ep-approve="p1"/);
+      press('[data-ep-approve]','p1');
+      assert.equal(typeof send,'function');
+      send();
+      await tick();
+      assert.equal(reads,mode==='acuse normal'?0:1);
+      if(mode==='reintento manual'){
+        assert.equal(storage.size,1);
+        controls.retry.onclick();
+        await tick();
+        assert.equal(reads,2);
+      }
+      assert.equal(posts,1);
+      if (['completa','reintento manual','acuse normal'].includes(mode)) {
+        assert.equal(storage.size,0);
+        assert.match(host.innerHTML,/data-ep-approve="p2"/);
+        assert.doesNotMatch(host.innerHTML,/id="epReconciled"/);
+        if(mode!=='acuse normal'){
+          click({target:{closest:s=>s==='[data-sala-tab],[data-sala-ir]'?{getAttribute:k=>k==='data-sala-tab'?'4':null}:null}});
+          assert.match(host.innerHTML,/Sí · Sí · Sí · Sí/);
+        }
+      } else {
+        assert.equal(storage.size,1);
+        if(mode!=='sin sesión') assert.match(host.innerHTML,/id="epReconciled"/);
+      }
+      app.purge();
+    });
+  }
+});
