@@ -20,13 +20,13 @@ const state=(status='stopped')=>{
  const task={id,title:'Página pública',started_at:100,status,credits:4,answer:'resultado <script>',url:'https://manus.im/app/'+id,activity:[{at:102,text:'Lectura'}]};
  return {ok:true,case_id:'demo',task,tasks:[task]};
 };
-async function mount(read){
+async function mount(read,options={}){
  const {mountManus}=await import('../despacho3d/manus-panel.mjs');
  const doc=new Node(),sidebar=new Node('aside'),elements=[],calls=[],jobs=new Map();let idx=0,lease;
  doc.createElement=t=>{const n=new Node(t);elements.push(n);return n;};
  const selected={case_id:'demo',avatar:{name:'Gastón'},can_enqueue:true};
  lease=selected;
- const ui=mountManus({doc,sidebar,anchor:null,selection:()=>selected,current:()=>lease,
+ const ui=mountManus({doc,sidebar,anchor:null,selection:()=>selected,current:()=>lease,...options,
   client:{request:(caseId,body,signal)=>{calls.push({caseId,body,signal});return read(body);},forget(){}},
   delay:(fn,ms)=>{assert.equal(ms,15000);jobs.set(++idx,fn);return idx;},cancel:id=>jobs.delete(id)});
  const one=value=>elements.find(n=>[n.className,n.textContent,n.tag].includes(value));
@@ -79,4 +79,64 @@ test('an ambiguous start must be reconciled without re-sending',async()=>{
  f.one('Revisar encargo').onclick();f.one('Confirmar y enviar').onclick();await next();
  assert.equal(f.one('manus-compose').hidden,true);assert.equal(f.one('textarea').value,'');assert.match(f.one('manus-note').textContent,/No repitas/);
  f.one('Actualizar').onclick();await next();assert.deepEqual(f.calls.map(c=>c.body.action),['status','start','status']);
+});
+
+async function viewerFixture(){
+ const user={case_id:'demo',avatar:{name:'Gastón'},can_enqueue:true};
+ let time=1000,station=user,owner=user,latest={phase:'standby',selection:user,checked_at:time};
+ const catalog=new Set(),residents=new Set(),opens=[];
+ const subscribe=(set,first)=>fn=>{set.add(fn);fn(first);return ()=>set.delete(fn);};
+ const api={snapshot:()=>latest,getSelection:()=>owner,
+  subscribe:subscribe(residents,latest),subscribeCatalog:subscribe(catalog,{phase:'current',checked_at:time,cases:[user]})};
+ const f=await mount(()=>state(),{resident:()=>api,selection:()=>station,current:api.getSelection,now:()=>time,
+  reopen:id=>{opens.push(id);station=owner;return true;}});
+ const visible=value=>{f.doc.hidden=!value;f.doc.listeners.visibilitychange();};
+ function notify(phase,person,checked_at){
+  latest={phase,selection:person,checked_at};owner=person;if(!person)station=null;
+  f.ui.sync();for(const fn of residents)fn(latest);
+ }
+ await f.toggle(true);
+ const draft=f.one('textarea');draft.value='Revisa el sitio público';draft.oninput();
+ f.one('Revisar encargo').onclick();
+ return {...f,opens,user,visible,click:()=>f.one('a').onclick(),advance:n=>{time+=n;},
+  expire(){time+=120001;notify('reconnecting',null,1000);},
+  resident:(person=user,phase='standby')=>notify(phase,person,time),
+  catalog:(rows=[user],phase='current')=>{for(const fn of catalog)fn({phase,cases:rows,checked_at:time});},
+  observerCount:()=>catalog.size+residents.size};
+}
+for(const first of ['resident','catalog']){
+ test('return from the private viewer needs fresh access in either order, first '+first,async()=>{
+  const f=await viewerFixture();
+  f.click();f.visible(false);f.expire();assert.equal(f.details.hidden,true);
+  assert.equal(f.one('textarea').value,'');assert.equal(f.one('manus-exact').textContent,'');
+  assert.equal(f.one('manus-answer').textContent,'');assert.equal(f.one('a').href,undefined);
+  f.visible(true);f[first]();await next();assert.deepEqual(f.opens,[]);
+  f[first==='resident'?'catalog':'resident']();f.resident();await next();
+  assert.deepEqual(f.opens,['demo']);assert.equal(f.observerCount(),0);
+  assert.equal(f.details.open,true);assert.equal(f.details.hidden,false);
+  // Native details dispatches toggle after a programmatic open.
+  f.details.listeners.toggle();await next();
+  assert.deepEqual(f.calls.map(c=>c.body),[{action:'status'},{action:'status'}]);
+  assert.equal(f.one('manus-confirm').hidden,true);
+ });
+}
+test('ordinary tab changes, revoked access, close and stale callbacks cannot reopen the panel',async()=>{
+ for(const reason of ['no click','short visit','late hide','close','dispose','manual','denied','other','read-only','missing','timeout']){
+  const f=await viewerFixture();
+  if(reason!=='no click')f.click();
+  if(reason==='late hide')f.advance(6000);
+  f.visible(false);
+  if(reason==='short visit'){f.visible(true);f.visible(false);}
+  f.expire();
+  if(reason==='close')f.ui.sync(false);
+  if(reason==='manual')f.ui.cancelReturn();
+  if(reason==='dispose'){f.ui.dispose();assert.equal(f.observerCount(),0);continue;}
+  if(reason==='denied')f.resident(null,'unauthorized');
+  if(reason==='other')f.resident({...f.user,case_id:'other'});
+  if(reason==='read-only')f.resident({...f.user,can_enqueue:false});
+  if(reason==='missing')f.catalog([]);
+  f.visible(true);if(reason==='timeout')f.advance(66000);
+  f.resident();f.catalog();await next();
+  assert.deepEqual(f.opens,[],reason);assert.equal(f.calls.length,1,reason);assert.equal(f.observerCount(),0,reason);
+ }
 });

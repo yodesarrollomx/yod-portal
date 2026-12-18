@@ -1,5 +1,6 @@
 // A private task belongs to one authorized station. No project text is prefilled.
 import {createManusClient} from './manus-client.mjs?v=1';
+import {AUTHORITY_LEASE_MS,authorityIsCurrent} from './authority-lease.mjs?v=unified283';
 
 export function enabledCase(selection,current){
  const eligible=s=>s?.can_enqueue===true&&s.record_only!==true&&s.case_id&&
@@ -24,7 +25,64 @@ const pending=t=>['running','waiting'].includes(t?.status);
 const usd=c=>(c*.005).toFixed(c%2?3:2);
 const when=ms=>new Date(ms).toLocaleString('es-MX',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
 
-export function mountManus({sidebar,anchor,selection,current,mint,doc=document,client=createManusClient({mint}),delay=setTimeout,cancel=clearTimeout}){
+// The OS tears down this frame on session change. A return ticket lives only
+// in that frame, carries no task content, and never replaces authorization.
+function viewerReturn({doc,resident,reopen,show,now}){
+ let click=null,trip=null;
+ function cancel(){
+  click=null;
+  const old=trip;trip=null;
+  old?.offCatalog?.();old?.offResident?.();
+ }
+ function check(t){
+  if(t!==trip)return;
+  const time=now(),s=t.api.snapshot();
+  if(resident()!==t.api||['unauthorized','loading','selection_required'].includes(s.phase)||
+     (s.selection&&enabledCase(s.selection,s.selection)!==t.id))return cancel();
+  if(s.phase==='reconnecting'&&Number.isFinite(s.checked_at)&&time-s.checked_at>=AUTHORITY_LEASE_MS)t.expired=true;
+  if(doc.hidden||!t.awake||t.opening)return;
+  if(time-t.awake>65000)return cancel();
+  if(!t.expired){
+   // A short visit needs only the regular foreground refresh.
+   if(authorityIsCurrent(s.checked_at,time))cancel();
+   return;
+  }
+  if(!authorityIsCurrent(t.catalog,time)||!authorityIsCurrent(s.checked_at,time)||
+     t.catalog<t.left||s.checked_at<t.left||enabledCase(s.selection,t.api.getSelection())!==t.id)return;
+  t.opening=true;
+  // This may reopen the station, but never sends a prompt or starts audio.
+  Promise.resolve(reopen(t.id)).then(ok=>{
+   if(ok&&t===trip&&!doc.hidden&&resident()===t.api&&authorityIsCurrent(t.catalog,now())&&
+      enabledCase(t.api.snapshot().selection,t.api.getSelection())===t.id)show(t.id);
+  }).catch(()=>{}).finally(()=>{if(trip===t)cancel();});
+ }
+ function change(id){
+  if(!doc.hidden){
+   click=null;
+   if(trip){trip.awake=now();check(trip);}
+   return;
+  }
+  const start=click,time=now();cancel();
+  if(!id||start?.id!==id||time<start.at||time-start.at>5000)return;
+  const api=resident?.();
+  if(!api?.subscribeCatalog||!api.subscribe||!reopen)return;
+  const t=trip={api,id,left:time,catalog:null};
+  t.offCatalog=api.subscribeCatalog(c=>{
+   if(trip!==t)return;
+   const row=c.cases?.find(v=>v.case_id===id);
+   if(c.phase==='unauthorized'||c.phase==='current'&&enabledCase(row,row)!==id)return cancel();
+   t.catalog=c.phase==='current'?c.checked_at:null;
+   check(t);
+  });
+  // Both subscriptions synchronously deliver their initial snapshot.
+  if(trip!==t){t.offCatalog();return;}
+  t.offResident=api.subscribe(()=>check(t));
+  if(trip!==t)t.offResident();
+ }
+ return {arm(id){cancel();click={id,at:now()};},change,cancel};
+}
+
+export function mountManus({sidebar,anchor,selection,current,mint,resident,reopen,now=Date.now,doc=document,client=createManusClient({mint}),delay=setTimeout,cancel=clearTimeout}){
  let owner=null,epoch=0,timer=null,flight=null,data=null,confirming=null,stale=true,selected=null;
  const create=(parent,tag,cls='',label='')=>{
   const el=doc.createElement(tag);if(cls)el.className=cls;
@@ -61,6 +119,11 @@ export function mountManus({sidebar,anchor,selection,current,mint,doc=document,c
  const back=create(question,'button','','Volver');
  const allowed=()=>enabledCase(selection(),current());
  const live=()=>!!owner&&panel.open&&!panel.hidden&&owner===allowed();
+ const returning=viewerReturn({doc,resident,reopen,now,show:id=>{
+  sync();
+  if(owner===id&&!panel.hidden&&!panel.open)panel.open=true;
+ }});
+ viewer.onclick=()=>{if(live()&&!viewer.hidden&&viewer.href)returning.arm(owner);};
  function pause(){if(timer!==null)cancel(timer);timer=null;}
  function dismiss(){
   confirming=null;exact.textContent='';warning.textContent='';question.hidden=true;
@@ -73,7 +136,8 @@ export function mountManus({sidebar,anchor,selection,current,mint,doc=document,c
   timeline.replaceChildren();viewer.removeAttribute('href');viewer.hidden=true;
   list.hidden=card.hidden=compose.hidden=stop.hidden=true;refresh.disabled=false;
  }
- function sync(){
+ function sync(visible=true){
+  if(!visible)returning.cancel();
   const id=allowed();
   if(owner===id)return;
   panel.open=false;clear();owner=id;panel.hidden=!id;
@@ -160,7 +224,7 @@ export function mountManus({sidebar,anchor,selection,current,mint,doc=document,c
   renderControls();back.focus();
  }
  panel.addEventListener('toggle',()=>{
-  if(!live()){clear();sync();return;}
+  if(!live()){if(owner&&owner===allowed())returning.cancel();clear();sync();return;}
   void query();
  });
  list.onchange=()=>{if(!confirming)void query('status',list.value||null);};
@@ -168,8 +232,11 @@ export function mountManus({sidebar,anchor,selection,current,mint,doc=document,c
  refresh.onclick=()=>{if(!confirming)void query('status',stale?null:selected);};
  submit.onclick=()=>{if(confirming&&!flight)void query(confirming.action,confirming.id);};
  back.onclick=()=>{if(flight)return;const start=confirming?.action==='start';dismiss();renderControls();plan();(start?draft:stop).focus();};
- function visibility(){pause();sync();if(live()&&!doc.hidden&&!confirming&&!flight&&pending(data?.task))void query('status',selected,true);}
+ function visibility(){
+  pause();returning.change(live()?owner:null);sync();
+  if(live()&&!doc.hidden&&!confirming&&!flight&&pending(data?.task))void query('status',selected,true);
+ }
  doc.addEventListener('visibilitychange',visibility);
  clear();sync();
- return {sync,dispose(){doc.removeEventListener('visibilitychange',visibility);clear();owner=null;panel.remove();sidebar.classList.remove('with-manus');}};
+ return {sync,cancelReturn:returning.cancel,dispose(){doc.removeEventListener('visibilitychange',visibility);returning.cancel();clear();owner=null;panel.remove();sidebar.classList.remove('with-manus');}};
 }

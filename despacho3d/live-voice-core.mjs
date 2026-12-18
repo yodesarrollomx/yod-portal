@@ -69,7 +69,9 @@ if (open) {
   const fragments = []; let selection = null, discussionDraftCase = null, generation = 0, dismissing = false, transcriptCase = null, freshTranscript = false, previousFocus = null, voiceCaseId = null, accessPaused = false;
   const manus=mountManus?.({sidebar,anchor:voiceCard,mint:p=>transport.mintFastSession(p),
     selection:()=>dialog.open&&!compactVoice&&!accessPaused&&selection&&!pilot(selection)?selection:null,
-    current:()=>window.YodResidentAgents?.getSelection?.()});
+    current:()=>window.YodResidentAgents?.getSelection?.(),resident:()=>window.YodResidentAgents,
+    reopen:id=>dialog.open&&!compactVoice&&!dismissing&&!selection&&accessPaused&&!active(voice.snapshot())&&
+      openForCase(id,workspace.getTab(),{startVoice:false})});
   let interaction=null,voiceInteractionEpoch=window.crypto.randomUUID();
   const classicInteractions=document.createElement('section');classicInteractions.className='station-interactions';classicInteractions.setAttribute('aria-label','Acciones en esta pantalla');classicInteractions.hidden=true;chatPanel.append(classicInteractions);
   const agentName=()=>selection?stationIdentity(selection).name:'Autón';
@@ -84,7 +86,7 @@ if (open) {
     }catch{}
   }
   function visibility(value){
-    manus?.sync();setParentTeamHidden(value);
+    manus?.sync(value);setParentTeamHidden(value);
     window.dispatchEvent(new CustomEvent('yod-agents-visibility',{detail:value}));
   }
   const setText = (id,text) => {if(node(id).textContent!==text)node(id).textContent=text;};
@@ -406,6 +408,7 @@ if (open) {
     if(selection?.goals?.ready&&!goalReader.busy)void goalReader.read();
   });
   node('station-reconnect').addEventListener('click',async()=>{
+    manus?.cancelReturn();
     node('station-reconnect').disabled=true;
     try{
       const resident=window.YodResidentAgents;await resident?.refresh?.();
@@ -426,7 +429,7 @@ if (open) {
   function bindResident() {
     const resident=window.YodResidentAgents;
     if(!resident||resident===boundResident)return;
-    unbind?.();boundResident=resident;
+    manus?.cancelReturn();unbind?.();boundResident=resident;
     unbind=resident.subscribe(state=>{
       const s=resident.getSelection();
       const access=residentAccessDecision(state,selection);
