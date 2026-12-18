@@ -918,11 +918,7 @@ export class Conversation {
    if(this.pendingPayloadHash&&pendingPayloadHash(this.selection.case_id,message.trim())!==this.pendingPayloadHash)return false;
    this.pending.message=message.trim();
   }
-  const slowPendingCancel=this.cancelRequestsInFlight.get(this.pending.request_id);
-  if(slowPendingCancel){
-   await slowPendingCancel.catch(()=>{});
-   if(sendEpoch!==this.epoch)return false;
-  }
+  if(this.cancelRequestsInFlight.has(this.pending.request_id)||this.cancelStates.get(this.pending.request_id)==='requested')return false;
   if(this.cancelledRequests.has(this.pending.request_id)||this.cancelStates.get(this.pending.request_id)==='confirmed'){this.clearPendingReceipt(this.selection.case_id,this.pending.request_id);this.pending=null;this.pendingPayloadHash=null;this.status=this.idleStatus;this.emit();return false;}
   // R2-03 + R3-03 + R5-02 + R6-01: Mark request as slow-touched and persist minimal unconfirmed recovery receipt
   // BEFORE slow enqueue so cancel() requires Portero authority and reload reuses the exact same request_id.

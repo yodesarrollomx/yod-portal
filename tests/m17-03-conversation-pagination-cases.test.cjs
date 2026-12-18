@@ -1699,3 +1699,50 @@ test('R6-01 Portal: cancel race during fast->slow transition blocks fallback acr
   assert.equal(cB.cancelledRequests.has('req-r6-b'), false);
   cB.close();
 });
+
+test('R6-01B Portal: synchronous guard blocks retry while slow cancel is in-flight (both confirmed & network-uncertain cancel produce 0 extra enqueues and 0 null deref)', async () => {
+  const {Conversation} = await import('../despacho3d/conversation.mjs');
+
+  for (const mode of ['confirmed', 'uncertain']) {
+    const caseId = 'caso-r6-01b-' + mode;
+    let enqueueCalls = 0;
+    let releaseCancel;
+    let onCancelStarted;
+    const cancelStarted = new Promise(r => { onCancelStarted = r; });
+    const transport = {
+      resolveCurrent: async () => ({...CURRENT, case_id: caseId}),
+      read: async () => makeSnapshot(caseId, {conversation: [], jobs: [], events: []}),
+      enqueue: async () => {
+        enqueueCalls++;
+        if (enqueueCalls === 1) throw Error('timeout'); // leaves status='unconfirmed' with pending
+        return {ok: true, case_id: caseId, request_id: 'req-r6-01b-' + mode, source_revision: 'rev-1', job_id: 'job-unexpected', state: 'queued'};
+      },
+      cancelTurn: async ({request_id}) => new Promise((resolve, reject) => {
+        onCancelStarted();
+        releaseCancel = () => {
+          if (mode === 'confirmed') resolve({ok: true, request_id, state: 'cancelled'});
+          else reject(Error('unavailable'));
+        };
+      })
+    };
+    const conv = new Conversation({transport, fast: null, uuid: () => 'req-r6-01b-' + mode, recoveryStore: false});
+    assert.equal(await conv.open(), true);
+    assert.equal(await conv.send('Envío lento con acuse perdido'), false);
+    assert.equal(conv.status, 'unconfirmed');
+    assert.equal(enqueueCalls, 1);
+
+    const cancelP = conv.cancel('req-r6-01b-' + mode);
+    await cancelStarted;
+
+    // User clicks Retry while cancelTurn is still in-flight -> MUST return false synchronously (0 crash, 0 second enqueue)
+    const retryRes = await conv.send('Envío lento con acuse perdido');
+    assert.equal(retryRes, false, `retry during in-flight ${mode} cancel MUST return false`);
+    assert.equal(enqueueCalls, 1, `0 second enqueue allowed during ${mode} cancel`);
+
+    releaseCancel();
+    const cancelRes = await cancelP;
+    assert.equal(cancelRes, mode === 'confirmed');
+    assert.equal(enqueueCalls, 1, `final enqueue count stays 1 (0 jobs created) for ${mode}`);
+    conv.close();
+  }
+});
