@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "revision": "2026-12-16.sala-auto.1",
-  "checked_at": "2026-12-16",
+  "revision": "2026-12-17.despacho-manus.1",
+  "checked_at": "2026-12-17",
   "priorities": [
     "vender_mas",
     "margen_y_control",
@@ -17345,6 +17345,42 @@
         "sala_autopublicar.py nace en --dry-run, bloquea --live si REGLAS.autopublicar_activo != 1 o faltan scopes Meta, deriva Page Access Token en memoria redactado y respeta ventana horaria Hermosillo.",
         "edge/src/worker.js valida Portero en vivo (bypassCache: true) en escrituras y restringe CORS a orígenes oficiales."
       ]
+    },
+    {
+      "id": "CHG-DESPACHO-MANUS-20261217",
+      "components": [
+        "SYS-YOD-OS",
+        "SYS-DESPACHO",
+        "SYS-DESPACHO-3D",
+        "GAS-PORTERO",
+        "SVC-AUTON-CLOUD",
+        "STORE-AUTON-ESTADO",
+        "SYS-SALA",
+        "SYS-INVERSION",
+        "SYS-AMALAYA",
+        "SYS-EMD"
+      ],
+      "proposal": "Desde el puesto clásico habilitado, mostrar encargos públicos de lectura en una computadora remota. Un formulario propio confirma el gasto antes de iniciar. La vista presenta actividad, créditos, respuesta, detención y acceso al visor privado de Manus. No modifica el flujo de voz, la matriz de permisos ni los demás tableros.",
+      "status": "propuesto",
+      "approval": "Dirección solicitó continuar el piloto privado con visibilidad del consumo por tarea.",
+      "tests": [
+        "node scripts/arquitectura.cjs --check",
+        "node scripts/verificar-impacto.cjs --repo yodesarrollomx/yod-portal",
+        "node scripts/versiones.cjs --check",
+        "node --test tests/*.cjs",
+        "node verify-os.cjs",
+        "node verify-portal.cjs",
+        "node verify-accesos.cjs",
+        "node verify-obra-app.cjs",
+        "Pruebas sintéticas de sesión, aislamiento, confirmación, estados inciertos y control del gasto."
+      ],
+      "deployment": "PR del portal y verificación independiente del servicio privado antes de habilitar la integración. Una respuesta incompleta de una escritura requiere conciliación.",
+      "invariants": [
+        "POST /fast/manus con autorización efímera del caso. El servidor comprueba el propietario antes de procesar cada solicitud.",
+        "Enviar sólo texto escrito para lectura pública. Sin adjuntos, credenciales del proveedor, historiales ni sesiones locales.",
+        "Cancelar consultas y purgar la vista al cerrar el puesto o perder autoridad. Sólo consultar actividad mientras esté visible."
+      ],
+      "rollback": "Revertir el PR del portal para retirar la interfaz. No reenviar encargos en curso ni alterar los registros de tareas de la nube."
     }
   ],
   "data_contracts": [
@@ -23046,6 +23082,24 @@
         "SVC-SALA-PRODUCTOR",
         "SVC-SALA-EJECUTOR",
         "EXT-ACTIONS"
+      ]
+    },
+    {
+      "repo": "yodesarrollomx/yod-portal",
+      "prefix": "tests/manus-client.test.cjs",
+      "components": [
+        "SYS-YOD-OS",
+        "SYS-DESPACHO",
+        "SYS-DESPACHO-3D"
+      ]
+    },
+    {
+      "repo": "yodesarrollomx/yod-portal",
+      "prefix": "tests/manus-panel.test.cjs",
+      "components": [
+        "SYS-YOD-OS",
+        "SYS-DESPACHO",
+        "SYS-DESPACHO-3D"
       ]
     }
   ],
