@@ -1534,3 +1534,168 @@ test('R5-02 Portal: slow-only lost-ACK and fast->slow fallback with Cloud 200 fa
   assert.equal(await inFlight, false);
   cFastOnly.close();
 });
+
+// ============================================================================
+// R6-01 · Cancel race during fast -> slow transition (deterministic barriers)
+// ============================================================================
+
+test('R6-01 Portal: cancel race during fast->slow transition blocks fallback across requested cancel (0 enqueue) AND post-await isSlowTouched blocks false cancel for both confirmed & lost-ACK Portero enqueue', async () => {
+  const {Conversation} = await import('../despacho3d/conversation.mjs');
+
+  // Variante A(i): /fast/turn in flight -> cancel() held in client.cancel() -> /fast/turn fails with fallback error ->
+  // send() MUST wait for pendingCancel instead of crossing into Portero -> 0 enqueue calls, clean confirmed cancel!
+  const caseA1 = 'caso-r6-01-a1';
+  let enqueueCallsA1 = 0;
+  let rejectTurnA1 = null;
+  let releaseCancelA1 = null;
+  const turnEnteredA1 = new Promise(r => { /* resolved below */ });
+  let onTurnEnteredA1 = null;
+  const waitTurnA1 = new Promise(r => { onTurnEnteredA1 = r; });
+  let onCancelEnteredA1 = null;
+  const waitCancelA1 = new Promise(r => { onCancelEnteredA1 = r; });
+
+  const cA1 = new Conversation({
+    transport: {
+      resolveCurrent: async () => ({...CURRENT, case_id: caseA1, actor_id: 'actor-r6'}),
+      read: async () => makeSnapshot(caseA1),
+      enqueue: async () => { enqueueCallsA1++; return {ok: true, state: 'queued', case_id: caseA1, request_id: 'req-r6-a1', job_id: 'job-err', source_revision: 'rev-1'}; }
+    },
+    fast: {
+      warm: async () => true,
+      turn: async () => new Promise((_, reject) => {
+        onTurnEnteredA1();
+        rejectTurnA1 = reject;
+      }),
+      cancel: async ({request_id}) => new Promise(resolve => {
+        onCancelEnteredA1();
+        releaseCancelA1 = () => resolve({ok: true, request_id, state: 'cancelled', authority_scope: 'fast_lane_only', portero_confirmed: false, known_in_fast_lane: true});
+      })
+    },
+    uuid: () => 'req-r6-a1',
+    recoveryStore: false
+  });
+  void turnEnteredA1;
+  assert.equal(await cA1.open(), true);
+  const sendPA1 = cA1.send('Transición cancelada a tiempo');
+  await waitTurnA1;
+  const cancelPA1 = cA1.cancel('req-r6-a1');
+  await waitCancelA1;
+  assert.equal(cA1.cancelStates.get('req-r6-a1'), 'requested');
+  // Fast turn fails while client.cancel() is still held at barrier!
+  rejectTurnA1(Object.assign(Error('unavailable'), {code: 'unavailable', started: false}));
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(enqueueCallsA1, 0, 'fallback MUST NOT invoke Portero enqueue while cancel is in flight');
+  // Release client.cancel() -> confirms cleanly with 0 Portero jobs!
+  releaseCancelA1();
+  assert.equal(await cancelPA1, true);
+  assert.equal(await sendPA1, false);
+  assert.equal(enqueueCallsA1, 0, '0 jobs created in Portero after pre-fallback cancel');
+  assert.equal(cA1.cancelStates.get('req-r6-a1'), 'confirmed');
+  cA1.close();
+
+  // Variante A(ii): Post-await isSlowTouched guard when slow enqueue CONFIRMS in Portero while client.cancel() is paused ->
+  // cancel() MUST return false (rejected), 0 cancelledRequests, 0 false cancelled notice!
+  const caseA2 = 'caso-r6-01-a2';
+  const jobsA2 = [];
+  const msgsA2 = [];
+  let releaseCancelA2 = null;
+  let onCancelEnteredA2 = null;
+  const waitCancelA2 = new Promise(r => { onCancelEnteredA2 = r; });
+  const trA2 = {
+    resolveCurrent: async () => ({...CURRENT, case_id: caseA2, actor_id: 'actor-r6'}),
+    read: async () => makeSnapshot(caseA2, {conversation: msgsA2, jobs: jobsA2}),
+    enqueue: async p => {
+      jobsA2.push({case_id: caseA2, job_id: 'job-r6-a2', enqueue_request_id: p.request_id, status: 'queued'});
+      msgsA2.push({case_id: caseA2, message_id: 'u-r6-a2', job_id: 'job-r6-a2', request_id: p.request_id, role: 'user', created_at: '2026-12-18T14:00:00Z', body_json: JSON.stringify({message: p.message, request_id: p.request_id})});
+      return {ok: true, state: 'queued', case_id: caseA2, request_id: p.request_id, job_id: 'job-r6-a2', source_revision: 'rev-1'};
+    }
+  };
+  const cA2 = new Conversation({
+    transport: trA2,
+    fast: {
+      warm: async () => true,
+      cancel: async ({request_id}) => new Promise(resolve => {
+        onCancelEnteredA2();
+        releaseCancelA2 = () => resolve({ok: true, request_id, state: 'cancelled', authority_scope: 'fast_lane_only', portero_confirmed: false, known_in_fast_lane: true});
+      })
+    },
+    uuid: () => 'req-r6-a2',
+    recoveryStore: false
+  });
+  assert.equal(await cA2.open(), true);
+  // Start cancel while slowTouched is initially false (before slow enqueue lands!)
+  cA2.fastTurns.push({id: 'req-r6-a2', request_id: 'req-r6-a2', message: 'Carrera confirmada', reply: '', phase: 'thinking', saved: false, created_at: '2026-12-18T14:00:00Z', finished: 0});
+  const cancelPA2 = cA2.cancel('req-r6-a2');
+  await waitCancelA2;
+  // Simulate slow enqueue landing and confirming in Portero while client.cancel() was paused!
+  cA2.slowTouchedRequests.add('req-r6-a2');
+  const enqAckA2 = await trA2.enqueue({case_id: caseA2, request_id: 'req-r6-a2', message: 'Carrera confirmada'});
+  cA2.accepted = {job_id: enqAckA2.job_id, request_id: 'req-r6-a2', message: 'Carrera confirmada'};
+  // Release held 200 fast_lane_only response from Cloud -> post-await isSlowTouched MUST refuse confirmation!
+  releaseCancelA2();
+  assert.equal(await cancelPA2, false, 'post-await isSlowTouched MUST return false when Portero confirmed queued job');
+  assert.equal(cA2.cancelStates.get('req-r6-a2'), 'rejected');
+  assert.equal(cA2.cancelledRequests.has('req-r6-a2'), false);
+  assert.ok(!cA2.fastNotice.includes('La acción fue cancelada'), '0 false cancelled notice');
+  assert.equal(await cA2.refresh(), true);
+  assert.equal(cA2.model.jobs.length, 1);
+  assert.equal(cA2.model.jobs[0].status, 'queued');
+  assert.equal(cA2.fastNotice, '');
+  cA2.close();
+
+  // Variante B: Same race when Portero persists queued job and LOSES the ACK of enqueue (pending unconfirmed)
+  // while client.cancel() was held -> cancel() MUST return false (uncertain), 0 false cancelled notice,
+  // and refresh() shows the live queued job in Portero!
+  const caseB = 'caso-r6-01-b';
+  const jobsB = [];
+  const msgsB = [];
+  let releaseCancelB = null;
+  let onCancelEnteredB = null;
+  const waitCancelB = new Promise(r => { onCancelEnteredB = r; });
+  const trB = {
+    resolveCurrent: async () => ({...CURRENT, case_id: caseB, actor_id: 'actor-r6'}),
+    read: async () => makeSnapshot(caseB, {conversation: msgsB, jobs: jobsB})
+  };
+  const cB = new Conversation({
+    transport: trB,
+    fast: {
+      warm: async () => true,
+      cancel: async ({request_id}) => new Promise(resolve => {
+        onCancelEnteredB();
+        releaseCancelB = () => resolve({ok: true, request_id, state: 'cancelled', authority_scope: 'fast_lane_only', portero_confirmed: false, known_in_fast_lane: true});
+      }),
+      operations: async () => ({
+        ok: true,
+        case_id: caseB,
+        operations: [{request_id: 'req-r6-b', case_id: caseB, operation: 'conversation_turn', state: 'cancelled', authority_scope: 'fast_lane_only', portero_confirmed: false, known_in_fast_lane: true}]
+      })
+    },
+    uuid: () => 'req-r6-b',
+    recoveryStore: false
+  });
+  assert.equal(await cB.open(), true);
+  cB.fastTurns.push({id: 'req-r6-b', request_id: 'req-r6-b', message: 'Carrera acuse perdido', reply: '', phase: 'thinking', saved: false, created_at: '2026-12-18T14:00:00Z', finished: 0});
+  const cancelPB = cB.cancel('req-r6-b');
+  await waitCancelB;
+  // Portero persisted the queued job while ACK was lost (client sees slowTouched + pending unconfirmed)
+  jobsB.push({case_id: caseB, job_id: 'job-r6-b', enqueue_request_id: 'req-r6-b', status: 'queued'});
+  msgsB.push({case_id: caseB, message_id: 'u-r6-b', job_id: 'job-r6-b', request_id: 'req-r6-b', role: 'user', created_at: '2026-12-18T14:00:00Z', body_json: JSON.stringify({message: 'Carrera acuse perdido', request_id: 'req-r6-b'})});
+  cB.slowTouchedRequests.add('req-r6-b');
+  cB.pending = {case_id: caseB, expected_revision: 'rev-1', request_id: 'req-r6-b', message: 'Carrera acuse perdido'};
+  cB.status = 'unconfirmed';
+  releaseCancelB();
+  assert.equal(await cancelPB, false, 'post-await isSlowTouched MUST return false when slow enqueue lost ACK');
+  assert.equal(cB.cancelStates.get('req-r6-b'), 'uncertain');
+  assert.equal(cB.cancelledRequests.has('req-r6-b'), false);
+  assert.ok(!cB.fastNotice.includes('La acción fue cancelada'), '0 false cancelled notice');
+  assert.equal(cB.pending?.request_id, 'req-r6-b', 'pending preserved until Portero reconciles');
+
+  assert.equal(await cB.refresh(), true);
+  assert.equal(cB.model.jobs.length, 1);
+  assert.equal(cB.model.jobs[0].status, 'queued');
+  assert.equal(cB.status, 'processing');
+  assert.equal(cB.fastNotice, '', 'refresh() shows live queued job with 0 cancelled notice');
+  assert.equal(cB.cancelStates.get('req-r6-b'), 'rejected');
+  assert.equal(cB.cancelledRequests.has('req-r6-b'), false);
+  cB.close();
+});

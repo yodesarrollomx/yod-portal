@@ -222,7 +222,7 @@ export function validateConversation(v,id){
  return model;
 }
 export class Conversation {
- constructor({transport,notify=()=>{},uuid=()=>crypto.randomUUID(),timeout=55000,fast=null,sessions=null,now=()=>Date.now(),recoveryStore=undefined,actorId=null,getActor=null}){Object.assign(this,{transport,notify,uuid,timeout,now,fastOverride:fast,sessions,recoveryStoreOption:recoveryStore,actorIdOption:actorId,getActorOption:getActor,currentActor:null,lastSnapshotActor:null,sessionPinRelease:null,fastClientRef:null,fastTurns:[],fastNotice:'',fastNoticeRequestId:null,fastNoticesByRequest:new Map(),cancelStates:new Map(),lastCancelOutcome:null,slowTouchedRequests:new Set(),diagnosticRequestId:null,fastDownUntil:0,fastAbort:null,selection:null,model:null,pending:null,pendingPayloadHash:null,accepted:null,status:'disconnected',busy:false,epoch:0,profile:null,stale:false,profileListeners:new Set(),attemptSeq:0,lastAttemptId:null,attemptHistory:new Map(),cancelledRequests:new Set(),activeRequestId:null,fallbackRequestId:null,recoverySnapshot:null,paginatedMode:false,pageLimit:null});}
+ constructor({transport,notify=()=>{},uuid=()=>crypto.randomUUID(),timeout=55000,fast=null,sessions=null,now=()=>Date.now(),recoveryStore=undefined,actorId=null,getActor=null}){Object.assign(this,{transport,notify,uuid,timeout,now,fastOverride:fast,sessions,recoveryStoreOption:recoveryStore,actorIdOption:actorId,getActorOption:getActor,currentActor:null,lastSnapshotActor:null,sessionPinRelease:null,fastClientRef:null,fastTurns:[],fastNotice:'',fastNoticeRequestId:null,fastNoticesByRequest:new Map(),cancelStates:new Map(),cancelRequestsInFlight:new Map(),lastCancelOutcome:null,slowTouchedRequests:new Set(),diagnosticRequestId:null,fastDownUntil:0,fastAbort:null,selection:null,model:null,pending:null,pendingPayloadHash:null,accepted:null,status:'disconnected',busy:false,epoch:0,profile:null,stale:false,profileListeners:new Set(),attemptSeq:0,lastAttemptId:null,attemptHistory:new Map(),cancelledRequests:new Set(),activeRequestId:null,fallbackRequestId:null,recoverySnapshot:null,paginatedMode:false,pageLimit:null});}
  isSlowTouched(reqId){
   return text(reqId)&&(this.slowTouchedRequests.has(reqId)
    ||this.pending?.request_id===reqId
@@ -521,14 +521,15 @@ export class Conversation {
   }
   this.reconcileFast();
  }
- // R4-02 + R5-02: Explicit 4-state cancel protocol (requested -> confirmed | rejected | uncertain).
+ // R4-02 + R5-02 + R6-01: Explicit 4-state cancel protocol (requested -> confirmed | rejected | uncertain).
  // - NEVER auto-confirms cancellation locally without authoritative server confirmation for the lane where the job lives.
- // - Slow-only and fast->slow fallback requests require Portero authority (transport.cancelTurn/cancel) to confirm;
- //   a Cloud fast_lane_only / portero_confirmed=false 200 stops residual fast work but NEVER marks Portero jobs cancelled.
- // - Purely fast-lane requests keep pre-commit confirmation via Cloud 200 and reject honestly on 409 already_committed/already_completed.
+ // - Tracks cancelRequestsInFlight per request_id so fast->slow fallback waits and cannot cross a requested cancel.
+ // - Re-checks isSlowTouched(target) AFTER await client.cancel() so a concurrent slow enqueue (confirmed or lost-ACK)
+ //   NEVER gets confirmed by a Cloud fast_lane_only / portero_confirmed=false 200.
  async cancel(requestId=null){
   const target=text(requestId)?requestId:(this.activeRequestId||this.pending?.request_id||this.accepted?.request_id||this.fastTurns.find(t=>t.phase!=='done')?.request_id||null);
   if(!text(target)||!this.selection?.case_id)return false;
+  if(this.cancelRequestsInFlight.has(target))return this.cancelRequestsInFlight.get(target);
   const epoch=this.epoch,caseId=this.selection.case_id;
   const finalizeConfirmedCancel=()=>{
    this.cancelStates.set(target,'confirmed');
@@ -575,67 +576,81 @@ export class Conversation {
   this.lastCancelOutcome={request_id:target,state:'requested'};
   this.emit();
 
-  // Case B: Purely fast-lane request (NEVER touched slow enqueue).
-  if(!slowTouched&&hasFastCancel){
-   let serverRes=null,serverErr=null;
-   try{serverRes=await client.cancel({case_id:caseId,request_id:target});}
-   catch(error){serverErr=error;}
-   if(epoch!==this.epoch)return false;
-   if(!serverErr&&serverRes?.ok===true&&serverRes?.state==='cancelled'){
-    if(serverRes.portero_confirmed===true||inFastLane||serverRes.known_in_fast_lane!==false){
+  const run=(async()=>{
+   // Case B: Purely fast-lane request (NEVER touched slow enqueue before await).
+   if(!slowTouched&&hasFastCancel){
+    let serverRes=null,serverErr=null;
+    try{serverRes=await client.cancel({case_id:caseId,request_id:target});}
+    catch(error){serverErr=error;}
+    if(epoch!==this.epoch)return false;
+    // R6-01: Revalidate isSlowTouched(target) AFTER await client.cancel() in case slow enqueue touched Portero!
+    const slowTouchedAfter=this.isSlowTouched(target);
+    if(!serverErr&&serverRes?.ok===true&&serverRes?.state==='cancelled'){
+     if(serverRes.portero_confirmed===true){
+      return finalizeConfirmedCancel();
+     }
+     if(!slowTouchedAfter&&(inFastLane||serverRes.known_in_fast_lane!==false)){
+      return finalizeConfirmedCancel();
+     }
+     // Slow lane touched Portero during await OR Cloud only returned an unknown fast_lane_only tombstone ->
+     // stop any residual fast-lane stream ONLY and require authoritative Portero check below!
+     if(this.activeRequestId===target&&!this.pending){this.fastAbort?.abort();this.fastAbort=null;}
+     this.fastTurns=this.fastTurns.filter(t=>t.request_id!==target);
+    }else{
+     const errCode=serverErr?.code||serverErr?.message||serverRes?.error||'unavailable';
+     if(errCode==='already_committed'||errCode==='already_completed'){
+      return markRejected(errCode,true)();
+     }
+     return markUncertain(errCode);
+    }
+   }
+
+   // Case A: Request touched the slow lane (slow-only OR fast->slow fallback) or lacked fast-lane authority.
+   if(slowTouched&&hasFastCancel){
+    let fastRes=null,fastErr=null;
+    try{fastRes=await client.cancel({case_id:caseId,request_id:target});}
+    catch(error){fastErr=error;}
+    if(epoch!==this.epoch)return false;
+    const fastErrCode=fastErr?.code||fastErr?.message||fastRes?.error||null;
+    if(fastErrCode==='already_committed'||fastErrCode==='already_completed'){
+     return markRejected(fastErrCode,true)();
+    }
+    if(!fastErr&&fastRes?.ok===true&&fastRes?.state==='cancelled'){
+     if(fastRes.portero_confirmed===true)return finalizeConfirmedCancel();
+     // Cloud fast_lane_only cancellation only stops residual fast work; Portero remains authoritative for the slow job.
+     if(this.activeRequestId===target&&!this.pending){this.fastAbort?.abort();this.fastAbort=null;}
+     this.fastTurns=this.fastTurns.filter(t=>t.request_id!==target);
+    }
+   }
+
+   // Require authoritative Portero confirmation before confirming cancellation of any slow/fallback job.
+   if(porteroCancelMethod){
+    let pRes=null,pErr=null;
+    try{pRes=await this.call(porteroCancelMethod,{case_id:caseId,request_id:target});}
+    catch(error){pErr=error;}
+    if(epoch!==this.epoch)return false;
+    if(!pErr&&pRes?.ok===true&&pRes?.state==='cancelled'){
      return finalizeConfirmedCancel();
     }
-    // Cloud only wrote a fast-lane tombstone for an unknown request -> fall through to Portero authority check.
-   }else{
-    const errCode=serverErr?.code||serverErr?.message||serverRes?.error||'unavailable';
-    if(errCode==='already_committed'||errCode==='already_completed'){
-     return markRejected(errCode,true)();
+    const pErrCode=pErr?.code||pErr?.message||pRes?.error||'unavailable';
+    if(['already_completed','already_committed','job_already_queued','job_already_running','job_already_closed','case_busy'].includes(pErrCode)){
+     return markRejected(pErrCode,false)();
     }
-    return markUncertain(errCode);
+    return markUncertain(pErrCode);
    }
-  }
 
-  // Case A: Request touched the slow lane (slow-only OR fast->slow fallback) or lacked fast-lane authority.
-  if(slowTouched&&hasFastCancel){
-   let fastRes=null,fastErr=null;
-   try{fastRes=await client.cancel({case_id:caseId,request_id:target});}
-   catch(error){fastErr=error;}
-   if(epoch!==this.epoch)return false;
-   const fastErrCode=fastErr?.code||fastErr?.message||fastRes?.error||null;
-   if(fastErrCode==='already_committed'||fastErrCode==='already_completed'){
-    return markRejected(fastErrCode,true)();
+   // No Portero cancel authority available: NEVER confirm locally!
+   const knownAliveInPortero=this.accepted?.request_id===target
+    ||this.model?.jobs?.some(j=>j.request_id===target&&j.status!=='cancelled')===true;
+   if(knownAliveInPortero){
+    return markRejected('cancel_authority_unavailable',false)();
    }
-   if(!fastErr&&fastRes?.ok===true&&fastRes?.state==='cancelled'){
-    if(fastRes.portero_confirmed===true)return finalizeConfirmedCancel();
-    // Cloud fast_lane_only cancellation only stops residual fast work; Portero remains authoritative for the slow job.
-    if(this.activeRequestId===target&&!this.pending){this.fastAbort?.abort();this.fastAbort=null;}
-    this.fastTurns=this.fastTurns.filter(t=>t.request_id!==target);
-   }
-  }
-
-  // Require authoritative Portero confirmation before confirming cancellation of any slow/fallback job.
-  if(porteroCancelMethod){
-   let pRes=null,pErr=null;
-   try{pRes=await this.call(porteroCancelMethod,{case_id:caseId,request_id:target});}
-   catch(error){pErr=error;}
-   if(epoch!==this.epoch)return false;
-   if(!pErr&&pRes?.ok===true&&pRes?.state==='cancelled'){
-    return finalizeConfirmedCancel();
-   }
-   const pErrCode=pErr?.code||pErr?.message||pRes?.error||'unavailable';
-   if(['already_completed','already_committed','job_already_queued','job_already_running','job_already_closed','case_busy'].includes(pErrCode)){
-    return markRejected(pErrCode,false)();
-   }
-   return markUncertain(pErrCode);
-  }
-
-  // No Portero cancel authority available: NEVER confirm locally!
-  const knownAliveInPortero=this.accepted?.request_id===target
-   ||this.model?.jobs?.some(j=>j.request_id===target&&j.status!=='cancelled')===true;
-  if(knownAliveInPortero){
-   return markRejected('cancel_authority_unavailable',false)();
-  }
-  return markUncertain('cancel_authority_unavailable');
+   return markUncertain('cancel_authority_unavailable');
+  })().finally(()=>{
+   if(this.cancelRequestsInFlight.get(target)===run)this.cancelRequestsInFlight.delete(target);
+  });
+  this.cancelRequestsInFlight.set(target,run);
+  return run;
  }
  // Serializable pure in-memory recovery snapshot (zero browser storage) for client reload during fallback.
  exportRecoveryState(){
@@ -700,7 +715,7 @@ export class Conversation {
   if(!transport||typeof transport[method]!=='function')throw Error('unavailable');
   let timer;try{return await Promise.race([transport[method](structuredClone(payload)),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('timeout')),this.timeout);})]);}finally{clearTimeout(timer);}
  }
- close(){this.epoch++;this.releaseSessionPin();this.fastAbort?.abort();this.fastAbort=null;this.activeRequestId=null;this.fallbackRequestId=null;this.fastTurns=[];this.fastNotice='';this.fastNoticeRequestId=null;this.fastNoticesByRequest.clear();this.cancelStates.clear();this.lastCancelOutcome=null;this.slowTouchedRequests.clear();this.diagnosticRequestId=null;this.fastClientRef=null;this.requestedCaseId=null;this.selection=null;this.currentActor=null;this.lastSnapshotActor=null;this.model=null;this.pending=null;this.pendingPayloadHash=null;this.accepted=null;this.diagnostic=null;this.stale=false;this.paginatedMode=false;this.pageLimit=null;this.status='disconnected';this.busy=false;this.emit();}
+ close(){this.epoch++;this.releaseSessionPin();this.fastAbort?.abort();this.fastAbort=null;this.activeRequestId=null;this.fallbackRequestId=null;this.fastTurns=[];this.fastNotice='';this.fastNoticeRequestId=null;this.fastNoticesByRequest.clear();this.cancelStates.clear();this.cancelRequestsInFlight.clear();this.lastCancelOutcome=null;this.slowTouchedRequests.clear();this.diagnosticRequestId=null;this.fastClientRef=null;this.requestedCaseId=null;this.selection=null;this.currentActor=null;this.lastSnapshotActor=null;this.model=null;this.pending=null;this.pendingPayloadHash=null;this.accepted=null;this.diagnostic=null;this.stale=false;this.paginatedMode=false;this.pageLimit=null;this.status='disconnected';this.busy=false;this.emit();}
  async readHistoryPage(caseId,{cursor=null,limit=null}={}){
   const payload={case_id:caseId,...(cursor!==null?{cursor}:{}),...(limit!==null?{limit}:{})};
   const raw=checked(await this.call('read',payload));
@@ -866,13 +881,26 @@ export class Conversation {
   }
  }
  async send(message){
+  const sendEpoch=this.epoch;
   let logicalRequestId=null;
   if(!this.pending&&this.canSend&&typeof message==='string'&&message.trim()&&message.length<=8000&&this.now()>=this.fastDownUntil&&this.fastClient()){
    logicalRequestId=this.uuid();
    const outcome=await this.sendFast(message,logicalRequestId);
    if(outcome!=='fallback')return outcome;
    const carriedId=this.fallbackRequestId||logicalRequestId;this.fallbackRequestId=null;
+   // R6-01: Prevent fast->slow fallback from crossing a requested/in-flight/resolved cancel.
+   const pendingCancel=this.cancelRequestsInFlight.get(carriedId);
+   if(pendingCancel){
+    await pendingCancel.catch(()=>{});
+    if(sendEpoch!==this.epoch)return false;
+   }
    if(this.cancelledRequests.has(carriedId))return false;
+   const cancelState=this.cancelStates.get(carriedId);
+   if(cancelState==='confirmed'||cancelState==='requested')return false;
+   if(cancelState==='rejected'||cancelState==='uncertain'){
+    if(this.selection?.case_id)await this.syncServerOperations(this.selection.case_id,this.epoch);
+    return false;
+   }
    logicalRequestId=carriedId;
    if(this.accepted||this.model?.processing){
     this.setFastNotice('La conversación no está disponible por el momento. Tu borrador se conserva y el trabajo anterior continúa; no se creó otro encargo.',carriedId);this.emit();return false;
@@ -890,8 +918,13 @@ export class Conversation {
    if(this.pendingPayloadHash&&pendingPayloadHash(this.selection.case_id,message.trim())!==this.pendingPayloadHash)return false;
    this.pending.message=message.trim();
   }
-  if(this.cancelledRequests.has(this.pending.request_id)){this.clearPendingReceipt(this.selection.case_id,this.pending.request_id);this.pending=null;this.pendingPayloadHash=null;this.status=this.idleStatus;this.emit();return false;}
-  // R2-03 + R3-03 + R5-02: Mark request as slow-touched and persist minimal unconfirmed recovery receipt
+  const slowPendingCancel=this.cancelRequestsInFlight.get(this.pending.request_id);
+  if(slowPendingCancel){
+   await slowPendingCancel.catch(()=>{});
+   if(sendEpoch!==this.epoch)return false;
+  }
+  if(this.cancelledRequests.has(this.pending.request_id)||this.cancelStates.get(this.pending.request_id)==='confirmed'){this.clearPendingReceipt(this.selection.case_id,this.pending.request_id);this.pending=null;this.pendingPayloadHash=null;this.status=this.idleStatus;this.emit();return false;}
+  // R2-03 + R3-03 + R5-02 + R6-01: Mark request as slow-touched and persist minimal unconfirmed recovery receipt
   // BEFORE slow enqueue so cancel() requires Portero authority and reload reuses the exact same request_id.
   this.slowTouchedRequests.add(this.pending.request_id);
   const attemptId=this.nextAttemptId(this.pending.request_id);
@@ -908,13 +941,14 @@ export class Conversation {
    if(ack?.ok===true&&ack.case_id===this.pending.case_id&&ack.request_id===this.pending.request_id&&ack.state==='completed'&&ack.deduplicated===true){
     const msgText=this.pending.message;
     this.clearPendingReceipt(currentCaseId,currentReqId);this.pending=null;this.pendingPayloadHash=null;this.clearNoticeForRequest(currentReqId);
+    if(this.cancelStates.get(currentReqId)==='uncertain')this.cancelStates.set(currentReqId,'rejected');
     if(typeof ack.reply==='string'&&ack.reply.trim()&&!this.model?.messages.some(m=>m.role==='assistant'&&m.request_id===currentReqId)){
      this.fastTurns.push({id:currentReqId,request_id:currentReqId,attempt_id:attemptId,message:msgText,reply:ack.reply,phase:'done',saved:true,meta:{source:'deduplicated'},created_at:new Date(this.now()).toISOString(),finished:this.now()});
     }
     this.status=this.idleStatus;confirmed=true;
    }else{
     if(ack?.ok!==true||ack.case_id!==this.pending.case_id||ack.request_id!==this.pending.request_id||ack.source_revision!==this.pending.expected_revision||!text(ack.job_id)||ack.state!=='queued')throw Error('unconfirmed');
-    this.accepted={job_id:ack.job_id,request_id:this.pending.request_id,message:this.pending.message};this.clearPendingReceipt(currentCaseId,currentReqId);this.pending=null;this.pendingPayloadHash=null;this.clearNoticeForRequest(currentReqId);this.status='processing';confirmed=true;
+    this.accepted={job_id:ack.job_id,request_id:this.pending.request_id,message:this.pending.message};this.clearPendingReceipt(currentCaseId,currentReqId);this.pending=null;this.pendingPayloadHash=null;this.clearNoticeForRequest(currentReqId);if(this.cancelStates.get(currentReqId)==='uncertain')this.cancelStates.set(currentReqId,'rejected');this.status='processing';confirmed=true;
    }
   }catch(error){if(epoch===this.epoch&&!this.cancelledRequests.has(currentReqId)){
    if(['unauthorized','session_changed'].includes(error?.message)){this.clearPendingReceipt(currentCaseId);this.releaseSessionPin();this.forgetProfile();this.selection=null;this.currentActor=null;this.lastSnapshotActor=null;this.model=null;this.pending=null;this.pendingPayloadHash=null;this.accepted=null;this.diagnostic={step:'envío',code:error.message};this.status='unavailable';}
