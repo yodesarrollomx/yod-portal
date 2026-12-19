@@ -20,7 +20,9 @@ const KNOWN = new Set(['unauthorized', 'unavailable', 'busy', 'rate_limited', 'm
   'invalid_subject', 'invalid_body', 'invalid_phone', 'invalid_message', 'drafts_unavailable', 'gmail_draft_failed',
   'voice_credential_cannot_approve', 'human_webauthn_not_configured', 'human_approver_not_authorized',
   'private_key_forbidden', 'webauthn_invalid_public_key', 'webauthn_origin_forbidden', 'webauthn_rpid_mismatch',
-  'escenario_congelado']);
+  'escenario_congelado',
+  'computer_use_url_blocked', 'computer_use_model_ineligible', 'computer_use_action_forbidden',
+  'computer_use_unavailable', 'browser_busy', 'browser_unavailable', 'provider_not_configured']);
 const known = code => (KNOWN.has(code) ? code : 'unavailable');
 
 export function extractCacheMeta(data = null, headers = null) {
@@ -500,5 +502,40 @@ export function createFastLaneClient({mint, fetchImpl = (...args) => globalThis.
     if (!response.ok) throw new FastLaneError(known(data?.error || (response.status === 403 ? 'director_only_forbidden' : 'unavailable')), {status: response.status});
     return data;
   }
-  return {warm, hello, turn, cancel, history, operations, billingStatus, models, saveModelPolicy, createGoal, goalStatus, reviewGoal, listGoals, tuPalabra, tuPalabraRead, tuPalabraDecide, runCouncilMilestone, listDrafts, createGmailDraft, createWhatsAppDraft, webauthnEnrollOptions, webauthnFormatCredential, lastCacheMeta: () => lastCacheMeta ? {...lastCacheMeta} : null, forget};
+  async function computerCapabilities(caseId, retried = false) {
+    const current = await ensure(caseId);
+    let response;
+    try {
+      response = await fetchImpl(current.endpoint + '/computer/capabilities', {
+        method: 'GET', cache: 'no-store', credentials: 'omit',
+        headers: {Authorization: 'Bearer ' + current.token}
+      });
+    } catch { throw new FastLaneError('unavailable'); }
+    if (response.status === 401) { forget(); if (retried) throw new FastLaneError('unauthorized', {status: 401}); return computerCapabilities(caseId, true); }
+    let data = null; try { data = await response.json(); } catch { /* keep null */ }
+    if (!response.ok) throw new FastLaneError(known(data?.error), {status: response.status});
+    return data;
+  }
+  async function computerResearch(caseIdOrPayload, payload = null, retried = false) {
+    const isObj = caseIdOrPayload && typeof caseIdOrPayload === 'object';
+    const case_id = isObj ? caseIdOrPayload.case_id : caseIdOrPayload;
+    const raw = isObj ? {...caseIdOrPayload} : {...(payload || {})};
+    delete raw.case_id;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new FastLaneError('invalid_request');
+    if (raw.request_id != null && !REQUEST_ID.test(raw.request_id)) throw new FastLaneError('invalid_request');
+    const current = await ensure(case_id);
+    let response;
+    try {
+      response = await fetchImpl(current.endpoint + '/computer/research', {
+        method: 'POST', cache: 'no-store', credentials: 'omit',
+        headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + current.token},
+        body: JSON.stringify(raw)
+      });
+    } catch { throw new FastLaneError('unavailable'); }
+    if (response.status === 401) { forget(); if (retried) throw new FastLaneError('unauthorized', {status: 401}); return computerResearch(caseIdOrPayload, payload, true); }
+    let data = null; try { data = await response.json(); } catch { /* keep null */ }
+    if (!response.ok) throw new FastLaneError(known(data?.error), {status: response.status});
+    return data;
+  }
+  return {warm, hello, turn, cancel, history, operations, billingStatus, models, saveModelPolicy, createGoal, goalStatus, reviewGoal, listGoals, tuPalabra, tuPalabraRead, tuPalabraDecide, runCouncilMilestone, listDrafts, createGmailDraft, createWhatsAppDraft, webauthnEnrollOptions, webauthnFormatCredential, computerCapabilities, computerResearch, lastCacheMeta: () => lastCacheMeta ? {...lastCacheMeta} : null, forget};
 }
