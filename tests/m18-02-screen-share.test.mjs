@@ -1087,3 +1087,285 @@ test('6. R09-R4-01: captura suspendida jamás entra en listening; congestión 36
     assert.equal(closeCalls.length, 1);
   }
 });
+
+// ============================================================================
+// 7. R09-R4-01-A/B/C/D: Reintento binario exacto sin mutar lote, revalidación
+//    pre-listening ante re-suspensión y suspensión sobrevenida en llamada,
+//    plazo conjunto de arranque con cancelación mutua y compactación <= 163,840 B PCM
+// ============================================================================
+test('7. R09-R4-01-A/B/C/D: reintento exacto 1:1, re-suspensión pre/mid-call, arranque acotado conjunto y lotes <= 163,840 B sin 413', async () => {
+  const makeFetch = ({onAudioPost, onClose, onStream} = {}) => async (url, options) => {
+    if (url.includes('/voice/gemini-stream')) {
+      if (onStream) return onStream(url, options);
+      return {ok: true, status: 200, body: new ReadableStream({start() {}})};
+    }
+    const parsed = options?.body ? JSON.parse(options.body) : null;
+    if (url.endsWith('/voice/session')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          mode: 'basic',
+          session: {id: 'gemini-live:r4-abcd'},
+          transport: {type: 'websocket', protocol: 'gemini-live-v1beta', relay: true},
+          model: {canonical_id: 'google:gemini-live-1', provider: 'google', model: 'gemini-live-1'},
+          screen_share_supported: true
+        })
+      };
+    }
+    if (url.endsWith('/voice/gemini-audio')) {
+      return onAudioPost ? onAudioPost(parsed) : {ok: true, status: 200, json: async () => ({ok: true, forwarded: true})};
+    }
+    if (url.endsWith('/voice/close')) {
+      onClose?.(parsed);
+      return {ok: true, status: 200, json: async () => ({ok: true, active: false, finalized: true, fragments: 0, blocks: 0, saved: 0, pending: 0, incomplete: false})};
+    }
+    return {ok: true, status: 200, json: async () => ({ok: true, active: true, started: true, context_ready: true, expires_at: Date.now() + 600_000, fragments: 0, blocks: 0, saved: 0, pending: 0})};
+  };
+
+  // 7a) R09-R4-01-A: Transient 503 on POST #1 MUST retry the EXACT binary batch (320 B -> 320 B identical),
+  //     keeping blocks 2..10 separate in subsequent POST (2,880 B) with 0% loss and exact FIFO order.
+  {
+    let proc = null;
+    const attempts = [];
+    class ExactRetryCtx {
+      constructor() { this.sampleRate = 16000; this.state = 'running'; this.destination = {}; }
+      createMediaStreamSource() { return {connect() {}, disconnect() {}}; }
+      createScriptProcessor() { proc = {onaudioprocess: null, connect() {}, disconnect() {}}; return proc; }
+      async resume() { this.state = 'running'; }
+      async close() { this.state = 'closed'; }
+    }
+    const audioTrack = {kind: 'audio', enabled: true, stops: 0, stop() { this.stops++; }};
+    const voice = createLiveVoice({
+      audio: {srcObject: null, muted: false, pause() {}, play: async () => {}},
+      AudioCtx: ExactRetryCtx,
+      audioPostMaxRetries: 1,
+      audioPostRetryDelayMs: 25,
+      media: {getUserMedia: async () => ({getTracks: () => [audioTrack], getAudioTracks: () => [audioTrack]})},
+      getVoiceModelSelection: () => ({voice_live: 'google:gemini-live-1', screen_frames_supported: true}),
+      schedule: () => 1,
+      cancel: () => {},
+      mint: async ({case_id}) => ({ok: true, case_id, token: 'A'.repeat(30) + '.' + 'a'.repeat(64), endpoint: 'https://synthetic-engine.onrender.com', expires_at: Date.now() + 600_000}),
+      fetchImpl: makeFetch({
+        onAudioPost: async parsed => {
+          const isFirst = attempts.length === 0;
+          const raw = Buffer.from(parsed.data, 'base64');
+          const status = isFirst ? 503 : 200;
+          attempts.push({status, data: parsed.data, raw});
+          return {ok: status === 200, status, json: async () => ({ok: status === 200, forwarded: status === 200})};
+        }
+      })
+    });
+    assert.equal(await voice.start('caso-r4a'), true);
+    const expectedInt16 = new Int16Array(10 * 160);
+    for (let b = 0; b < 10; b++) {
+      const f32 = new Float32Array(160);
+      for (let i = 0; i < 160; i++) {
+        const val = (b + 1) * 1000 + i;
+        f32[i] = val / 0x7fff;
+        expectedInt16[b * 160 + i] = Math.round((val / 0x7fff) * 0x7fff);
+      }
+      proc.onaudioprocess({inputBuffer: {getChannelData: () => f32}});
+    }
+    const deadline = Date.now() + 1500;
+    while (attempts.filter(a => a.status === 200).reduce((s, a) => s + a.raw.byteLength, 0) < 3200 && Date.now() < deadline) {
+      await new Promise(r => setTimeout(r, 10));
+    }
+    assert.ok(attempts.length >= 3, 'Debe existir intento 1 (503), reintento exacto (200) y drenado posterior (200)');
+    assert.equal(attempts[0].status, 503);
+    assert.equal(attempts[1].status, 200);
+    assert.equal(attempts[0].raw.byteLength, 320);
+    assert.equal(attempts[1].raw.byteLength, 320, 'El reintento debe conservar el tamaño exacto del lote original');
+    assert.equal(Buffer.compare(attempts[0].raw, attempts[1].raw), 0, 'El reintento debe ser binariamente idéntico al lote fallido');
+    assert.equal(attempts[1].data, attempts[0].data);
+    const delivered = Buffer.concat(attempts.filter(a => a.status === 200).map(a => a.raw));
+    assert.equal(delivered.byteLength, 3200);
+    assert.deepEqual(Array.from(new Int16Array(delivered.buffer, delivered.byteOffset, delivered.byteLength / 2)), Array.from(expectedInt16));
+    await voice.stop();
+  }
+
+  // 7b) R09-R4-01-B (startup race): AudioContext resumes to 'running' then re-suspends BEFORE SSE returns -> NEVER enters listening!
+  {
+    let ctxInst = null;
+    const phases = [];
+    const closeCalls = [];
+    const audioPosts = [];
+    class ReSuspendPreSseCtx {
+      constructor() { this.sampleRate = 16000; this.state = 'suspended'; this.destination = {}; ctxInst = this; }
+      createMediaStreamSource() { return {connect() {}, disconnect() {}}; }
+      createScriptProcessor() { return {onaudioprocess: null, connect() {}, disconnect() {}}; }
+      resume() { return new Promise(r => setTimeout(() => { this.state = 'running'; r(); }, 10)); }
+      async close() { this.state = 'closed'; }
+    }
+    const audioTrack = {kind: 'audio', enabled: true, stops: 0, stop() { this.stops++; }};
+    const voice = createLiveVoice({
+      audio: {srcObject: null, muted: false, pause() {}, play: async () => {}},
+      AudioCtx: ReSuspendPreSseCtx,
+      captureReadyTimeout: 500,
+      media: {getUserMedia: async () => ({getTracks: () => [audioTrack], getAudioTracks: () => [audioTrack]})},
+      onChange: s => phases.push(s.phase),
+      getVoiceModelSelection: () => ({voice_live: 'google:gemini-live-1', screen_frames_supported: true}),
+      schedule: () => 1,
+      cancel: () => {},
+      mint: async ({case_id}) => ({ok: true, case_id, token: 'B'.repeat(30) + '.' + 'b'.repeat(64), endpoint: 'https://synthetic-engine.onrender.com', expires_at: Date.now() + 600_000}),
+      fetchImpl: makeFetch({
+        onStream: async () => {
+          await new Promise(r => setTimeout(r, 40));
+          ctxInst.state = 'suspended';
+          return {ok: true, status: 200, body: new ReadableStream({start() {}})};
+        },
+        onAudioPost: async p => { audioPosts.push(p); return {ok: true, status: 200, json: async () => ({ok: true, forwarded: true})}; },
+        onClose: c => closeCalls.push(c)
+      })
+    });
+    assert.equal(await voice.start('caso-r4b-pre'), false);
+    assert.equal(phases.includes('listening'), false, 'Re-suspensión previa al retorno SSE jamás debe anunciar listening');
+    assert.equal(voice.snapshot().phase, 'error');
+    assert.equal(ctxInst.state, 'closed');
+    assert.equal(audioTrack.stops, 1);
+    assert.equal(closeCalls.length, 1);
+    assert.equal(audioPosts.length, 0);
+  }
+
+  // 7c) R09-R4-01-B (mid-call suspension): If AudioContext suspends mid-call and recovery fails -> degrades explicitly to error (0 silent drop in listening)
+  {
+    let ctxInst = null;
+    let proc = null;
+    const closeCalls = [];
+    class MidCallSuspendFailCtx {
+      constructor() { this.sampleRate = 16000; this.state = 'running'; this.destination = {}; this.resumeCalls = 0; ctxInst = this; }
+      createMediaStreamSource() { return {connect() {}, disconnect() {}}; }
+      createScriptProcessor() { proc = {onaudioprocess: null, connect() {}, disconnect() {}}; return proc; }
+      async resume() { this.resumeCalls++; /* stays suspended */ }
+      async close() { this.state = 'closed'; }
+    }
+    const audioTrack = {kind: 'audio', enabled: true, stops: 0, stop() { this.stops++; }};
+    const voice = createLiveVoice({
+      audio: {srcObject: null, muted: false, pause() {}, play: async () => {}},
+      AudioCtx: MidCallSuspendFailCtx,
+      captureReadyTimeout: 80,
+      media: {getUserMedia: async () => ({getTracks: () => [audioTrack], getAudioTracks: () => [audioTrack]})},
+      getVoiceModelSelection: () => ({voice_live: 'google:gemini-live-1', screen_frames_supported: true}),
+      schedule: () => 1,
+      cancel: () => {},
+      mint: async ({case_id}) => ({ok: true, case_id, token: 'C'.repeat(30) + '.' + 'c'.repeat(64), endpoint: 'https://synthetic-engine.onrender.com', expires_at: Date.now() + 600_000}),
+      fetchImpl: makeFetch({onClose: c => closeCalls.push(c)})
+    });
+    assert.equal(await voice.start('caso-r4b-mid'), true);
+    assert.equal(voice.snapshot().phase, 'listening');
+    ctxInst.state = 'suspended';
+    proc.onaudioprocess({inputBuffer: {getChannelData: () => new Float32Array(160).fill(0.2)}});
+    const deadline = Date.now() + 1000;
+    while (voice.snapshot().phase !== 'error' && Date.now() < deadline) await new Promise(r => setTimeout(r, 10));
+    assert.equal(ctxInst.resumeCalls, 1, 'Debe intentar una recuperación acotada antes de fallar');
+    assert.equal(voice.snapshot().phase, 'error');
+    assert.equal(voice.snapshot().incomplete, true);
+    assert.equal(audioTrack.stops, 1);
+    assert.equal(closeCalls.length, 1);
+  }
+
+  // 7d) R09-R4-01-C: Joint bounded startup when BOTH resume() and SSE fetch hang forever (even if fetch ignores AbortSignal)
+  {
+    let ctxInst = null;
+    const closeCalls = [];
+    class BothPendingCtx {
+      constructor() { this.sampleRate = 16000; this.state = 'suspended'; this.destination = {}; ctxInst = this; }
+      createMediaStreamSource() { return {connect() {}, disconnect() {}}; }
+      createScriptProcessor() { return {onaudioprocess: null, connect() {}, disconnect() {}}; }
+      resume() { return new Promise(() => {}); }
+      async close() { this.state = 'closed'; }
+    }
+    const audioTrack = {kind: 'audio', enabled: true, stops: 0, stop() { this.stops++; }};
+    const voice = createLiveVoice({
+      audio: {srcObject: null, muted: false, pause() {}, play: async () => {}},
+      AudioCtx: BothPendingCtx,
+      captureReadyTimeout: 80,
+      media: {getUserMedia: async () => ({getTracks: () => [audioTrack], getAudioTracks: () => [audioTrack]})},
+      getVoiceModelSelection: () => ({voice_live: 'google:gemini-live-1', screen_frames_supported: true}),
+      schedule: () => 1,
+      cancel: () => {},
+      mint: async ({case_id}) => ({ok: true, case_id, token: 'D'.repeat(30) + '.' + 'd'.repeat(64), endpoint: 'https://synthetic-engine.onrender.com', expires_at: Date.now() + 600_000}),
+      fetchImpl: makeFetch({
+        onStream: () => new Promise(() => {}), // deliberately ignores signal
+        onClose: c => closeCalls.push(c)
+      })
+    });
+    const t0 = Date.now();
+    const ok = await Promise.race([
+      voice.start('caso-r4c'),
+      new Promise(r => setTimeout(() => r('hung'), 600))
+    ]);
+    assert.equal(ok, false, 'start() debe resolver false dentro del plazo conjunto aun con SSE y resume() colgados');
+    assert.ok(Date.now() - t0 < 500);
+    assert.equal(voice.snapshot().phase, 'error');
+    assert.equal(ctxInst.state, 'closed');
+    assert.equal(audioTrack.stops, 1);
+    assert.equal(closeCalls.length, 1);
+  }
+
+  // 7e) R09-R4-01-D: Prolonged congestion (800 blocks × 128 samples = 204,800 B PCM) compacts into <= 163,840 B PCM batches
+  //     (<= 218,456 B base64 < 262,144 B Cloud limit), zero HTTP 413, 100% samples preserved in exact chronological order!
+  {
+    let proc = null;
+    const posts = [];
+    const sentBuffers = [];
+    let releaseFirstPost;
+    class ProlongedCongestionCtx {
+      constructor() { this.sampleRate = 16000; this.state = 'running'; this.destination = {}; }
+      createMediaStreamSource() { return {connect() {}, disconnect() {}}; }
+      createScriptProcessor() { proc = {onaudioprocess: null, connect() {}, disconnect() {}}; return proc; }
+      async resume() { this.state = 'running'; }
+      async close() { this.state = 'closed'; }
+    }
+    const audioTrack = {kind: 'audio', enabled: true, stops: 0, stop() { this.stops++; }};
+    const voice = createLiveVoice({
+      audio: {srcObject: null, muted: false, pause() {}, play: async () => {}},
+      AudioCtx: ProlongedCongestionCtx,
+      media: {getUserMedia: async () => ({getTracks: () => [audioTrack], getAudioTracks: () => [audioTrack]})},
+      getVoiceModelSelection: () => ({voice_live: 'google:gemini-live-1', screen_frames_supported: true}),
+      schedule: () => 1,
+      cancel: () => {},
+      mint: async ({case_id}) => ({ok: true, case_id, token: 'E'.repeat(30) + '.' + 'e'.repeat(64), endpoint: 'https://synthetic-engine.onrender.com', expires_at: Date.now() + 600_000}),
+      fetchImpl: makeFetch({
+        onAudioPost: async parsed => {
+          const raw = Buffer.from(parsed.data, 'base64');
+          const b64Len = parsed.data.length;
+          const status = b64Len > 262144 ? 413 : 200;
+          posts.push({pcmBytes: raw.byteLength, b64Len, status});
+          if (posts.length === 1) {
+            await new Promise(r => { releaseFirstPost = r; });
+          }
+          if (status === 200) sentBuffers.push(raw);
+          return {ok: status === 200, status, json: async () => ({ok: status === 200, forwarded: status === 200, ...(status === 413 ? {error: 'audio_chunk_too_large'} : {})})};
+        }
+      })
+    });
+    assert.equal(await voice.start('caso-r4d'), true);
+    const totalBlocks = 800, blockLen = 128;
+    const expectedInt16 = new Int16Array(totalBlocks * blockLen);
+    for (let b = 0; b < totalBlocks; b++) {
+      const f32 = new Float32Array(blockLen);
+      for (let i = 0; i < blockLen; i++) {
+        const val = ((b * 37 + i) % 30000) + 1;
+        f32[i] = val / 0x7fff;
+        expectedInt16[b * blockLen + i] = Math.round((val / 0x7fff) * 0x7fff);
+      }
+      proc.onaudioprocess({inputBuffer: {getChannelData: () => f32}});
+    }
+    releaseFirstPost();
+    const deadline = Date.now() + 2000;
+    while (sentBuffers.reduce((s, b) => s + b.byteLength, 0) < totalBlocks * blockLen * 2 && Date.now() < deadline) {
+      await new Promise(r => setTimeout(r, 10));
+    }
+    assert.ok(posts.length >= 3, 'Debe dividir los 204,800 B en múltiples lotes <= 163,840 B');
+    assert.ok(posts.every(p => p.pcmBytes <= 163840), 'Ningún lote PCM debe superar 163,840 B');
+    assert.ok(posts.every(p => p.b64Len <= 262144 && p.status === 200), 'Ningún envío base64 debe exceder 262,144 B ni recibir HTTP 413');
+    const combined = Buffer.concat(sentBuffers);
+    assert.equal(combined.byteLength, totalBlocks * blockLen * 2);
+    assert.deepEqual(Array.from(new Int16Array(combined.buffer, combined.byteOffset, combined.byteLength / 2)), Array.from(expectedInt16));
+    assert.equal(voice.snapshot().phase, 'listening');
+    assert.equal(voice.snapshot().incomplete, false);
+    await voice.stop();
+  }
+});

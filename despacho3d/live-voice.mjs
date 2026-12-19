@@ -130,18 +130,20 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
   let credentialRenewal = null, credentialRetryAt = 0, sessionPinRelease = null;
   let closeReceipt = null, receiptTimer = null, leaving = false;
   let transportType = 'webrtc', screenShare = null, screenVideoSender = null;
-  let geminiStreamAbort = null, geminiCaptureCtx = null, geminiCaptureSource = null, geminiCaptureNode = null, geminiCaptureWorkletUrl = null;
+  let geminiStreamAbort = null, geminiCaptureAbort = null, geminiCaptureCtx = null, geminiCaptureSource = null, geminiCaptureNode = null, geminiCaptureWorkletUrl = null;
   let geminiPlaybackCtx = null, geminiNextPlayTime = 0, geminiAudioSendInFlight = false;
   let geminiStreamReady = false, geminiCaptureReady = false;
-  let geminiAudioRetryCount = 0, geminiAudioRetryTimer = null;
+  let geminiCaptureRecovering = false, geminiCaptureRecoveryAttempts = 0;
+  let geminiAudioRetryCount = 0, geminiAudioRetryTimer = null, geminiAudioRetryBatch = null;
   const GEMINI_CAPTURE_READY_TIMEOUT_MS = Number.isFinite(captureReadyTimeout) && captureReadyTimeout > 0 ? Math.floor(captureReadyTimeout) : 1500;
-  const GEMINI_AUDIO_COMPACT_CHUNKS = 32; // coalesce small frames to keep queue compact without dropping bytes
+  const GEMINI_AUDIO_COMPACT_CHUNKS = 32; // coalesce small frames into <= MAX_BATCH_BYTES slices without dropping bytes
   const GEMINI_AUDIO_QUEUE_MAX_BYTES = Number.isFinite(audioQueueMaxBytes) && audioQueueMaxBytes >= 1024 ? Math.floor(audioQueueMaxBytes) : 262144; // 256 KiB (~8.2 s @ 16 kHz PCM16)
-  const GEMINI_AUDIO_MAX_BATCH_BYTES = 163840; // ~160 KiB raw (< 256 KiB base64 server limit)
+  const GEMINI_AUDIO_MAX_BATCH_BYTES = 163840; // 160 KiB raw PCM (218,456 B base64 < 262,144 B Cloud limit)
   const GEMINI_AUDIO_POST_MAX_RETRIES = Number.isFinite(audioPostMaxRetries) && audioPostMaxRetries >= 0 ? Math.floor(audioPostMaxRetries) : 1;
   const GEMINI_AUDIO_POST_RETRY_DELAY_MS = Number.isFinite(audioPostRetryDelayMs) && audioPostRetryDelayMs >= 0 ? Math.floor(audioPostRetryDelayMs) : 40;
   const pendingAudioChunks = [];
   let pendingAudioBytes = 0;
+  const totalQueuedAudioBytes = () => pendingAudioBytes + (geminiAudioRetryBatch ? geminiAudioRetryBatch.byteLength : 0);
   const geminiPlaybackNodes = new Set();
   const credentialMargin = 120000;
   // A confirmed uncertainty belongs to the credential's case, even after a cancelled attempt.
@@ -287,11 +289,15 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
   }
   function stopGeminiAudio() {
     geminiStreamAbort?.abort(); geminiStreamAbort = null;
+    geminiCaptureAbort?.abort(); geminiCaptureAbort = null;
     if (geminiAudioRetryTimer !== null) { clearTimeout(geminiAudioRetryTimer); geminiAudioRetryTimer = null; }
     geminiAudioRetryCount = 0;
+    geminiAudioRetryBatch = null;
     geminiAudioSendInFlight = false;
     geminiStreamReady = false;
     geminiCaptureReady = false;
+    geminiCaptureRecovering = false;
+    geminiCaptureRecoveryAttempts = 0;
     pendingAudioChunks.length = 0;
     pendingAudioBytes = 0;
     if (geminiCaptureNode) {
@@ -309,6 +315,7 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
       geminiCaptureWorkletUrl = null;
     }
     if (geminiCaptureCtx) {
+      try { geminiCaptureCtx.onstatechange = null; } catch {}
       try { void geminiCaptureCtx.close?.(); } catch {}
       geminiCaptureCtx = null;
     }
@@ -366,6 +373,8 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
     if (token !== epoch || closing) return;
     if (geminiAudioRetryTimer !== null) { clearTimeout(geminiAudioRetryTimer); geminiAudioRetryTimer = null; }
     geminiAudioRetryCount = 0;
+    geminiAudioRetryBatch = null;
+    geminiCaptureRecovering = false;
     pendingAudioChunks.length = 0;
     pendingAudioBytes = 0;
     disconnected = true;
@@ -381,54 +390,109 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
   }
   function compactPendingAudioQueue() {
     if (pendingAudioChunks.length < GEMINI_AUDIO_COMPACT_CHUNKS) return;
-    const merged = new Uint8Array(pendingAudioBytes);
+    // R09-R4-01-D: Coalesce small frames into even-aligned slices NEVER exceeding GEMINI_AUDIO_MAX_BATCH_BYTES (163,840 B -> 218,456 B base64 < 262,144 B Cloud limit).
+    const maxSlice = GEMINI_AUDIO_MAX_BATCH_BYTES & ~1;
+    const total = pendingAudioBytes;
+    if (total <= 0) { pendingAudioChunks.length = 0; pendingAudioBytes = 0; return; }
+    const merged = new Uint8Array(total);
     let offset = 0;
     for (const part of pendingAudioChunks) {
       merged.set(part, offset);
       offset += part.byteLength;
     }
     pendingAudioChunks.length = 0;
-    if (offset > 0) pendingAudioChunks.push(merged.subarray(0, offset));
+    for (let pos = 0; pos < offset; pos += maxSlice) {
+      const end = Math.min(offset, pos + maxSlice);
+      pendingAudioChunks.push(merged.subarray(pos, end));
+    }
     pendingAudioBytes = offset;
   }
-  async function awaitBoundedCaptureStep(promiseFactory, timeoutMs) {
+  async function awaitBoundedCaptureStep(promiseFactory, timeoutMs, signal = null) {
+    if (signal?.aborted) return {ok: false, timedOut: false, aborted: true};
     if (!(timeoutMs > 0)) return {ok: false, timedOut: true};
-    let timer = null;
-    try {
-      const result = await Promise.race([
-        Promise.resolve().then(promiseFactory).then(() => ({ok: true, timedOut: false})),
-        new Promise(resolve => {
-          timer = setTimeout(() => resolve({ok: false, timedOut: true}), timeoutMs);
-        })
-      ]);
-      return result;
-    } catch (error) {
-      return {ok: false, timedOut: false, error};
-    } finally {
-      if (timer !== null) clearTimeout(timer);
+    return await new Promise(resolve => {
+      let settled = false;
+      let timer = null;
+      const finish = value => {
+        if (settled) return;
+        settled = true;
+        if (timer !== null) clearTimeout(timer);
+        signal?.removeEventListener?.('abort', onAbort);
+        resolve(value);
+      };
+      const onAbort = () => finish({ok: false, timedOut: false, aborted: true});
+      signal?.addEventListener?.('abort', onAbort, {once: true});
+      timer = setTimeout(() => finish({ok: false, timedOut: true}), timeoutMs);
+      Promise.resolve().then(promiseFactory).then(
+        () => finish({ok: true, timedOut: false}),
+        error => finish({ok: false, timedOut: false, error})
+      );
+    });
+  }
+  async function handleGeminiCaptureStateLoss(token, boundSid, ctx) {
+    if (token !== epoch || closing || state.phase !== 'listening' || sessionId !== boundSid) return;
+    if (!ctx || ctx.state === 'running') return;
+    if (geminiCaptureRecovering) return;
+    // R09-R4-01-B: Mid-call capture suspension MUST attempt at most one bounded recovery or fail explicitly to 'error' (never silently discard audio in 'listening').
+    if (ctx.state === 'suspended' && typeof ctx.resume === 'function' && geminiCaptureRecoveryAttempts < 1) {
+      geminiCaptureRecovering = true;
+      geminiCaptureRecoveryAttempts++;
+      const step = await awaitBoundedCaptureStep(() => ctx.resume(), Math.min(GEMINI_CAPTURE_READY_TIMEOUT_MS, 1000), geminiCaptureAbort?.signal);
+      geminiCaptureRecovering = false;
+      if (token !== epoch || closing || state.phase !== 'listening' || sessionId !== boundSid) return;
+      if (step.ok && ctx.state === 'running') {
+        geminiCaptureReady = true;
+        drainGeminiAudioQueue(token, boundSid);
+        return;
+      }
     }
+    geminiCaptureReady = false;
+    failGeminiAudioTransport(token, 'La captura del micrófono se suspendió durante la llamada. La sesión se cerró; puedes volver a intentar.');
   }
   function drainGeminiAudioQueue(token, boundSid) {
-    if (geminiAudioSendInFlight || geminiAudioRetryTimer !== null || !pendingAudioChunks.length) return;
+    if (geminiAudioSendInFlight || geminiAudioRetryTimer !== null || (!geminiAudioRetryBatch && !pendingAudioChunks.length)) return;
     if (token !== epoch || closing || state.muted || state.phase !== 'listening' || !canOperate() || !credential || sessionId !== boundSid) return;
-    const batch = [];
-    let batchBytes = 0;
-    while (pendingAudioChunks.length && (batch.length === 0 || batchBytes + pendingAudioChunks[0].byteLength <= GEMINI_AUDIO_MAX_BATCH_BYTES)) {
-      const chunk = pendingAudioChunks.shift();
-      pendingAudioBytes = Math.max(0, pendingAudioBytes - chunk.byteLength);
-      batch.push(chunk);
-      batchBytes += chunk.byteLength;
-    }
-    if (!batchBytes) return;
-    let payloadBytes;
-    if (batch.length === 1) {
-      payloadBytes = batch[0];
+    if (geminiCaptureCtx && geminiCaptureCtx.state !== 'running') return;
+    let payloadBytes = null;
+    if (geminiAudioRetryBatch) {
+      // R09-R4-01-A: Resend the EXACT failed batch untouched before draining newer queued chunks.
+      payloadBytes = geminiAudioRetryBatch;
+      geminiAudioRetryBatch = null;
     } else {
-      payloadBytes = new Uint8Array(batchBytes);
-      let offset = 0;
-      for (const part of batch) {
-        payloadBytes.set(part, offset);
-        offset += part.byteLength;
+      const maxBatch = GEMINI_AUDIO_MAX_BATCH_BYTES & ~1;
+      const batch = [];
+      let batchBytes = 0;
+      while (pendingAudioChunks.length) {
+        const head = pendingAudioChunks[0];
+        if (batchBytes + head.byteLength <= maxBatch) {
+          pendingAudioChunks.shift();
+          pendingAudioBytes = Math.max(0, pendingAudioBytes - head.byteLength);
+          batch.push(head);
+          batchBytes += head.byteLength;
+        } else if (batchBytes === 0) {
+          // R09-R4-01-D: Split any single oversized chunk on an even PCM16 boundary so no POST ever exceeds maxBatch.
+          const slice = head.subarray(0, maxBatch);
+          const rest = head.subarray(maxBatch);
+          if (rest.byteLength > 0) pendingAudioChunks[0] = rest;
+          else pendingAudioChunks.shift();
+          pendingAudioBytes = Math.max(0, pendingAudioBytes - slice.byteLength);
+          batch.push(slice);
+          batchBytes += slice.byteLength;
+          break;
+        } else {
+          break;
+        }
+      }
+      if (!batchBytes) return;
+      if (batch.length === 1) {
+        payloadBytes = batch[0];
+      } else {
+        payloadBytes = new Uint8Array(batchBytes);
+        let offset = 0;
+        for (const part of batch) {
+          payloadBytes.set(part, offset);
+          offset += part.byteLength;
+        }
       }
     }
     const b64 = bytesToBase64(payloadBytes);
@@ -459,14 +523,13 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
         failGeminiAudioTransport(token, 'La sesión venció. Vuelve a abrir el despacho.');
         return;
       }
-      // R09-R4-01: Never silently discard failed audio batches. Retry once in FIFO order for transient 5xx/429/network errors;
-      // if retries are exhausted, non-retryable 4xx, or queue budget overflows, degrade explicitly to 'error' and close cleanly.
+      // R09-R4-01-A: Never silently discard or mutate a failed batch. Keep the exact failed batch separate
+      // from newly arrived chunks and retry it once on transient 5xx/429/network errors; otherwise fail explicitly.
       const statusCode = Number(err?.status || 0);
       const retryable = statusCode === 0 || statusCode === 429 || statusCode >= 500;
-      if (retryable && geminiAudioRetryCount < GEMINI_AUDIO_POST_MAX_RETRIES && pendingAudioBytes + payloadBytes.byteLength <= GEMINI_AUDIO_QUEUE_MAX_BYTES) {
+      if (retryable && geminiAudioRetryCount < GEMINI_AUDIO_POST_MAX_RETRIES && totalQueuedAudioBytes() + payloadBytes.byteLength <= GEMINI_AUDIO_QUEUE_MAX_BYTES) {
         geminiAudioRetryCount++;
-        pendingAudioChunks.unshift(payloadBytes);
-        pendingAudioBytes += payloadBytes.byteLength;
+        geminiAudioRetryBatch = payloadBytes;
         geminiAudioRetryTimer = setTimeout(() => {
           geminiAudioRetryTimer = null;
           if (token === epoch && !closing && state.phase === 'listening' && sessionId === boundSid) {
@@ -478,26 +541,31 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
       failGeminiAudioTransport(token, 'Se interrumpió el envío de audio hacia Gemini Live. La sesión se cerró para evitar pérdida silenciosa; puedes volver a intentar.');
     }).finally(() => {
       geminiAudioSendInFlight = false;
-      if (shouldContinue && geminiAudioRetryTimer === null && token === epoch && !closing && pendingAudioChunks.length > 0 && state.phase === 'listening' && sessionId === boundSid) {
+      if (shouldContinue && geminiAudioRetryTimer === null && token === epoch && !closing && (geminiAudioRetryBatch || pendingAudioChunks.length > 0) && state.phase === 'listening' && sessionId === boundSid) {
         drainGeminiAudioQueue(token, boundSid);
       }
     });
   }
-  async function startGeminiAudioCapture(token, boundSid) {
+  async function startGeminiAudioCapture(token, boundSid, timeoutMs = GEMINI_CAPTURE_READY_TIMEOUT_MS, signal = null) {
     geminiCaptureReady = false;
-    if (typeof AudioCtx !== 'function' || !stream) return false;
-    const captureDeadline = now() + GEMINI_CAPTURE_READY_TIMEOUT_MS;
+    geminiCaptureRecovering = false;
+    geminiCaptureRecoveryAttempts = 0;
+    if (typeof AudioCtx !== 'function' || !stream || signal?.aborted) return false;
+    const captureDeadline = now() + timeoutMs;
     let ctx;
     try { ctx = new AudioCtx({sampleRate: 16000}); }
     catch { try { ctx = new AudioCtx(); } catch { return false; } }
-    if (token !== epoch || closing || !stream) { try { void ctx.close?.(); } catch {} return false; }
+    if (token !== epoch || closing || !stream || signal?.aborted) { try { void ctx.close?.(); } catch {} return false; }
     geminiCaptureCtx = ctx;
     if (typeof ctx.createMediaStreamSource !== 'function') return false;
     const source = ctx.createMediaStreamSource(stream);
     geminiCaptureSource = source;
     const dispatchPcm = samples => {
       if (token !== epoch || closing || state.muted || state.phase !== 'listening' || !canOperate() || !credential || sessionId !== boundSid) return;
-      if (ctx.state !== 'running') return;
+      if (ctx.state !== 'running') {
+        void handleGeminiCaptureStateLoss(token, boundSid, ctx);
+        if (!geminiCaptureRecovering) return;
+      }
       if (!samples || !samples.length) return;
       let sumSq = 0;
       for (let i = 0; i < samples.length; i++) sumSq += samples[i] * samples[i];
@@ -505,16 +573,16 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
       if (rms > 0.015 && !state.input_detected) publish({input_detected: true});
       const pcmBytes = float32ToPcm16Bytes(samples, ctx.sampleRate || 16000, 16000);
       if (!pcmBytes || !pcmBytes.byteLength) return;
-      // R09-R4-01: Coalesce small frames in exact FIFO order without artificial chunk-count eviction.
+      // R09-R4-01: Coalesce small frames in exact FIFO order (each slice <= MAX_BATCH_BYTES).
       // If byte budget overflows under unrecoverable congestion, degrade explicitly to 'error' instead of silently dropping audio.
-      if (pendingAudioBytes + pcmBytes.byteLength > GEMINI_AUDIO_QUEUE_MAX_BYTES) {
+      if (totalQueuedAudioBytes() + pcmBytes.byteLength > GEMINI_AUDIO_QUEUE_MAX_BYTES) {
         failGeminiAudioTransport(token, 'La conexión de audio se saturó y no pudo enviar tu voz sin pérdidas. La sesión se cerró; puedes volver a intentar.');
         return;
       }
       pendingAudioChunks.push(pcmBytes);
       pendingAudioBytes += pcmBytes.byteLength;
       compactPendingAudioQueue();
-      drainGeminiAudioQueue(token, boundSid);
+      if (ctx.state === 'running') drainGeminiAudioQueue(token, boundSid);
     };
     let workletReady = false;
     if (ctx.audioWorklet?.addModule && typeof globalThis.AudioWorkletNode === 'function' && typeof Blob === 'function' && typeof URL?.createObjectURL === 'function') {
@@ -522,8 +590,8 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
       try {
         const workletCode = 'class YodPcmCap extends AudioWorkletProcessor{process(i){const c=i[0]&&i[0][0];if(c&&c.length)this.port.postMessage(new Float32Array(c));return true;}}registerProcessor("yod-pcm-cap",YodPcmCap);';
         geminiCaptureWorkletUrl = URL.createObjectURL(new Blob([workletCode], {type: 'application/javascript'}));
-        const modStep = await awaitBoundedCaptureStep(() => ctx.audioWorklet.addModule(geminiCaptureWorkletUrl), remaining);
-        if (token !== epoch || closing) return false;
+        const modStep = await awaitBoundedCaptureStep(() => ctx.audioWorklet.addModule(geminiCaptureWorkletUrl), remaining, signal);
+        if (token !== epoch || closing || signal?.aborted) return false;
         if (modStep.ok) {
           const workletNode = new globalThis.AudioWorkletNode(ctx, 'yod-pcm-cap');
           workletNode.port.onmessage = ev => { if (ev?.data instanceof Float32Array) dispatchPcm(ev.data); };
@@ -551,10 +619,17 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
     if (ctx.state !== 'running') {
       if (ctx.state !== 'suspended' || typeof ctx.resume !== 'function') return false;
       const remaining = Math.max(1, captureDeadline - now());
-      const resumeStep = await awaitBoundedCaptureStep(() => ctx.resume(), remaining);
-      if (token !== epoch || closing || !resumeStep.ok) return false;
+      const resumeStep = await awaitBoundedCaptureStep(() => ctx.resume(), remaining, signal);
+      if (token !== epoch || closing || signal?.aborted || !resumeStep.ok) return false;
     }
     if (ctx.state !== 'running') return false;
+    try {
+      ctx.onstatechange = () => {
+        if (token === epoch && !closing && state.phase === 'listening' && sessionId === boundSid && ctx.state !== 'running') {
+          void handleGeminiCaptureStateLoss(token, boundSid, ctx);
+        }
+      };
+    } catch {}
     geminiCaptureReady = true;
     return true;
   }
@@ -592,24 +667,48 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
       }
     }
   }
-  async function startGeminiEventStream(token, boundSid, boundCred) {
+  async function startGeminiEventStream(token, boundSid, boundCred, openTimeoutMs = GEMINI_CAPTURE_READY_TIMEOUT_MS) {
     geminiStreamAbort?.abort();
     geminiStreamReady = false;
     const abortCtrl = new AbortController();
     geminiStreamAbort = abortCtrl;
     const url = boundCred.endpoint + '/voice/gemini-stream?session_id=' + encodeURIComponent(boundSid);
-    let response;
-    try {
-      response = await fetchImpl(url, {
+    // R09-R4-01-C: Bound SSE opening by joint startup timeout and react immediately to abort even if fetchImpl ignores signal.
+    const fetchResult = await new Promise(resolve => {
+      let settled = false;
+      let timer = null;
+      const finish = val => {
+        if (settled) return;
+        settled = true;
+        if (timer !== null) clearTimeout(timer);
+        abortCtrl.signal.removeEventListener?.('abort', onAbort);
+        resolve(val);
+      };
+      const onAbort = () => finish({ok: false, status: 0, error: 'gemini_stream_aborted', cancelled: true});
+      if (abortCtrl.signal.aborted) { onAbort(); return; }
+      abortCtrl.signal.addEventListener?.('abort', onAbort, {once: true});
+      if (openTimeoutMs > 0) {
+        timer = setTimeout(() => {
+          abortCtrl.abort();
+          finish({ok: false, status: 0, error: 'gemini_stream_timeout', timedOut: true});
+        }, openTimeoutMs);
+      }
+      Promise.resolve().then(() => fetchImpl(url, {
         method: 'GET',
         cache: 'no-store',
         credentials: 'omit',
         headers: {Authorization: 'Bearer ' + boundCred.token, Accept: 'text/event-stream'},
         signal: abortCtrl.signal
-      });
-    } catch {
-      return {ok: false, status: 0, error: 'gemini_stream_unavailable'};
-    }
+      })).then(
+        response => {
+          if (settled) { try { void response?.body?.cancel?.(); } catch {} return; }
+          finish({ok: true, response});
+        },
+        () => finish({ok: false, status: 0, error: 'gemini_stream_unavailable'})
+      );
+    });
+    if (!fetchResult.ok) return fetchResult;
+    const response = fetchResult.response;
     if (token !== epoch || closing || abortCtrl.signal.aborted) {
       try { await response?.body?.cancel?.(); } catch {}
       return {ok: false, cancelled: true};
@@ -858,8 +957,11 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
       statusFailures = 0; publish({status_pending: false, session_ending: result.active===true&&Number.isFinite(result.max_expires_at)&&result.max_expires_at-now()<=60000});
       // The observer can receive session.started before the browser attaches its primary channel.
       // Only this authenticated response for the current opaque session may reconcile that event.
+      if (transportType === 'websocket' && state.phase === 'listening' && geminiCaptureCtx && geminiCaptureCtx.state !== 'running') {
+        void handleGeminiCaptureStateLoss(token, sessionId, geminiCaptureCtx);
+      }
       if (result.active === true && result.started === true && Number.isFinite(result.expires_at) &&
-          now() < result.expires_at && (transportType === 'websocket' ? (geminiStreamReady && geminiCaptureReady) : (peer?.connectionState === 'connected' && channel?.readyState === 'open')))
+          now() < result.expires_at && (transportType === 'websocket' ? (geminiStreamReady && geminiCaptureReady && geminiCaptureCtx?.state === 'running') : (peer?.connectionState === 'connected' && channel?.readyState === 'open')))
         started = true;
       const contextComplete = result.context_complete !== undefined ? result.context_complete === true : result.context_ready === true;
       const toolsEnabled = (result.tools_enabled !== undefined ? result.tools_enabled === true : result.tools_ready === true) && result.context_ready === true && contextComplete && result.active === true && !closing;
@@ -1100,16 +1202,28 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
         // Server relays Gemini Live WebSocket; close any speculative WebRTC peer without stopping the microphone.
         if (channel) {channel.onmessage = channel.onopen = channel.onclose = null; channel.close?.(); channel = null;}
         if (peer) {peer.ontrack = peer.onconnectionstatechange = null; peer.close(); peer = null;}
-        // R09-R3-01: Confirm BOTH SSE return stream (HTTP 200) AND mic capture before entering 'listening'.
-        const [streamResult, captureOk] = await Promise.all([
-          startGeminiEventStream(token, id, current),
-          startGeminiAudioCapture(token, id)
-        ]);
+        // R09-R4-01-B/C: Confirm BOTH SSE return stream (HTTP 200) AND running mic capture under ONE joint bounded deadline,
+        // cancelling the sibling immediately on failure and revalidating ctx.state === 'running' right before entering 'listening'.
+        geminiCaptureAbort?.abort();
+        const captureAbortCtrl = new AbortController();
+        geminiCaptureAbort = captureAbortCtrl;
+        const startupTimeoutMs = GEMINI_CAPTURE_READY_TIMEOUT_MS;
+        const streamPromise = startGeminiEventStream(token, id, current, startupTimeoutMs).then(res => {
+          if (!res?.ok) captureAbortCtrl.abort();
+          return res;
+        });
+        const capturePromise = startGeminiAudioCapture(token, id, startupTimeoutMs, captureAbortCtrl.signal).then(ok => {
+          if (!ok && !geminiStreamReady) geminiStreamAbort?.abort();
+          return ok;
+        });
+        const [streamResult, captureOk] = await Promise.all([streamPromise, capturePromise]);
         if (token !== epoch || closing) return false;
-        if (!streamResult?.ok || !captureOk) {
-          const failMsg = !streamResult?.ok
-            ? 'No se pudo abrir el canal de retorno de audio de Gemini Live. Puedes volver a intentar.'
-            : 'No se pudo iniciar la captura de audio del micrófono. Puedes volver a intentar.';
+        const captureRunningNow = captureOk === true && Boolean(geminiCaptureNode) && geminiCaptureCtx?.state === 'running';
+        if (!streamResult?.ok || !captureRunningNow) {
+          geminiCaptureReady = false;
+          const failMsg = !captureRunningNow
+            ? 'No se pudo confirmar la captura de audio del micrófono. Puedes volver a intentar.'
+            : 'No se pudo abrir el canal de retorno de audio de Gemini Live. Puedes volver a intentar.';
           const failEpoch = epoch;
           await stop(failMsg);
           if (!leaving && epoch === failEpoch + 1) {
