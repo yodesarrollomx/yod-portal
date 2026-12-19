@@ -221,7 +221,7 @@ if (open) {
         }
       }
   }
-  const voice = createLiveVoice({canOperate:()=>!accessPaused&&!!selection,actions:actionExecutor,sessions:officeFastSessions,audio: node('voice-audio'), forgetCredential:id=>officeFastSessions.forget(id), mint: value => officeFastSessions.ensure(value.case_id,p=>transport.mintFastSession(p),{priority:true}),
+  const voice = createLiveVoice({canOperate:()=>!accessPaused&&!!selection,actions:actionExecutor,sessions:officeFastSessions,audio: node('voice-audio'), forgetCredential:id=>officeFastSessions.forget(id,'voice'), mint: value => officeFastSessions.ensure(value.case_id,p=>transport.mintFastSession(p),{priority:true,channel:'voice'}),
     onChange: renderVoiceState,
     onTranscript: receiveStationTranscript});
   puesto=mountPuestoAgente({dialog,sidebar,workspaceHost,workspace,getSelection:()=>selection,doc:document,win:window});

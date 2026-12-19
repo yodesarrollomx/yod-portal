@@ -32,11 +32,63 @@ export function extractCacheMeta(data = null, headers = null) {
   };
 }
 
-export function validateFastSession(value, caseId, now = Date.now()) {
+function decodeTokenClaims(token) {
+  const dot = token.indexOf('.');
+  if (dot <= 0) return null;
+  const body = token.slice(0, dot).replace(/-/g, '+').replace(/_/g, '/');
+  const pad = body.length % 4;
+  if (pad === 1) return null;
+  const padded = pad ? body + '='.repeat(4 - pad) : body;
+  try {
+    let raw;
+    if (typeof atob === 'function') {
+      const bin = atob(padded);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      raw = new TextDecoder().decode(bytes);
+    } else if (typeof Buffer === 'function') {
+      raw = Buffer.from(padded, 'base64').toString('utf8');
+    } else {
+      return null;
+    }
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function validateFastSession(value, caseId, now = Date.now(), expectedChannel = undefined) {
+  if (expectedChannel !== undefined && expectedChannel !== 'voice' && expectedChannel !== 'human_ui') {
+    throw new FastLaneError('unavailable');
+  }
   if (!value || value.ok !== true || value.case_id !== caseId || typeof value.token !== 'string' || !TOKEN.test(value.token) ||
       typeof value.endpoint !== 'string' || !ENDPOINT.test(value.endpoint) || !Number.isSafeInteger(value.expires_at) ||
       value.expires_at <= now) throw new FastLaneError('unavailable');
-  return {case_id: caseId, token: value.token, endpoint: value.endpoint, expires_at: value.expires_at};
+  const claims = decodeTokenClaims(value.token);
+  const scopes = Array.isArray(claims?.scopes) ? claims.scopes : [];
+  if (value.channel !== undefined || claims) {
+    if (expectedChannel === 'voice') {
+      if ((value.channel !== undefined && value.channel !== 'voice') ||
+          claims?.human_approve === true ||
+          claims?.director_reserve === true ||
+          (claims?.channel !== undefined && claims.channel !== 'voice') ||
+          scopes.includes('human_approve')) {
+        throw new FastLaneError('unavailable');
+      }
+    } else if (expectedChannel === 'human_ui') {
+      if ((value.channel !== undefined && value.channel !== 'human_ui') ||
+          (claims?.channel !== undefined && claims.channel !== 'human_ui') ||
+          claims?.human_approve === false ||
+          scopes.includes('voice')) {
+        throw new FastLaneError('unavailable');
+      }
+    }
+  }
+  const channel = expectedChannel || (typeof value.channel === 'string' && value.channel ? value.channel : undefined) || (typeof claims?.channel === 'string' && claims.channel ? claims.channel : undefined);
+  return channel
+    ? {case_id: caseId, token: value.token, endpoint: value.endpoint, expires_at: value.expires_at, channel}
+    : {case_id: caseId, token: value.token, endpoint: value.endpoint, expires_at: value.expires_at};
 }
 
 export async function* readEvents(body) {
@@ -57,7 +109,7 @@ export async function* readEvents(body) {
   }
 }
 
-export function createFastLaneClient({mint, fetchImpl = (...args) => globalThis.fetch(...args), now = () => Date.now()} = {}) {
+export function createFastLaneClient({mint, fetchImpl = (...args) => globalThis.fetch(...args), now = () => Date.now(), channel} = {}) {
   if (typeof mint !== 'function') throw new TypeError('mint is required');
   let session = null, minting = null, lastCacheMeta = null;
   const forget = () => { session = null; lastCacheMeta = null; };
@@ -67,7 +119,7 @@ export function createFastLaneClient({mint, fetchImpl = (...args) => globalThis.
       minting = (async () => {
         let raw; try { raw = await mint({case_id: caseId}); } catch { throw new FastLaneError('unavailable'); }
         if (raw?.ok === false) throw new FastLaneError(raw.error === 'unauthorized' ? 'unauthorized' : 'unavailable');
-        return (session = validateFastSession(raw, caseId, now()));
+        return (session = validateFastSession(raw, caseId, now(), channel));
       })().finally(() => { minting = null; });
     }
     return minting;

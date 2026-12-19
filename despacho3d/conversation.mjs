@@ -338,9 +338,9 @@ export class Conversation {
   if(!transport||typeof transport.mintFastSession!=='function')return null;
   if(!this.fastClientRef||this.fastClientRef.transport!==transport){
    const mint=this.sessions?.ensure
-    ? p=>this.sessions.ensure(p.case_id,q=>transport.mintFastSession(q),{priority:true})
-    : p=>transport.mintFastSession(p);
-   this.fastClientRef={transport,client:createFastLaneClient({mint})};
+    ? p=>this.sessions.ensure(p.case_id,q=>transport.mintFastSession(q),{priority:true,channel:'human_ui'})
+    : p=>transport.mintFastSession({...p,channel:'human_ui'});
+   this.fastClientRef={transport,client:createFastLaneClient({mint,channel:'human_ui'})};
   }
   return this.fastClientRef.client;
  }

@@ -5,7 +5,7 @@ export function mountBibliotecaPanel({ win = window, doc = document, state = nul
   const openBtn = doc.querySelector('[data-resident-library]');
   const transport = state?.getSharedTransport?.() || state?.getTransport?.();
   if (!transport) return { open() {}, dispose() {} };
-  const client = createLibraryClient({ mint: p => transport.mintFastSession(p) });
+  const client = createLibraryClient({ mint: p => transport.mintFastSession({ ...p, channel: 'human_ui' }) });
 
   const dialog = doc.createElement('dialog');
   dialog.className = 'library-dialog';

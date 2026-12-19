@@ -433,16 +433,16 @@ export function createWorkspace({mountAvatarCard,container,getSelection,transpor
  async function session(){
   const current=getSelection(),own=generation;if(!current||!selected||current.case_id!==selected.case_id)throw Error('unauthorized');
   if(credential?.case_id===current.case_id&&credential.expires_at-Date.now()>45000)return credential;
-  const id=current.case_id,raw=await officeFastSessions.ensure(id,p=>transport.mintFastSession(p));
+  const id=current.case_id,raw=await officeFastSessions.ensure(id,p=>transport.mintFastSession(p),{channel:'human_ui'});
   if(disposed||own!==generation||getSelection()?.case_id!==id)throw Error('session_changed');
-  return credential=validateFastSession(raw,id);
+  return credential=validateFastSession(raw,id,Date.now(),'human_ui');
  }
  async function request(path,data={}){
   const own=generation,c=await session();
   if(disposed||own!==generation||getSelection()?.case_id!==selected?.case_id)throw Error('session_changed');
   const r=await fetch(c.endpoint+path,{method:'POST',headers:{Authorization:'Bearer '+c.token,'Content-Type':'application/json'},credentials:'omit',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(55000),body:JSON.stringify(data)});
   if(own!==generation||disposed)throw Error('session_changed');
-  if(r.status===401||r.status===403){officeFastSessions.forget(selected?.case_id);credential=null;clear();throw Error('unauthorized');}
+  if(r.status===401||r.status===403){officeFastSessions.forget(selected?.case_id,'human_ui');credential=null;clear();throw Error('unauthorized');}
   const out=await r.json();if(own!==generation||disposed)throw Error('session_changed');if(!r.ok||out.ok!==true)throw Error(out.error||'unavailable');return out;
  }
  async function command(name,args){

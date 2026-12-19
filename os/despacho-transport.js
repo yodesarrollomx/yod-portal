@@ -33,7 +33,8 @@
     if(Object.prototype.hasOwnProperty.call(p,'attempt_id')&&!str(p.attempt_id,256))return false;
     return true;
    }
-   if(operation==='readOfficePermissions'||operation==='readVisits'||operation==='readGoals'||operation==='mintFastSession')return keys(p,['case_id'])&&str(p.case_id,256);
+   if(operation==='readOfficePermissions'||operation==='readVisits'||operation==='readGoals')return keys(p,['case_id'])&&str(p.case_id,256);
+   if(operation==='mintFastSession')return (keys(p,['case_id'])&&str(p.case_id,256))||(keys(p,['case_id','channel'])&&str(p.case_id,256)&&(p.channel==='voice'||p.channel==='human_ui'));
    if(operation==='createGoal')return keys(p,['case_id','request_id','expected_revision','title','instruction','criterion','scope'])&&str(p.case_id,256)&&str(p.request_id,256)&&str(p.expected_revision,256)&&str(p.title,160)&&str(p.instruction,4000)&&str(p.criterion,1000)&&p.scope==='local_analysis_v1';
    if(operation==='reviewGoal')return keys(p,['case_id','goal_id','request_id','expected_revision','action'])&&str(p.case_id,256)&&str(p.goal_id,256)&&str(p.request_id,256)&&str(p.expected_revision,256)&&['approve','resume','stop'].includes(p.action);
    return true;
