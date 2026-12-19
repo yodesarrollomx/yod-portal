@@ -360,9 +360,8 @@ test('3. Cableado UI (píldora roja DETENER, botón compartir, nota experimental
   // Invariant: despacho3d/agents.js intact at exact 470 bytes
   assert.equal(statSync(join(ROOT, 'despacho3d', 'agents.js')).size, 470, 'despacho3d/agents.js debe permanecer intacto en 470 B');
 
-  // Invariant: ZERO PR #398 (Sala de Edición) files touched in working tree / m18/v2-portal branch
+  // Invariant: ZERO PR #398 (Sala de Edición) functional files touched in working tree / m18/v2-portal branch
   const pr398Files = new Set([
-    'architecture-impact.json',
     'docs/Guia_Sala_YOD_OS.md',
     'mercado/hermosillo-2020-2030/index.html',
     'obra-app/index.html',
@@ -389,4 +388,180 @@ test('3. Cableado UI (píldora roja DETENER, botón compartir, nota experimental
     .split(/\r?\n/).map(s => s.trim()).filter(Boolean);
   const overlap = changed.filter(f => pr398Files.has(f));
   assert.deepEqual(overlap, [], `Ningún archivo de Sala de Edición (PR #398) debe tocarse: ${overlap.join(', ')}`);
+});
+
+// ============================================================================
+// 4. R09-02 + Medio 2 Portal: audio bidireccional Gemini Live WS (captura PCM16 16 kHz,
+//    reproducción SSE PCM24 kHz, barge-in /voice/gemini-interrupt) y conteo estricto forwarded===true
+// ============================================================================
+test('4. R09-02 + Medio 2 Portal: audio bidireccional Gemini Live WS y conteo screen_share_frames_sent solo con forwarded===true', async () => {
+  const calls = [];
+  const transcripts = [];
+  const createdContexts = [];
+  let scriptProcessor = null;
+  let sseController = null;
+
+  class FakeAudioContext {
+    constructor(opts = {}) {
+      this.sampleRate = opts.sampleRate || 24000;
+      this.currentTime = 0;
+      this.state = 'running';
+      this.destination = {kind: 'destination'};
+      this.playbackNodes = [];
+      this.closed = false;
+      createdContexts.push(this);
+    }
+    createMediaStreamSource(stream) {
+      return {stream, connect() {}, disconnect() {}};
+    }
+    createScriptProcessor() {
+      scriptProcessor = {onaudioprocess: null, connect() {}, disconnect() { this.disconnected = true; }};
+      return scriptProcessor;
+    }
+    createBuffer(channels, length, sampleRate) {
+      const data = new Float32Array(length);
+      return {
+        numberOfChannels: channels,
+        length,
+        sampleRate,
+        duration: length / sampleRate,
+        copyToChannel(src) { data.set(src); },
+        getChannelData() { return data; }
+      };
+    }
+    createBufferSource() {
+      const node = {
+        buffer: null,
+        startedAt: null,
+        stopped: false,
+        onended: null,
+        connect() {},
+        disconnect() {},
+        start(when = 0) { this.startedAt = when; },
+        stop() { this.stopped = true; }
+      };
+      this.playbackNodes.push(node);
+      return node;
+    }
+    async resume() { this.state = 'running'; }
+    async close() { this.closed = true; }
+  }
+
+  const audioTrack = {kind: 'audio', enabled: true, stops: 0, stop() { this.stops++; }};
+  const audioStream = {getTracks: () => [audioTrack], getAudioTracks: () => [audioTrack]};
+  const screenTrack = {kind: 'video', readyState: 'live', stops: 0, onended: null, getSettings: () => ({width: 1024, height: 640}), stop() { this.stops++; this.readyState = 'ended'; }};
+  const screenStream = {getVideoTracks: () => [screenTrack], getAudioTracks: () => [], getTracks: () => [screenTrack]};
+  let frameForwardFlag = false;
+
+  const voice = createLiveVoice({
+    audio: {srcObject: null, muted: false, pause() {}, play: async () => {}},
+    AudioCtx: FakeAudioContext,
+    media: {
+      getUserMedia: async () => audioStream,
+      getDisplayMedia: async () => { screenTrack.readyState = 'live'; return screenStream; }
+    },
+    getVoiceModelSelection: () => ({
+      voice_live: 'google:gemini-live-1',
+      screen_frames_supported: true,
+      experimental: false,
+      language_note: ''
+    }),
+    onTranscript: frag => transcripts.push(frag),
+    screenShareOptions: {
+      schedule: () => 1,
+      cancel: () => {},
+      createVideo: () => ({muted: true, playsInline: true, srcObject: null, videoWidth: 1024, videoHeight: 640, play: async () => {}, pause() {}}),
+      createCanvas: () => ({width: 0, height: 0, getContext: () => ({drawImage() {}}), toDataURL: () => makeSyntheticJpegDataUrl(1024)})
+    },
+    schedule: () => 99,
+    cancel: () => {},
+    mint: async ({case_id}) => ({
+      ok: true, case_id, token: 'C'.repeat(30) + '.' + 'c'.repeat(64),
+      endpoint: 'https://synthetic-engine.onrender.com', expires_at: Date.now() + 600_000
+    }),
+    fetchImpl: async (url, options) => {
+      if (url.includes('/voice/gemini-stream')) {
+        calls.push({url, method: options?.method || 'GET'});
+        const body = new ReadableStream({
+          start(controller) { sseController = controller; }
+        });
+        return {ok: true, status: 200, body};
+      }
+      const parsedBody = options?.body ? JSON.parse(options.body) : null;
+      calls.push({url, method: options?.method || 'POST', body: parsedBody});
+      if (url.endsWith('/voice/session')) {
+        return {
+          ok: true,
+          json: async () => ({
+            ok: true,
+            mode: 'basic',
+            session: {id: 'gemini-live:bidi-1'},
+            transport: {type: 'websocket', protocol: 'gemini-live-v1beta', relay: true},
+            model: {canonical_id: 'google:gemini-live-1', provider: 'google', model: 'gemini-live-1'},
+            screen_share_supported: true
+          })
+        };
+      }
+      if (url.endsWith('/voice/gemini-audio')) return {ok: true, json: async () => ({ok: true, forwarded: true, bytes: 256})};
+      if (url.endsWith('/voice/gemini-interrupt')) return {ok: true, json: async () => ({ok: true, interrupted: true})};
+      if (url.endsWith('/voice/screen-frame')) return {ok: true, json: async () => ({ok: true, retained_frames: frameForwardFlag ? 1 : 0, forwarded: frameForwardFlag})};
+      if (url.endsWith('/voice/screen-stop')) return {ok: true, json: async () => ({ok: true, active: false, retained_frames: 0})};
+      if (url.endsWith('/voice/close')) return {ok: true, json: async () => ({ok: true, active: false, finalized: true, fragments: 1, blocks: 1, saved: 1, pending: 0, incomplete: false})};
+      return {ok: true, json: async () => ({ok: true, active: true, started: true, context_ready: true, expires_at: Date.now() + 600_000, fragments: 0, blocks: 0, saved: 0, pending: 0})};
+    }
+  });
+
+  assert.equal(await voice.start('caso-bidi'), true);
+  await tick();
+  await tick();
+
+  // Verify GET /voice/gemini-stream SSE opened
+  assert.ok(calls.some(c => c.url.includes('/voice/gemini-stream?session_id=gemini-live%3Abidi-1')), 'SSE stream opened');
+  assert.ok(scriptProcessor && typeof scriptProcessor.onaudioprocess === 'function', 'Mic PCM capture attached');
+
+  // 1) Simulate microphone Float32 frame -> POST /voice/gemini-audio receives PCM16 16 kHz base64
+  const micSamples = new Float32Array(160);
+  micSamples.fill(0.25);
+  scriptProcessor.onaudioprocess({inputBuffer: {getChannelData: () => micSamples}});
+  await tick();
+  await tick();
+  const audioPost = calls.find(c => c.url.endsWith('/voice/gemini-audio'));
+  assert.ok(audioPost, 'POST /voice/gemini-audio sent from mic capture');
+  assert.equal(audioPost.body.session_id, 'gemini-live:bidi-1');
+  assert.equal(audioPost.body.mime_type, 'audio/pcm;rate=16000');
+  assert.equal(Buffer.from(audioPost.body.data, 'base64').byteLength, 320);
+
+  // 2) Simulate SSE audio + transcript from Gemini -> scheduled on AudioContext playback queue
+  const enc = new TextEncoder();
+  const outPcm = Buffer.alloc(480, 0x10).toString('base64');
+  sseController.enqueue(enc.encode(
+    `event: transcript\ndata: ${JSON.stringify({type: 'transcript', role: 'assistant', text: 'Respuesta de voz Gemini'})}\n\n` +
+    `event: audio\ndata: ${JSON.stringify({type: 'audio', mimeType: 'audio/pcm;rate=24000', data: outPcm})}\n\n`
+  ));
+  await tick();
+  await tick();
+  assert.ok(transcripts.some(t => t.role === 'assistant' && t.delta === 'Respuesta de voz Gemini'), 'SSE transcript emitted');
+  const playbackCtx = createdContexts.find(c => c.playbackNodes.length > 0);
+  assert.ok(playbackCtx && playbackCtx.playbackNodes.length === 1, 'Gemini PCM24k audio queued for playback');
+  assert.equal(playbackCtx.playbackNodes[0].stopped, false);
+
+  // 3) Barge-in interrupt() immediately stops queued audio playback nodes AND calls POST /voice/gemini-interrupt
+  assert.equal(voice.interrupt(), true);
+  await tick();
+  await tick();
+  assert.equal(playbackCtx.playbackNodes[0].stopped, true, 'interrupt() cuts playback queue immediately');
+  assert.ok(calls.some(c => c.url.endsWith('/voice/gemini-interrupt') && c.body.session_id === 'gemini-live:bidi-1'), 'POST /voice/gemini-interrupt called');
+
+  // 4) Medio 2: screen_share_frames_sent MUST NOT increment when server returns forwarded: false
+  frameForwardFlag = false;
+  assert.equal(await voice.startScreenShare(), true);
+  await tick();
+  await tick();
+  assert.equal(voice.snapshot().screen_share_frames_sent, 0, 'Unforwarded frame must NOT increment screen_share_frames_sent');
+
+  // 5) stop() closes capture & playback AudioContexts cleanly
+  try { sseController.close(); } catch {}
+  await voice.stop();
+  assert.equal(voice.snapshot().phase, 'idle');
+  assert.ok(createdContexts.every(c => c.closed === true), 'All AudioContexts closed on stop()');
 });

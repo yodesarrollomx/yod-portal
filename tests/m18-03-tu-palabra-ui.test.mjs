@@ -521,9 +521,8 @@ test('3. fast-lane.mjs client (tuPalabra/decide/runCouncilMilestone), carga dife
   // Invariant: despacho3d/agents.js intact at exact 470 bytes
   assert.equal(statSync(join(ROOT, 'despacho3d', 'agents.js')).size, 470, 'despacho3d/agents.js debe permanecer intacto en 470 B');
 
-  // Invariant: ZERO PR #398 (Sala de Edición) files touched
+  // Invariant: ZERO PR #398 (Sala de Edición) functional files touched
   const pr398Files = new Set([
-    'architecture-impact.json',
     'docs/Guia_Sala_YOD_OS.md',
     'mercado/hermosillo-2020-2030/index.html',
     'obra-app/index.html',

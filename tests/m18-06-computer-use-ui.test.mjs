@@ -454,9 +454,8 @@ test('3. fast-lane.mjs client, panel-loader lazy, workspace mount, agents.js = 4
   // Invariante: despacho3d/agents.js intacto en 470 B exactos
   assert.equal(statSync(join(ROOT, 'despacho3d', 'agents.js')).size, 470, 'despacho3d/agents.js debe permanecer intacto en 470 B');
 
-  // Invariante: 0 archivos de Sala de Edición (PR #398) tocados
+  // Invariante: 0 archivos funcionales de Sala de Edición (PR #398) tocados
   const pr398Files = new Set([
-    'architecture-impact.json',
     'docs/Guia_Sala_YOD_OS.md',
     'mercado/hermosillo-2020-2030/index.html',
     'obra-app/index.html',

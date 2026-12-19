@@ -734,3 +734,71 @@ test('4. Invariantes Portal: 0 archivos de Sala de Edición (PR #398) tocados y 
   const overlap = changed.filter(f => pr398Files.has(f));
   assert.deepEqual(overlap, [], `Ningún archivo de Sala de Edición (PR #398) ni agents.js debe tocarse: ${overlap.join(', ')}`);
 });
+
+// ============================================================================
+// 5. R09-03: project-station.mjs conserva metadatos de congelamiento y variante hija
+// ============================================================================
+test('5. R09-03: nativeBoardState conserva base, active, frozen, read_only, archived, parent_scenario_id y variant_kind', async () => {
+  const {nativeBoardState} = await import('../despacho3d/project-station.mjs');
+  const selection = {
+    case_id: 'torre-ruisenor',
+    ppp: {case_id: 'torre-ruisenor', board_case_id: 'ptmrgilxy0i92x4', scenario_id: 'epdf30sep'}
+  };
+  const link = {bridge: true, board_case_id: 'ptmrgilxy0i92x4'};
+  const versions = [
+    {id: 'epdf30sep', name: 'EPDF 30 Sep', base: true, active: false, frozen: true, read_only: true, archived: false, variant_kind: 'base'},
+    {id: 'epdf30sep-sim-1', name: 'Simulación 1', base: false, active: true, frozen: false, read_only: false, archived: false, parent_scenario_id: 'epdf30sep', variant_kind: 'simulated'}
+  ];
+
+  // Escenario base congelado
+  const frozenBoard = nativeBoardState({
+    case_id: 'ptmrgilxy0i92x4',
+    board_case_id: 'ptmrgilxy0i92x4',
+    scenario_id: 'epdf30sep',
+    frozen: true,
+    read_only: true,
+    archived: false,
+    base: true,
+    active: true,
+    variant_kind: 'base',
+    version_context: {board_case_id: 'ptmrgilxy0i92x4', defended_scenario_id: 'epdf30sep', viewed_scenario_id: 'epdf30sep', read_only: true, versions}
+  }, selection, link);
+  assert.ok(frozenBoard);
+  assert.equal(frozenBoard.case_id, 'torre-ruisenor');
+  assert.equal(frozenBoard.frozen, true);
+  assert.equal(frozenBoard.read_only, true);
+  assert.equal(frozenBoard.base, true);
+  assert.equal(frozenBoard.variant_kind, 'base');
+  assert.equal(frozenBoard.version_context.versions[0].frozen, true);
+  assert.equal(frozenBoard.version_context.versions[1].parent_scenario_id, 'epdf30sep');
+  assert.equal(frozenBoard.version_context.versions[1].variant_kind, 'simulated');
+
+  // Variante hija editable aceptada aun cuando selection.ppp.scenario_id apunta al padre epdf30sep
+  const childBoard = nativeBoardState({
+    case_id: 'ptmrgilxy0i92x4',
+    board_case_id: 'ptmrgilxy0i92x4',
+    scenario_id: 'epdf30sep-sim-1',
+    frozen: false,
+    read_only: false,
+    archived: false,
+    base: false,
+    active: true,
+    parent_scenario_id: 'epdf30sep',
+    variant_kind: 'simulated',
+    simulated: true,
+    version_context: {board_case_id: 'ptmrgilxy0i92x4', defended_scenario_id: 'epdf30sep-sim-1', viewed_scenario_id: 'epdf30sep-sim-1', read_only: false, versions}
+  }, selection, link);
+  assert.ok(childBoard, 'Variante hija epdf30sep-sim-1 con parent_scenario_id=epdf30sep debe ser aceptada');
+  assert.equal(childBoard.frozen, false);
+  assert.equal(childBoard.parent_scenario_id, 'epdf30sep');
+  assert.equal(childBoard.variant_kind, 'simulated');
+
+  // Escenario ajeno sin parent_scenario_id coincidente sigue siendo rechazado
+  const foreign = nativeBoardState({
+    case_id: 'ptmrgilxy0i92x4',
+    board_case_id: 'ptmrgilxy0i92x4',
+    scenario_id: 'otro-escenario',
+    version_context: {board_case_id: 'ptmrgilxy0i92x4', defended_scenario_id: 'otro-escenario', viewed_scenario_id: 'otro-escenario', read_only: true, versions: [{id: 'otro-escenario', name: 'Otro'}]}
+  }, selection, link);
+  assert.equal(foreign, null);
+});
