@@ -4,7 +4,7 @@ const ROOT=path.resolve(__dirname,'..'),fixture={"ok":true,"available":true,"cas
 const server=http.createServer((req,res)=>{
  const u=new URL(req.url,'http://local'),file=path.resolve(ROOT,'.'+(u.pathname.endsWith('/')?u.pathname+'index.html':u.pathname));
  if(!file.startsWith(ROOT+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404).end();return;}
- let body=fs.readFileSync(file);if(u.pathname==='/despacho3d/')body=Buffer.from(body.toString().replace(/<script type="module" src="(?!office-boot)[^"]+"><\/script>/g,''));
+ let body=fs.readFileSync(file);if(u.pathname==='/despacho3d/')body=Buffer.from(body.toString().replace(/<script type="module" src="[^"]+"><\/script>/g,'').replace('</body>','<script type="module" src="office-boot.mjs"></script></body>'));
  res.setHeader('Content-Type',({'.mjs':'text/javascript','.js':'text/javascript','.html':'text/html','.css':'text/css','.png':'image/png','.jpg':'image/jpeg'})[path.extname(file)]||'application/octet-stream');res.end(body);
 });
 (async()=>{

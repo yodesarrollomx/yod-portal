@@ -7,8 +7,8 @@ const {chromium}=require('playwright'),fs=require('node:fs'),path=require('node:
  try{
   const context=await browser.newContext(),url='https://yodesarrollomx.github.io/yod-portal/despacho3d/index.html';
   const entry=fs.readFileSync(path.resolve(__dirname,'../despacho3d/index.html'),'utf8');
-  const expectedAssets=entry.match(/(?:live-voice-boot\.mjs|agents\.js|circulo-boot\.mjs|office-boot\.mjs)\?v=[\w-]+/g)||[];
-  assert.equal(expectedAssets.length,4,'the publication gate must identify all current interaction entry assets');
+  const expectedAssets=entry.match(/office-shell\.mjs\?v=[\w-]+/g)||[];
+  assert.equal(expectedAssets.length,1,'the publication gate must identify the modular office-shell entry asset');
   let ready=false;
   for(let attempt=0;attempt<36;attempt++){
    const response=await context.request.get(url+'?verify=published-'+Date.now());
