@@ -761,3 +761,329 @@ test('5. R09-R3-01: audio continuo Gemini Live conserva 10/10 bloques (0% pérdi
     assert.ok(createdCtxs.every(c => c.closed === true), 'AudioContext de captura debe cerrarse al fallar SSE');
   }
 });
+
+// ============================================================================
+// 6. R09-R4-01: Regresiones adversariales de suspensión de AudioContext,
+//    congestión 36×128@300ms sin pérdida, desbordamiento explícito y fallo HTTP 503 en POST
+// ============================================================================
+test('6. R09-R4-01: captura suspendida jamás entra en listening; congestión 36x128@300ms conserva 100% y overflow o 503 persistente degradan a error', async () => {
+  const makeBaseFetch = ({onAudioPost, onClose} = {}) => async (url, options) => {
+    if (url.includes('/voice/gemini-stream')) {
+      return {ok: true, status: 200, body: new ReadableStream({start() {}})};
+    }
+    const parsed = options?.body ? JSON.parse(options.body) : null;
+    if (url.endsWith('/voice/session')) {
+      return {
+        ok: true,
+        json: async () => ({
+          ok: true,
+          mode: 'basic',
+          session: {id: 'gemini-live:r4-01'},
+          transport: {type: 'websocket', protocol: 'gemini-live-v1beta', relay: true},
+          model: {canonical_id: 'google:gemini-live-1', provider: 'google', model: 'gemini-live-1'},
+          screen_share_supported: true
+        })
+      };
+    }
+    if (url.endsWith('/voice/gemini-audio')) {
+      return onAudioPost ? onAudioPost(parsed) : {ok: true, status: 200, json: async () => ({ok: true, forwarded: true, bytes: Buffer.from(parsed.data, 'base64').byteLength})};
+    }
+    if (url.endsWith('/voice/close')) {
+      onClose?.(parsed);
+      return {ok: true, status: 200, json: async () => ({ok: true, active: false, finalized: true, fragments: 0, blocks: 0, saved: 0, pending: 0, incomplete: false})};
+    }
+    return {ok: true, status: 200, json: async () => ({ok: true, active: true, started: true, context_ready: true, expires_at: Date.now() + 600_000, fragments: 0, blocks: 0, saved: 0, pending: 0})};
+  };
+
+  // 6a) Suspended AudioContext whose resume() never resolves -> bounded timeout, start()=false, NEVER listening
+  {
+    const phases = [];
+    const closeCalls = [];
+    const createdCtxs = [];
+    class HangingSuspendedCtx {
+      constructor() { this.sampleRate = 16000; this.state = 'suspended'; this.destination = {}; this.resumeCalls = 0; this.closed = false; createdCtxs.push(this); }
+      createMediaStreamSource() { return {connect() {}, disconnect() {}}; }
+      createScriptProcessor() { return {onaudioprocess: null, connect() {}, disconnect() {}}; }
+      resume() { this.resumeCalls++; return new Promise(() => {}); }
+      async close() { this.closed = true; this.state = 'closed'; }
+    }
+    const audioTrack = {kind: 'audio', enabled: true, stops: 0, stop() { this.stops++; }};
+    const voice = createLiveVoice({
+      audio: {srcObject: null, muted: false, pause() {}, play: async () => {}},
+      AudioCtx: HangingSuspendedCtx,
+      captureReadyTimeout: 60,
+      media: {getUserMedia: async () => ({getTracks: () => [audioTrack], getAudioTracks: () => [audioTrack]})},
+      onChange: s => phases.push(s.phase),
+      getVoiceModelSelection: () => ({voice_live: 'google:gemini-live-1', screen_frames_supported: true}),
+      schedule: () => 1,
+      cancel: () => {},
+      mint: async ({case_id}) => ({ok: true, case_id, token: 'F'.repeat(30) + '.' + '1'.repeat(64), endpoint: 'https://synthetic-engine.onrender.com', expires_at: Date.now() + 600_000}),
+      fetchImpl: makeBaseFetch({onClose: c => closeCalls.push(c)})
+    });
+    const ok = await voice.start('caso-susp-hang');
+    assert.equal(ok, false);
+    assert.equal(phases.includes('listening'), false, 'AudioContext suspendido que no resuelve jamás entra en listening');
+    assert.equal(voice.snapshot().phase, 'error');
+    assert.equal(createdCtxs[0].resumeCalls, 1);
+    assert.equal(createdCtxs[0].closed, true);
+    assert.equal(audioTrack.stops, 1);
+    assert.equal(closeCalls.length, 1);
+  }
+
+  // 6b) Suspended AudioContext whose resume() resolves but leaves state='suspended' -> start()=false, NEVER listening
+  {
+    const phases = [];
+    const closeCalls = [];
+    class StillSuspendedCtx {
+      constructor() { this.sampleRate = 16000; this.state = 'suspended'; this.destination = {}; this.closed = false; }
+      createMediaStreamSource() { return {connect() {}, disconnect() {}}; }
+      createScriptProcessor() { return {onaudioprocess: null, connect() {}, disconnect() {}}; }
+      async resume() { /* intentionally stays suspended */ }
+      async close() { this.closed = true; this.state = 'closed'; }
+    }
+    const audioTrack = {kind: 'audio', enabled: true, stops: 0, stop() { this.stops++; }};
+    const voice = createLiveVoice({
+      audio: {srcObject: null, muted: false, pause() {}, play: async () => {}},
+      AudioCtx: StillSuspendedCtx,
+      captureReadyTimeout: 60,
+      media: {getUserMedia: async () => ({getTracks: () => [audioTrack], getAudioTracks: () => [audioTrack]})},
+      onChange: s => phases.push(s.phase),
+      getVoiceModelSelection: () => ({voice_live: 'google:gemini-live-1', screen_frames_supported: true}),
+      schedule: () => 1,
+      cancel: () => {},
+      mint: async ({case_id}) => ({ok: true, case_id, token: 'G'.repeat(30) + '.' + '2'.repeat(64), endpoint: 'https://synthetic-engine.onrender.com', expires_at: Date.now() + 600_000}),
+      fetchImpl: makeBaseFetch({onClose: c => closeCalls.push(c)})
+    });
+    assert.equal(await voice.start('caso-susp-stuck'), false);
+    assert.equal(phases.includes('listening'), false);
+    assert.equal(voice.snapshot().phase, 'error');
+    assert.equal(audioTrack.stops, 1);
+    assert.equal(closeCalls.length, 1);
+  }
+
+  // 6c) Suspended AudioContext whose resume() succeeds asynchronously -> awaits resume(), enters listening only once running
+  {
+    let ctxInst = null;
+    class ResumingCtx {
+      constructor() { this.sampleRate = 16000; this.state = 'suspended'; this.destination = {}; this.closed = false; ctxInst = this; }
+      createMediaStreamSource() { return {connect() {}, disconnect() {}}; }
+      createScriptProcessor() { return {onaudioprocess: null, connect() {}, disconnect() {}}; }
+      resume() { return new Promise(resolve => setTimeout(() => { this.state = 'running'; resolve(); }, 15)); }
+      async close() { this.closed = true; this.state = 'closed'; }
+    }
+    const audioTrack = {kind: 'audio', enabled: true, stops: 0, stop() { this.stops++; }};
+    const voice = createLiveVoice({
+      audio: {srcObject: null, muted: false, pause() {}, play: async () => {}},
+      AudioCtx: ResumingCtx,
+      captureReadyTimeout: 500,
+      media: {getUserMedia: async () => ({getTracks: () => [audioTrack], getAudioTracks: () => [audioTrack]})},
+      getVoiceModelSelection: () => ({voice_live: 'google:gemini-live-1', screen_frames_supported: true}),
+      schedule: () => 1,
+      cancel: () => {},
+      mint: async ({case_id}) => ({ok: true, case_id, token: 'H'.repeat(30) + '.' + '3'.repeat(64), endpoint: 'https://synthetic-engine.onrender.com', expires_at: Date.now() + 600_000}),
+      fetchImpl: makeBaseFetch()
+    });
+    assert.equal(await voice.start('caso-susp-ok'), true);
+    assert.equal(ctxInst.state, 'running');
+    assert.equal(voice.snapshot().phase, 'listening');
+    await voice.stop();
+  }
+
+  // 6d) Burst congestion: 36 consecutive blocks of 128 samples under 300ms POST latency -> 36/36 (0% loss, exact order)
+  {
+    let proc = null;
+    const sentBuffers = [];
+    const postPromises = [];
+    class BurstCtx {
+      constructor() { this.sampleRate = 16000; this.state = 'running'; this.destination = {}; }
+      createMediaStreamSource() { return {connect() {}, disconnect() {}}; }
+      createScriptProcessor() { proc = {onaudioprocess: null, connect() {}, disconnect() {}}; return proc; }
+      async resume() { this.state = 'running'; }
+      async close() { this.state = 'closed'; }
+    }
+    const audioTrack = {kind: 'audio', enabled: true, stops: 0, stop() { this.stops++; }};
+    const voice = createLiveVoice({
+      audio: {srcObject: null, muted: false, pause() {}, play: async () => {}},
+      AudioCtx: BurstCtx,
+      media: {getUserMedia: async () => ({getTracks: () => [audioTrack], getAudioTracks: () => [audioTrack]})},
+      getVoiceModelSelection: () => ({voice_live: 'google:gemini-live-1', screen_frames_supported: true}),
+      schedule: () => 1,
+      cancel: () => {},
+      mint: async ({case_id}) => ({ok: true, case_id, token: 'I'.repeat(30) + '.' + '4'.repeat(64), endpoint: 'https://synthetic-engine.onrender.com', expires_at: Date.now() + 600_000}),
+      fetchImpl: makeBaseFetch({
+        onAudioPost: parsed => {
+          const p = new Promise(resolve => setTimeout(resolve, 300)).then(() => {
+            const raw = Buffer.from(parsed.data, 'base64');
+            sentBuffers.push(raw);
+            return {ok: true, status: 200, json: async () => ({ok: true, forwarded: true, bytes: raw.byteLength})};
+          });
+          postPromises.push(p);
+          return p;
+        }
+      })
+    });
+    assert.equal(await voice.start('caso-burst-36'), true);
+    const totalBlocks = 36, blockLen = 128;
+    const expectedInt16 = new Int16Array(totalBlocks * blockLen);
+    for (let b = 0; b < totalBlocks; b++) {
+      const f32 = new Float32Array(blockLen);
+      for (let i = 0; i < blockLen; i++) {
+        const val = (b + 1) * 500 + i;
+        const sample = val / 0x7fff;
+        f32[i] = sample;
+        expectedInt16[b * blockLen + i] = Math.round(sample * 0x7fff);
+      }
+      proc.onaudioprocess({inputBuffer: {getChannelData: () => f32}});
+    }
+    const deadline = Date.now() + 2500;
+    while (sentBuffers.reduce((s, b) => s + b.byteLength, 0) < totalBlocks * blockLen * 2 && Date.now() < deadline) {
+      await new Promise(r => setTimeout(r, 15));
+    }
+    await Promise.all(postPromises);
+    const combined = Buffer.concat(sentBuffers);
+    assert.equal(combined.byteLength, totalBlocks * blockLen * 2, '36/36 bloques de 128 muestras deben llegar íntegros (0% pérdida)');
+    assert.deepEqual(Array.from(new Int16Array(combined.buffer, combined.byteOffset, combined.byteLength / 2)), Array.from(expectedInt16));
+    assert.equal(voice.snapshot().phase, 'listening');
+    await voice.stop();
+  }
+
+  // 6e) Unrecoverable queue byte overflow -> NEVER silent drop in listening; degrades explicitly to error & closes cleanly
+  {
+    let proc = null;
+    const closeCalls = [];
+    let releaseFirstPost;
+    class OverflowCtx {
+      constructor() { this.sampleRate = 16000; this.state = 'running'; this.destination = {}; }
+      createMediaStreamSource() { return {connect() {}, disconnect() {}}; }
+      createScriptProcessor() { proc = {onaudioprocess: null, connect() {}, disconnect() {}}; return proc; }
+      async resume() { this.state = 'running'; }
+      async close() { this.state = 'closed'; }
+    }
+    const audioTrack = {kind: 'audio', enabled: true, stops: 0, stop() { this.stops++; }};
+    const voice = createLiveVoice({
+      audio: {srcObject: null, muted: false, pause() {}, play: async () => {}},
+      AudioCtx: OverflowCtx,
+      audioQueueMaxBytes: 1024,
+      media: {getUserMedia: async () => ({getTracks: () => [audioTrack], getAudioTracks: () => [audioTrack]})},
+      getVoiceModelSelection: () => ({voice_live: 'google:gemini-live-1', screen_frames_supported: true}),
+      schedule: () => 1,
+      cancel: () => {},
+      mint: async ({case_id}) => ({ok: true, case_id, token: 'J'.repeat(30) + '.' + '5'.repeat(64), endpoint: 'https://synthetic-engine.onrender.com', expires_at: Date.now() + 600_000}),
+      fetchImpl: makeBaseFetch({
+        onAudioPost: () => new Promise(resolve => { releaseFirstPost = () => resolve({ok: true, status: 200, json: async () => ({ok: true, forwarded: true})}); }),
+        onClose: c => closeCalls.push(c)
+      })
+    });
+    assert.equal(await voice.start('caso-overflow'), true);
+    // Block 0 (512 B) goes in-flight; Blocks 1 & 2 (1024 B) fill budget; Block 3 (512 B) exceeds 1024 B -> explicit error
+    for (let b = 0; b < 4; b++) {
+      proc.onaudioprocess({inputBuffer: {getChannelData: () => new Float32Array(256).fill(0.2)}});
+    }
+    const deadline = Date.now() + 1000;
+    while (voice.snapshot().phase !== 'error' && Date.now() < deadline) await new Promise(r => setTimeout(r, 10));
+    releaseFirstPost?.();
+    assert.equal(voice.snapshot().phase, 'error', 'Desbordamiento irrecuperable debe degradar explícitamente a error');
+    assert.equal(voice.snapshot().incomplete, true);
+    assert.equal(audioTrack.stops, 1);
+    assert.equal(closeCalls.length, 1);
+  }
+
+  // 6f) Transient HTTP 503 on first POST -> retried once in FIFO order -> 10/10 blocks delivered (0% loss)
+  {
+    let proc = null;
+    let postAttempts = 0;
+    const sentBuffers = [];
+    class RetryOkCtx {
+      constructor() { this.sampleRate = 16000; this.state = 'running'; this.destination = {}; }
+      createMediaStreamSource() { return {connect() {}, disconnect() {}}; }
+      createScriptProcessor() { proc = {onaudioprocess: null, connect() {}, disconnect() {}}; return proc; }
+      async resume() { this.state = 'running'; }
+      async close() { this.state = 'closed'; }
+    }
+    const audioTrack = {kind: 'audio', enabled: true, stops: 0, stop() { this.stops++; }};
+    const voice = createLiveVoice({
+      audio: {srcObject: null, muted: false, pause() {}, play: async () => {}},
+      AudioCtx: RetryOkCtx,
+      audioPostMaxRetries: 1,
+      audioPostRetryDelayMs: 15,
+      media: {getUserMedia: async () => ({getTracks: () => [audioTrack], getAudioTracks: () => [audioTrack]})},
+      getVoiceModelSelection: () => ({voice_live: 'google:gemini-live-1', screen_frames_supported: true}),
+      schedule: () => 1,
+      cancel: () => {},
+      mint: async ({case_id}) => ({ok: true, case_id, token: 'K'.repeat(30) + '.' + '6'.repeat(64), endpoint: 'https://synthetic-engine.onrender.com', expires_at: Date.now() + 600_000}),
+      fetchImpl: makeBaseFetch({
+        onAudioPost: async parsed => {
+          postAttempts++;
+          if (postAttempts === 1) {
+            return {ok: false, status: 503, json: async () => ({ok: false, error: 'provider_busy'})};
+          }
+          const raw = Buffer.from(parsed.data, 'base64');
+          sentBuffers.push(raw);
+          return {ok: true, status: 200, json: async () => ({ok: true, forwarded: true, bytes: raw.byteLength})};
+        }
+      })
+    });
+    assert.equal(await voice.start('caso-503-retry-ok'), true);
+    const expectedInt16 = new Int16Array(10 * 160);
+    for (let b = 0; b < 10; b++) {
+      const f32 = new Float32Array(160);
+      for (let i = 0; i < 160; i++) {
+        const val = (b + 1) * 1000 + i;
+        f32[i] = val / 0x7fff;
+        expectedInt16[b * 160 + i] = Math.round((val / 0x7fff) * 0x7fff);
+      }
+      proc.onaudioprocess({inputBuffer: {getChannelData: () => f32}});
+    }
+    const deadline = Date.now() + 1500;
+    while (sentBuffers.reduce((s, b) => s + b.byteLength, 0) < 10 * 160 * 2 && Date.now() < deadline) {
+      await new Promise(r => setTimeout(r, 10));
+    }
+    const combined = Buffer.concat(sentBuffers);
+    assert.equal(combined.byteLength, 10 * 160 * 2, 'Un HTTP 503 transitorio reintenta el lote exacto y entrega 10/10 bloques');
+    assert.deepEqual(Array.from(new Int16Array(combined.buffer, combined.byteOffset, combined.byteLength / 2)), Array.from(expectedInt16));
+    assert.ok(postAttempts >= 2);
+    await voice.stop();
+  }
+
+  // 6g) Persistent HTTP 503 on POST /voice/gemini-audio -> exhausts retry, degrades explicitly to error, releases mic & closes remotely
+  {
+    let proc = null;
+    let postAttempts = 0;
+    const closeCalls = [];
+    class Persistent503Ctx {
+      constructor() { this.sampleRate = 16000; this.state = 'running'; this.destination = {}; }
+      createMediaStreamSource() { return {connect() {}, disconnect() {}}; }
+      createScriptProcessor() { proc = {onaudioprocess: null, connect() {}, disconnect() {}}; return proc; }
+      async resume() { this.state = 'running'; }
+      async close() { this.state = 'closed'; }
+    }
+    const audioTrack = {kind: 'audio', enabled: true, stops: 0, stop() { this.stops++; }};
+    const voice = createLiveVoice({
+      audio: {srcObject: null, muted: false, pause() {}, play: async () => {}},
+      AudioCtx: Persistent503Ctx,
+      audioPostMaxRetries: 1,
+      audioPostRetryDelayMs: 10,
+      media: {getUserMedia: async () => ({getTracks: () => [audioTrack], getAudioTracks: () => [audioTrack]})},
+      getVoiceModelSelection: () => ({voice_live: 'google:gemini-live-1', screen_frames_supported: true}),
+      schedule: () => 1,
+      cancel: () => {},
+      mint: async ({case_id}) => ({ok: true, case_id, token: 'L'.repeat(30) + '.' + '7'.repeat(64), endpoint: 'https://synthetic-engine.onrender.com', expires_at: Date.now() + 600_000}),
+      fetchImpl: makeBaseFetch({
+        onAudioPost: async () => {
+          postAttempts++;
+          return {ok: false, status: 503, json: async () => ({ok: false, error: 'provider_busy'})};
+        },
+        onClose: c => closeCalls.push(c)
+      })
+    });
+    assert.equal(await voice.start('caso-503-persist'), true);
+    proc.onaudioprocess({inputBuffer: {getChannelData: () => new Float32Array(160).fill(0.3)}});
+    const deadline = Date.now() + 1000;
+    while (voice.snapshot().phase !== 'error' && Date.now() < deadline) await new Promise(r => setTimeout(r, 10));
+    assert.equal(postAttempts, 2, 'Debe intentar 1 vez y 1 reintento antes de degradar');
+    assert.equal(voice.snapshot().phase, 'error', 'HTTP 503 persistente no puede quedar en listening con pérdida silenciosa');
+    assert.equal(voice.snapshot().incomplete, true);
+    assert.equal(audioTrack.stops, 1);
+    assert.equal(closeCalls.length, 1);
+  }
+});
