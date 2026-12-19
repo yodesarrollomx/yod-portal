@@ -170,22 +170,25 @@ export function crearEntorno({doc=document,registro,ir=()=>false,enviar=null,vol
  return {raiz,pintar};
 }
 
-// Monta el botón y la hoja. Devuelve false si el entorno no debe aparecer.
-export function montarEntorno({win=globalThis.window,doc=globalThis.document,activo=ENTORNO_ACTIVO,juntas=ENTORNO_JUNTAS,persistentes=ENTORNO_VISITAS_PERSISTENTES,politica=ENTORNO_PERMISOS_SERVIDOR,leer=leerMetas,registro=crearRegistro()}={}){
- if(!win||!doc)return false;
+// Monta el botón y la hoja y devuelve un controlador con open/close/dispose (R2-03, R2-05).
+// Comparte un único transporte inyectado para Visitas y Permisos sin duplicar listeners.
+export function crearControladorEntorno({win=globalThis.window,doc=globalThis.document,activo=ENTORNO_ACTIVO,juntas=ENTORNO_JUNTAS,persistentes=ENTORNO_VISITAS_PERSISTENTES,politica=ENTORNO_PERMISOS_SERVIDOR,leer=leerMetas,registro=crearRegistro(),transport=null,bindButton=true}={}){
+ if(!win||!doc)return null;
  const vistaPrevia=/(?:^|[?&])entorno=1(?:&|$)/.test(String(win.location?.search||''));
- if(!activo&&!vistaPrevia)return false;
+ if(!activo&&!vistaPrevia)return null;
  const boton=doc.getElementById('entorno-open');
- if(!boton)return false;
- let hoja=null,desuscribir=null,perfil=null;
- const visitas=persistentes?new Visitas({transport:createFrameTransport(win),uuid:()=>win.crypto.randomUUID(),notify:()=>hoja?.pintar()}):null;
- const permisos=politica?new Permisos({transport:createFrameTransport(win),notify:s=>{if(s.error==='unauthorized'||s.error==='session_changed')visitas?.close();hoja?.pintar();}}):null;
+ if(!boton)return null;
+ let hoja=null,desuscribir=null,perfil=null,disposed=false;
+ const ownsTransport=!transport&&(persistentes||politica);
+ const sharedTransport=transport||(ownsTransport?createFrameTransport(win):null);
+ const visitas=persistentes?new Visitas({transport:sharedTransport,uuid:()=>win.crypto.randomUUID(),notify:()=>hoja?.pintar()}):null;
+ const permisos=politica?new Permisos({transport:sharedTransport,notify:s=>{if(s.error==='unauthorized'||s.error==='session_changed')visitas?.close();hoja?.pintar();}}):null;
  const registrar=datos=>{registro.registrar(datos);if(visitas)void visitas.record(datos);};
  const cerrar=()=>{
   if(!hoja)return;
   hoja.raiz.parentNode?.removeChild(hoja.raiz);hoja=null;
   doc.removeEventListener?.('keydown',alTeclear);
-  boton.focus?.();
+  if(!disposed)boton.focus?.();
  };
  function alTeclear(e){if(e.key==='Escape')cerrar();}
  const ir=async espacio=>{
@@ -211,27 +214,30 @@ export function montarEntorno({win=globalThis.window,doc=globalThis.document,act
   win.despacho.setMode?.('overview');
   return false;
  };
- win.addEventListener('yod-agent-arrived',e=>{
-  if(!perfil)return;
+ const alLlegarAgente=e=>{
+  if(disposed||!perfil)return;
   const espacio=ESPACIOS.find(s=>s.lugar&&s.lugar===e.detail?.lugar);
   if(espacio){registrar({espacio:espacio.id,quien:'agente',motivo:'Llegada confirmada'});hoja?.pintar();}
- });
+ };
+ win.addEventListener('yod-agent-arrived',alLlegarAgente);
  const conJuntas=juntas||/(?:^|[?&])juntas=1(?:&|$)/.test(String(win.location?.search||''));
  const entregas=async()=>{
   const actual=perfil;
   if(!actual?.case_id)return {estado:'error'};
-  const metas=await leer({win,caseId:actual.case_id,...(permisos?{crearTransporte:()=>({readGoals:()=>permisos.readPending()})}:{})});
+  const metas=await leer({win,caseId:actual.case_id,...(permisos?{crearTransporte:()=>({readGoals:()=>permisos.readPending()})}:sharedTransport?{crearTransporte:()=>({readGoals:p=>sharedTransport.readGoals(p),dispose(){}})}:{})});
   if(!metas||perfil!==actual)return {estado:'error'};
   const tarjetas=pendientesDeMetas(metas,{de:typeof actual.name==='string'?actual.name:'Caso'}).filter(t=>t.categoria==='aprobar'||t.categoria==='decidir');
   return {estado:'ok',tarjetas};
  };
  const abrir=()=>{
-  if(hoja||!perfil)return;
+  if(disposed||hoja||!perfil)return false;
   hoja=crearEntorno({doc,registro,ir,enviar:caminar()?enviar:null,volver:caminar()?volver:null,entregas:conJuntas?entregas:null,visitas,permisos,alCerrar:cerrar});
   doc.body.appendChild(hoja.raiz);
   doc.addEventListener?.('keydown',alTeclear);
+  return true;
  };
  const alPerfil=p=>{
+  if(disposed)return;
   const anterior=perfil?.case_id;
   perfil=p&&typeof p==='object'?p:null;
   if(visitas&&perfil?.case_id!==anterior){if(perfil?.case_id)void visitas.open(perfil.case_id);else visitas.close();}
@@ -240,14 +246,34 @@ export function montarEntorno({win=globalThis.window,doc=globalThis.document,act
   if(!perfil)cerrar();
  };
  const conectar=()=>{
+  if(disposed)return;
   const sesion=win.YodResidentAgents||win.CubefarmYOD;
   if(!sesion||desuscribir||typeof sesion.subscribeProfile!=='function')return;
   desuscribir=sesion.subscribeProfile(alPerfil);
  };
+ const alResidentesListos=()=>{desuscribir?.();desuscribir=null;conectar();};
  boton.hidden=true;
- boton.addEventListener('click',abrir);
- win.addEventListener('yod-residents-ready',()=>{desuscribir?.();desuscribir=null;conectar();});
+ if(bindButton)boton.addEventListener('click',abrir);
+ win.addEventListener('yod-residents-ready',alResidentesListos);
  win.addEventListener('yod-agents-ready',conectar);
  conectar();
- return true;
+ function dispose(){
+  if(disposed)return;
+  disposed=true;
+  cerrar();
+  desuscribir?.();desuscribir=null;
+  visitas?.close?.();
+  permisos?.close?.();
+  if(bindButton)boton.removeEventListener?.('click',abrir);
+  win.removeEventListener?.('yod-agent-arrived',alLlegarAgente);
+  win.removeEventListener?.('yod-residents-ready',alResidentesListos);
+  win.removeEventListener?.('yod-agents-ready',conectar);
+  if(ownsTransport)sharedTransport?.dispose?.();
+ }
+ return {ok:true,open:abrir,close:cerrar,isOpen:()=>Boolean(hoja),dispose};
+}
+
+// Monta el botón y la hoja. Devuelve false si el entorno no debe aparecer.
+export function montarEntorno(opciones={}){
+ return Boolean(crearControladorEntorno(opciones)?.ok);
 }

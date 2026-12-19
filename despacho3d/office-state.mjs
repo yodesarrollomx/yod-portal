@@ -84,18 +84,47 @@ export function createOfficeState({ win = typeof window !== 'undefined' ? window
     }
   }
 
+  let sharedTransportView = null;
+
   function getTransport() {
     if (disposed) throw new Error('office_state_disposed');
     if (!sharedTransport) {
       if (!win) throw new Error('outside_os');
       sharedTransport = transportFactory(win);
       transportInstancesCreated++;
+      sharedTransportView = Object.freeze({
+        listAuthorized: p => sharedTransport.listAuthorized(p),
+        readOfficePermissions: p => sharedTransport.readOfficePermissions(p),
+        readOfficePending: p => sharedTransport.readOfficePending(p),
+        readVisits: p => sharedTransport.readVisits(p),
+        recordVisit: p => sharedTransport.recordVisit(p),
+        mintFastSession: p => sharedTransport.mintFastSession(p),
+        resolveCurrent: p => sharedTransport.resolveCurrent(p),
+        read: p => sharedTransport.read(p),
+        enqueue: p => sharedTransport.enqueue(p),
+        cancelRequest: p => sharedTransport.cancelRequest(p),
+        readGoals: p => sharedTransport.readGoals(p),
+        createGoal: p => sharedTransport.createGoal(p),
+        reviewGoal: p => sharedTransport.reviewGoal(p),
+        onMessage: fn => (typeof sharedTransport.onMessage === 'function' ? sharedTransport.onMessage(fn) : () => {}),
+        isAlive: () => Boolean(sharedTransport?.isAlive?.()),
+        pendingCount: () => Number(sharedTransport?.pendingCount?.() || 0),
+        // Non-owning consumer view: individual panels must never kill the office singleton transport.
+        dispose() {}
+      });
     }
     return sharedTransport;
   }
 
+  function getSharedTransport() {
+    getTransport();
+    return sharedTransportView;
+  }
+
   return {
     getTransport,
+    getFrameTransport: getTransport,
+    getSharedTransport,
     getTransportCount: () => transportInstancesCreated,
     snapshot,
     getEpoch: () => epoch,
@@ -242,6 +271,7 @@ export function createOfficeState({ win = typeof window !== 'undefined' ? window
       if (sharedTransport) {
         try { sharedTransport.dispose(); } catch {}
         sharedTransport = null;
+        sharedTransportView = null;
       }
     }
   };

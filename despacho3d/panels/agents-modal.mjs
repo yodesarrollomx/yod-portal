@@ -78,7 +78,7 @@ export function createAgentsModal({
   const abortController = new AbortController();
 
   const conversation = new Conversation({
-    transport: () => state.getTransport(),
+    transport: () => state.getSharedTransport?.() || state.getTransport(),
     notify: c => {
       if (['unauthorized', 'session_changed', 'case_changed'].includes(c.diagnostic?.code)) {
         state.clearDraft(c.selection?.case_id, 'chat');
@@ -568,6 +568,7 @@ export function createAgentsModal({
       stopProfile?.();
       voiceDictation.dispose();
       session.dispose();
+      inertWorld(false);
       overlay.remove();
     }
   };

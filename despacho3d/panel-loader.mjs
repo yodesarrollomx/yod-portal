@@ -105,6 +105,7 @@ export function createPanelLoader({
   const loaded = new Map();
   const inFlight = new Map();
   const mounted = new Map();
+  const errorHosts = new Map();
   const loadedStyles = new Set();
   const retryAttempts = new Map();
   const metrics = { loadCalls: 0, cacheHits: 0, failures: 0, retries: 0 };
@@ -158,7 +159,7 @@ export function createPanelLoader({
     }
   }
 
-  function renderPanelError(panelId, host, error, retryFn) {
+  function renderPanelError(panelId, host, error, retryFn, { onClose = null } = {}) {
     if (!host || !doc) return;
     const entry = registry[panelId];
     const title = entry?.title || panelId;
@@ -174,6 +175,10 @@ export function createPanelLoader({
     const detail = doc.createElement('p');
     detail.textContent = 'La escena 3D, la voz y las demás pestañas siguen operando normalmente. Verifica tu conexión e intenta de nuevo.';
 
+    const actions = doc.createElement('div');
+    actions.className = 'panel-error-actions';
+    if (actions.style) actions.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;margin-top:8px';
+
     const button = doc.createElement('button');
     button.type = 'button';
     button.className = 'btn panel-retry-button';
@@ -183,9 +188,52 @@ export function createPanelLoader({
       metrics.retries++;
       void retryFn();
     });
+    actions.append(button);
 
-    box.append(heading, detail, button);
+    if (typeof onClose === 'function') {
+      const closeBtn = doc.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.className = 'btn panel-error-close';
+      closeBtn.setAttribute('data-panel-error-close', panelId);
+      closeBtn.textContent = 'Cerrar';
+      closeBtn.addEventListener('click', () => {
+        onClose();
+      });
+      actions.append(closeBtn);
+    }
+
+    box.append(heading, detail, actions);
     host.append(box);
+  }
+
+  function clearFloatingPanelError(panelId) {
+    const existing = errorHosts.get(panelId);
+    if (existing) {
+      existing.remove();
+      errorHosts.delete(panelId);
+    }
+  }
+
+  function showFloatingPanelError(panelId, error, retryFn, { onClose = null } = {}) {
+    if (disposed || !doc || !doc.body) return null;
+    clearFloatingPanelError(panelId);
+    const host = doc.createElement('aside');
+    host.className = 'panel-error-host';
+    host.setAttribute('data-panel-host', panelId);
+    host.setAttribute('data-panel-state', 'error');
+    if (host.style) host.style.cssText = 'position:fixed;bottom:16px;right:16px;z-index:2147483000;max-width:min(380px,calc(100vw - 32px));background:#fff8f6;color:#1f2e2b;border:1px solid #c94a3d;border-radius:12px;padding:14px 16px;box-shadow:0 8px 28px rgba(0,0,0,.18);font:14px/1.45 system-ui';
+    renderPanelError(panelId, host, error, () => {
+      clearFloatingPanelError(panelId);
+      return retryFn();
+    }, {
+      onClose: () => {
+        clearFloatingPanelError(panelId);
+        onClose?.();
+      }
+    });
+    doc.body.append(host);
+    errorHosts.set(panelId, host);
+    return host;
   }
 
   async function mountPanel(panelId, host, ctx = {}) {
@@ -236,6 +284,10 @@ export function createPanelLoader({
     load,
     mountPanel,
     retry,
+    renderPanelError,
+    showFloatingPanelError,
+    clearFloatingPanelError,
+    getRetryAttempt: panelId => retryAttempts.get(panelId) || 0,
     isLoaded: panelId => loaded.has(panelId),
     getLoadedPanels: () => [...loaded.keys()],
     getMountedPanels: () => [...mounted.keys()],
@@ -247,6 +299,10 @@ export function createPanelLoader({
         try { handle?.dispose?.(); } catch {}
       }
       mounted.clear();
+      for (const host of errorHosts.values()) {
+        try { host.remove(); } catch {}
+      }
+      errorHosts.clear();
       inFlight.clear();
       loaded.clear();
       loadedStyles.clear();

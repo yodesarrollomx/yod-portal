@@ -233,7 +233,7 @@ test('O03 · Positiva y Negativa: destino canónico SYS-DESPACHO + allowlist leg
   assert.match(read('os/shell.js'), /'SYS-DESPACHO': 'https:\/\/yodesarrollomx\.github\.io\/yod-portal\/os\/#\/despacho'/);
 });
 
-test('O04 · Positiva y Negativa: manifest limpio y purga defensiva de cachés/SW legados sin afectar entradas válidas', async () => {
+test('O04 / R2-01 · Positiva y Negativa: manifest limpio y purga acotada al Despacho sin tocar cachés ni apps vecinas', async () => {
   const manifest = JSON.parse(read('os/manifest.webmanifest'));
   assert.equal(manifest.start_url, './');
   assert.doesNotMatch(JSON.stringify(manifest), /retro/i);
@@ -241,11 +241,21 @@ test('O04 · Positiva y Negativa: manifest limpio y purga defensiva de cachés/S
   const { purgeLegacyRetroCaches } = loadDespachoSection();
   const sharedEntries = new Map([
     ['https://yod-portal.pages.dev/despacho-retro/index.html?office=retro', true],
-    ['https://yod-portal.pages.dev/os/?office=retro#/despacho', true],
+    ['https://yod-portal.pages.dev/yod-portal/os/?office=retro', true],
+    ['https://yod-portal.pages.dev/os/#/despacho?office=retro', true],
+    ['https://yod-portal.pages.dev/otra-app/?office=retro', true],
+    ['https://yod-portal.pages.dev/otra-app/#/despacho?office=retro', true],
     ['https://yod-portal.pages.dev/os/app.js', true]
   ]);
+  const feedbackEntries = new Map([
+    ['https://yod-portal.pages.dev/clientes/retroalimentacion.json', true]
+  ]);
   const cacheStore = new Map([
-    ['yod-retro-v1', { keys: async () => [], delete: async () => true }],
+    ['yod-despacho-retro-v1', { keys: async () => [], delete: async () => true }],
+    ['retroalimentacion-clientes-v1', {
+      keys: async () => [...feedbackEntries.keys()].map(url => ({ url })),
+      delete: async req => feedbackEntries.delete(req.url)
+    }],
     ['yod-portal-shared', {
       keys: async () => [...sharedEntries.keys()].map(url => ({ url })),
       delete: async req => sharedEntries.delete(req.url)
@@ -261,21 +271,28 @@ test('O04 · Positiva y Negativa: manifest limpio y purga defensiva de cachés/S
     navigator: {
       serviceWorker: {
         getRegistrations: async () => [
-          { active: { scriptURL: 'https://yod-portal.pages.dev/despacho-retro/sw.js' }, unregister: async () => { unregistered.push('retro'); return true; } },
-          { active: { scriptURL: 'https://yod-portal.pages.dev/os/sw.js' }, unregister: async () => { unregistered.push('os'); return true; } }
+          { active: { scriptURL: 'https://yod-portal.pages.dev/despacho-retro/sw.js' }, scope: 'https://yod-portal.pages.dev/despacho-retro/', unregister: async () => { unregistered.push('despacho-retro'); return true; } },
+          { active: { scriptURL: 'https://yod-portal.pages.dev/os/sw.js' }, scope: 'https://yod-portal.pages.dev/os/', unregister: async () => { unregistered.push('os'); return true; } },
+          { active: { scriptURL: 'https://yod-portal.pages.dev/retroalimentacion/sw.js' }, scope: 'https://yod-portal.pages.dev/retroalimentacion/', unregister: async () => { unregistered.push('retroalimentacion'); return true; } }
         ]
       }
     }
   };
 
   const report = await purgeLegacyRetroCaches(win);
-  assert.equal(report.removedCaches, 1, 'Caché nombrada retro eliminada');
-  assert.equal(report.removedEntries, 2, 'Entradas despacho-retro y office=retro purgadas de caché compartida');
-  assert.equal(report.unregisteredWorkers, 1, 'SW legado de despacho-retro desregistrado');
-  assert.equal(cacheStore.has('yod-retro-v1'), false);
-  assert.equal(cacheStore.has('yod-portal-shared'), true, 'Caché legítima conservada');
+  assert.equal(report.removedCaches, 1, 'Solo la caché explícita yod-despacho-retro-v1 eliminada');
+  assert.equal(report.removedEntries, 3, 'Solo las 3 entradas de Despacho/YOD OS con despacho-retro u office=retro purgadas');
+  assert.equal(report.unregisteredWorkers, 1, 'Solo el SW de despacho-retro desregistrado');
+  assert.equal(cacheStore.has('yod-despacho-retro-v1'), false);
+  assert.equal(cacheStore.has('retroalimentacion-clientes-v1'), true, 'Caché vecina retroalimentacion-clientes-v1 100% intacta');
+  assert.equal(feedbackEntries.has('https://yod-portal.pages.dev/clientes/retroalimentacion.json'), true, 'Entradas de retroalimentacion-clientes-v1 intactas');
+  assert.equal(cacheStore.has('yod-portal-shared'), true, 'Caché compartida conservada');
+  assert.equal(sharedEntries.has('https://yod-portal.pages.dev/otra-app/?office=retro'), true, 'Ruta vecina /otra-app/?office=retro intacta');
+  assert.equal(sharedEntries.has('https://yod-portal.pages.dev/otra-app/#/despacho?office=retro'), true, 'Ruta vecina /otra-app/#/despacho?office=retro intacta');
   assert.equal(sharedEntries.has('https://yod-portal.pages.dev/os/app.js'), true, 'Recurso válido conservado');
-  assert.deepEqual(unregistered, ['retro'], 'SW legítimo no tocado');
+  assert.equal(sharedEntries.has('https://yod-portal.pages.dev/yod-portal/os/?office=retro'), false);
+  assert.equal(sharedEntries.has('https://yod-portal.pages.dev/os/#/despacho?office=retro'), false);
+  assert.deepEqual(unregistered, ['despacho-retro'], 'SW vecinos no tocados');
 });
 
 test('Exclusión PR #398 · 0 ediciones en los 16 archivos prohibidos de Sala de Edición / Embudo', () => {

@@ -25,8 +25,10 @@ export function startAccessibleOffice({onPanelOpened=()=>{}}={}){
  const scene=new T.Scene();
  let selected='entry',sheet=null,agentOverlay=false,lastFocus=null;
  const pilot=(AUTONES_MULTIPLES?createOfficeResidents:createOfficePilot)({scene,beforeOpen:()=>closeSheets()});
+ const ac=new AbortController(),sig={signal:ac.signal};
+ let rafId=null,disposed=false;
  const bind=()=>pilot.bind(window.YodResidentAgents||window.CubefarmYOD);
- window.addEventListener('yod-agents-ready',bind);window.addEventListener('yod-residents-ready',bind);window.addEventListener('pagehide',()=>pilot.disconnect());window.addEventListener('pageshow',bind);bind();
+ window.addEventListener('yod-agents-ready',bind,sig);window.addEventListener('yod-residents-ready',bind,sig);window.addEventListener('pagehide',()=>pilot.disconnect(),sig);window.addEventListener('pageshow',bind,sig);bind();
  let roomStates=[],selectedWork=null,stopWork=null,stopRoom=null;
  const paintWork=()=>{
   const id=window.YodResidentAgents?.getSelection?.()?.case_id,all=new Map(roomStates.map(s=>[s.case_id,s]));
@@ -35,9 +37,9 @@ export function startAccessibleOffice({onPanelOpened=()=>{}}={}){
  };
  const bindWork=()=>{stopWork?.();stopWork=window.YodWorkObserver?.subscribe(s=>{selectedWork=s;paintWork();});};
  const bindRoom=()=>{stopRoom?.();stopRoom=window.YodRoomWork?.subscribe(s=>{roomStates=s;paintWork();});};
- window.addEventListener('yod-work-observer-ready',bindWork);window.addEventListener('yod-room-work-ready',bindRoom);bindWork();bindRoom();
- window.addEventListener('pagehide',()=>{stopWork?.();stopRoom?.();});
- window.addEventListener('pageshow',()=>{bindWork();bindRoom();});
+ window.addEventListener('yod-work-observer-ready',bindWork,sig);window.addEventListener('yod-room-work-ready',bindRoom,sig);bindWork();bindRoom();
+ window.addEventListener('pagehide',()=>{stopWork?.();stopRoom?.();},sig);
+ window.addEventListener('pageshow',()=>{bindWork();bindRoom();},sig);
  const closeSheets=()=>{
   document.querySelectorAll('.sheet').forEach(n=>n.hidden=true);document.getElementById('scrim').hidden=true;
   document.querySelector('header').inert=agentOverlay;
@@ -79,11 +81,12 @@ export function startAccessibleOffice({onPanelOpened=()=>{}}={}){
    const nodes=[...document.getElementById(sheet).querySelectorAll('button,a[href]')];const first=nodes[0],last=nodes.at(-1);
    if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}
   }
- });
- window.addEventListener('yod-agents-visibility',e=>{agentOverlay=e.detail===true;closeSheets();document.getElementById('workspace').inert=agentOverlay;});
+ },sig);
+ window.addEventListener('yod-agents-visibility',e=>{agentOverlay=e.detail===true;closeSheets();document.getElementById('workspace').inert=agentOverlay;},sig);
  agentOverlay=!!window.CubefarmYOD?.isOpen?.();document.getElementById('workspace').inert=agentOverlay;
- const animate=now=>{pilot.update(now,{hidden:document.hidden,overlay:agentOverlay,reducedMotion:matchMedia('(prefers-reduced-motion:reduce)').matches});requestAnimationFrame(animate);};requestAnimationFrame(animate);
- const route=()=>{const id=location.hash.slice(1);if(Object.hasOwn(places,id)){visit(id);openPanel(id);}};window.addEventListener('hashchange',route);route();
+ const animate=now=>{if(disposed)return;pilot.update(now,{hidden:document.hidden,overlay:agentOverlay,reducedMotion:matchMedia('(prefers-reduced-motion:reduce)').matches});rafId=requestAnimationFrame(animate);};rafId=requestAnimationFrame(animate);
+ const route=()=>{const id=location.hash.slice(1);if(Object.hasOwn(places,id)){visit(id);openPanel(id);}};window.addEventListener('hashchange',route,sig);route();
+ api.dispose=()=>{if(disposed)return;disposed=true;ac.abort();if(rafId!==null){cancelAnimationFrame(rafId);rafId=null;}stopWork?.();stopRoom?.();pilot.disconnect();closeSheets();if(window.despacho===api)delete window.despacho;};
  window.officeReady=true;window.dispatchEvent(new CustomEvent('yod-office-ready',{detail:null}));return api;
 }
 
@@ -130,7 +133,9 @@ export function mountAccessibleView(api){
   rosterNotice.textContent=state.notice||(state.cases.length?'Elige con quién trabajar.':'Valida tu acceso en YOD OS para ver a tus autónomos.');
   if(focused)rosterNames.querySelectorAll('[data-resident-case]').forEach(b=>{if(b.dataset.residentCase===focused)b.focus({preventScroll:true});});
  }});
- const bindPicker=()=>casePicker.bind();window.addEventListener('yod-residents-ready',bindPicker);bindPicker();
+ const viewAc=new AbortController(),viewSig={signal:viewAc.signal};
+ let viewDisposed=false;
+ const bindPicker=()=>casePicker.bind();window.addEventListener('yod-residents-ready',bindPicker,viewSig);bindPicker();
  const controls=el('div','',{class:'office-map-controls'});
  for(const [id,p]of Object.entries(places)){
   const card=el('article','',{'data-place-card':id});card.append(el('h2',p.label));
@@ -166,13 +171,22 @@ export function mountAccessibleView(api){
   root.querySelectorAll('[data-agent-destination]').forEach(n=>{n.disabled=!has||typeof api.agenteIr!=='function';});
  }
  function arrived(e){if(!authorized((window.YodResidentAgents||window.CubefarmYOD)?.getProfile?.()))return;result.textContent='Llegada confirmada a '+label(e.detail?.lugar)+'.';paint();}
- window.addEventListener('yod-agent-arrived',arrived);
- window.addEventListener('yod-office-view-unavailable',()=>{api.view='map';reason.textContent='El recorrido 3D perdió su conexión gráfica. Puedes seguir en el plano.';close.hidden=true;root.hidden=false;document.body.classList.add('office-map-fallback');document.getElementById('fallback').hidden=true;button.setAttribute('aria-expanded','true');paint();});
+ window.addEventListener('yod-agent-arrived',arrived,viewSig);
+ window.addEventListener('yod-office-view-unavailable',()=>{api.view='map';reason.textContent='El recorrido 3D perdió su conexión gráfica. Puedes seguir en el plano.';close.hidden=true;root.hidden=false;document.body.classList.add('office-map-fallback');document.getElementById('fallback').hidden=true;button.setAttribute('aria-expanded','true');paint();},viewSig);
  let unsubscribe=null;
  const bind=()=>{if(!unsubscribe&&(window.YodResidentAgents||window.CubefarmYOD)?.subscribeProfile)unsubscribe=(window.YodResidentAgents||window.CubefarmYOD).subscribeProfile(()=>paint());};
- window.addEventListener('yod-agents-ready',bind);bind();paint();
- let timer=setInterval(()=>{if(!document.hidden)paint();},250);
- window.addEventListener('pagehide',()=>{clearInterval(timer);unsubscribe?.();unsubscribe=null;casePicker.dispose();window.removeEventListener('yod-residents-ready',bindPicker);});
- window.addEventListener('pageshow',()=>{clearInterval(timer);timer=setInterval(()=>{if(!document.hidden)paint();},250);bind();paint();});
- return {root,paint};
+ window.addEventListener('yod-agents-ready',bind,viewSig);bind();paint();
+ let timer=setInterval(()=>{if(!document.hidden&&!viewDisposed)paint();},250);
+ function disposeView(){
+  if(viewDisposed)return;
+  viewDisposed=true;
+  clearInterval(timer);timer=null;
+  viewAc.abort();
+  unsubscribe?.();unsubscribe=null;
+  casePicker.dispose();
+  root.remove();
+ }
+ window.addEventListener('pagehide',()=>{clearInterval(timer);timer=null;unsubscribe?.();unsubscribe=null;casePicker.dispose();},viewSig);
+ window.addEventListener('pageshow',()=>{if(viewDisposed)return;clearInterval(timer);timer=setInterval(()=>{if(!document.hidden&&!viewDisposed)paint();},250);bind();paint();},viewSig);
+ return {root,paint,dispose:disposeView};
 }

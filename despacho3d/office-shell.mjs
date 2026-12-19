@@ -1,6 +1,7 @@
-// M17-05 · Punto de entrada único de la Oficina 3D ligera (O05–O10).
+// M17-05 · Punto de entrada único de la Oficina 3D ligera (O05–O10, R2-01..R2-05).
 // Sustituye los 15 <script type="module"> dispersos + agents.js (640 KB) + setTimeout inline.
-// Solo carga los 6 módulos núcleo en arranque; los paneles pesados descargan bajo demanda vía panel-loader.mjs.
+// Solo carga los 6 módulos núcleo en arranque; todos los paneles diferidos pasan por panel-loader.mjs
+// con invalidación por generación, recuperación de fallos HTTP 503 sin unhandledrejection y dispose completo.
 import { installOfficeLifecycle } from './office-lifecycle.mjs?v=m1705';
 import { mountOfficeLoading } from './office-loading.mjs?v=m1705';
 import { getOfficeState } from './office-state.mjs?v=m1705';
@@ -29,9 +30,12 @@ export function mountOfficeShell({
   if (!win || !doc) return null;
   if (activeShell && !activeShell.isDisposed()) return activeShell;
 
+  win.__yodShellOwnsLoading = true;
+  win.__yodShellOwnsHairline = true;
   if (!win.YodOfficeLifecycle) {
     win.YodOfficeLifecycle = installOfficeLifecycle({ window: win, document: doc });
   }
+  const lifecycle = win.YodOfficeLifecycle;
   const loading = mountOfficeLoading({ win, doc });
   const state = getOfficeState(win);
   const panelLoader = createPanelLoader({ doc });
@@ -41,6 +45,20 @@ export function mountOfficeShell({
   let disposed = false;
   let idleHandle = null;
   const shellTimers = new Set();
+  const runtimeHandles = new Map();
+
+  function registerRuntimeHandle(name, handle) {
+    if (!handle) return;
+    if (disposed) {
+      try { handle.dispose?.(); } catch {}
+      return;
+    }
+    const prev = runtimeHandles.get(name);
+    if (prev && prev !== handle) {
+      try { prev.dispose?.(); } catch {}
+    }
+    runtimeHandles.set(name, handle);
+  }
 
   function setShellTimer(fn, ms) {
     if (disposed) return null;
@@ -60,10 +78,11 @@ export function mountOfficeShell({
     }
   }, 18000);
 
-  // --- Lightweight CubefarmYOD facade (0 KB React, 0 KB xterm at startup) ---
+  // --- Lightweight CubefarmYOD facade (0 KB React, 0 KB xterm at startup; O08/R2-04 guarded) ---
   let modalController = null;
   let modalOpening = null;
-  let modalOpenState = false;
+  let modalGen = 0;
+  let modalOpenWanted = false;
   let cachedProfile = null;
   const profileSubscribers = new Set();
 
@@ -82,18 +101,24 @@ export function mountOfficeShell({
       const mod = await panelLoader.load('agents-modal');
       if (disposed) return null;
       const mountHost = doc.getElementById('cubefarm-agents') || doc.body;
-      modalController = mod.createAgentsModal({
+      const ctrl = mod.createAgentsModal({
         win,
         doc,
         container: mountHost,
         state,
         panelLoader,
         onVisibility: open => {
-          modalOpenState = Boolean(open);
-          win.dispatchEvent(new CustomEvent('yod-agents-visibility', { detail: modalOpenState }));
+          modalOpenWanted = Boolean(open);
+          win.dispatchEvent(new CustomEvent('yod-agents-visibility', { detail: Boolean(open) }));
         },
         onProfile: emitProfile
       });
+      if (disposed) {
+        try { ctrl?.dispose?.(); } catch {}
+        return null;
+      }
+      modalController = ctrl;
+      registerRuntimeHandle('agents-modal', ctrl);
       return modalController;
     })();
     try {
@@ -106,17 +131,37 @@ export function mountOfficeShell({
   const cubefarmFacade = {
     open(tab = 'chat') {
       if (disposed) return false;
-      modalOpenState = true;
-      void ensureAgentsModal().then(ctrl => {
-        if (!disposed && ctrl) ctrl.open(tab);
-      });
+      const token = ++modalGen;
+      modalOpenWanted = true;
+      panelLoader.clearFloatingPanelError('agents-modal');
+      if (modalController) {
+        modalController.open(tab);
+        return true;
+      }
+      void (async () => {
+        try {
+          const ctrl = await ensureAgentsModal();
+          if (disposed || token !== modalGen || !modalOpenWanted || !ctrl) return;
+          ctrl.open(tab);
+        } catch (err) {
+          if (disposed || token !== modalGen) return;
+          modalOpenWanted = false;
+          panelLoader.showFloatingPanelError('agents-modal', err, () => {
+            cubefarmFacade.open(tab);
+          }, {
+            onClose: () => { cubefarmFacade.close(); }
+          });
+        }
+      })();
       return true;
     },
     close() {
-      modalOpenState = false;
+      modalGen++;
+      modalOpenWanted = false;
+      panelLoader.clearFloatingPanelError('agents-modal');
       modalController?.close?.();
     },
-    isOpen: () => Boolean(modalController ? modalController.isOpen() : modalOpenState),
+    isOpen: () => Boolean(modalController ? modalController.isOpen() : false),
     getProfile: () => modalController?.getProfile?.() || cachedProfile || win.YodResidentAgents?.getProfile?.() || null,
     subscribeProfile(fn) {
       if (typeof fn !== 'function') return () => {};
@@ -134,9 +179,12 @@ export function mountOfficeShell({
     read: () => modalController ? modalController.read() : Promise.resolve(false),
     hydrate: () => Promise.resolve(false),
     dispose() {
-      modalOpenState = false;
+      modalGen++;
+      modalOpenWanted = false;
+      panelLoader.clearFloatingPanelError('agents-modal');
       modalController?.dispose?.();
       modalController = null;
+      runtimeHandles.delete('agents-modal');
       profileSubscribers.clear();
     }
   };
@@ -148,9 +196,12 @@ export function mountOfficeShell({
   }
   win.dispatchEvent(new CustomEvent('yod-agents-ready'));
 
-  // --- Lightweight lazy facade for YodAgentMenu (circulo / radial) ---
+  // --- Lightweight lazy facade for YodAgentMenu (circulo / radial; O08/R2-04 guarded) ---
   let circuloRuntime = null;
   let circuloLoading = null;
+  let circuloGen = 0;
+  let circuloOpenWanted = false;
+
   async function ensureCirculo() {
     if (disposed) return null;
     if (circuloRuntime) return circuloRuntime;
@@ -158,7 +209,13 @@ export function mountOfficeShell({
     circuloLoading = (async () => {
       const mod = await panelLoader.load('circulo');
       if (disposed) return null;
-      circuloRuntime = mod.mountCirculoPanel({ win, doc, state, panelLoader });
+      const rt = mod.mountCirculoPanel({ win, doc, state, panelLoader });
+      if (disposed) {
+        try { rt?.dispose?.(); } catch {}
+        return null;
+      }
+      circuloRuntime = rt;
+      registerRuntimeHandle('circulo', rt);
       return circuloRuntime;
     })();
     try {
@@ -167,58 +224,184 @@ export function mountOfficeShell({
       circuloLoading = null;
     }
   }
-  win.YodAgentMenu = {
-    showRadial(caseId, opts) {
-      void ensureCirculo().then(rt => rt?.showRadial?.(caseId, opts));
+
+  function invokeCirculo(action, retryFn) {
+    if (disposed) return false;
+    const token = ++circuloGen;
+    circuloOpenWanted = true;
+    panelLoader.clearFloatingPanelError('circulo');
+    if (circuloRuntime) {
+      action(circuloRuntime);
       return true;
+    }
+    void (async () => {
+      try {
+        const rt = await ensureCirculo();
+        if (disposed || token !== circuloGen || !circuloOpenWanted || !rt) return;
+        action(rt);
+      } catch (err) {
+        if (disposed || token !== circuloGen) return;
+        circuloOpenWanted = false;
+        panelLoader.showFloatingPanelError('circulo', err, retryFn, {
+          onClose: () => { circuloFacade.close('dismiss'); }
+        });
+      }
+    })();
+    return true;
+  }
+
+  const circuloFacade = {
+    __isLazyFacade: true,
+    showRadial(caseId, opts) {
+      return invokeCirculo(rt => rt.showRadial?.(caseId, opts), () => circuloFacade.showRadial(caseId, opts));
     },
+    showPending(caseId, opts) {
+      return invokeCirculo(rt => rt.showPending?.(caseId, opts), () => circuloFacade.showPending(caseId, opts));
+    },
+    openForCase(caseId, target) {
+      if (circuloRuntime) return circuloRuntime.openForCase?.(caseId, target) || Promise.resolve(false);
+      return (async () => {
+        const token = ++circuloGen;
+        circuloOpenWanted = true;
+        try {
+          const rt = await ensureCirculo();
+          if (disposed || token !== circuloGen || !circuloOpenWanted || !rt) return false;
+          return await rt.openForCase?.(caseId, target) || false;
+        } catch (err) {
+          if (!disposed && token === circuloGen) {
+            circuloOpenWanted = false;
+            panelLoader.showFloatingPanelError('circulo', err, () => circuloFacade.openForCase(caseId, target));
+          }
+          return false;
+        }
+      })();
+    },
+    isPending: (caseId, ticket) => Boolean(circuloRuntime?.isPending?.(caseId, ticket)),
     close(reason) {
+      circuloGen++;
+      circuloOpenWanted = false;
+      panelLoader.clearFloatingPanelError('circulo');
       circuloRuntime?.close?.(reason);
     },
     isProximity: () => Boolean(circuloRuntime?.isProximity?.()),
     isOpen: () => Boolean(circuloRuntime?.isOpen?.())
   };
+  win.YodAgentMenu = circuloFacade;
   const circuloBtn = doc.getElementById('circulo-open');
   if (circuloBtn) {
-    sceneController.on(circuloBtn, 'click', () => { void ensureCirculo().then(rt => rt?.open?.()); });
+    sceneController.on(circuloBtn, 'click', () => {
+      invokeCirculo(rt => rt.open?.(), () => circuloBtn.click());
+    });
   }
 
-  // --- Lightweight lazy trigger for Entorno ---
+  // --- Lightweight lazy trigger for Entorno (O08/R2-04/R2-05 guarded, shared transport) ---
   const entornoBtn = doc.getElementById('entorno-open');
-  let entornoLoaded = false;
+  let entornoRuntime = null;
+  let entornoLoading = null;
+  let entornoGen = 0;
+
+  async function openEntorno() {
+    if (disposed) return false;
+    const token = ++entornoGen;
+    panelLoader.clearFloatingPanelError('entorno');
+    if (entornoRuntime) {
+      entornoRuntime.open();
+      return true;
+    }
+    try {
+      if (!entornoLoading) {
+        entornoLoading = (async () => {
+          const mod = await panelLoader.load('entorno');
+          if (disposed) return null;
+          const handle = mod.mountEntornoPanel({ win, doc, state, bindButton: false, autoOpen: false });
+          if (disposed) {
+            try { handle?.dispose?.(); } catch {}
+            return null;
+          }
+          entornoRuntime = handle;
+          registerRuntimeHandle('entorno', handle);
+          return handle;
+        })().finally(() => { entornoLoading = null; });
+      }
+      const handle = await entornoLoading;
+      if (disposed || token !== entornoGen || !handle) return false;
+      handle.open();
+      return true;
+    } catch (err) {
+      if (disposed || token !== entornoGen) return false;
+      panelLoader.showFloatingPanelError('entorno', err, () => openEntorno(), {
+        onClose: () => { entornoGen++; }
+      });
+      return false;
+    }
+  }
+
+  function closeEntorno() {
+    entornoGen++;
+    panelLoader.clearFloatingPanelError('entorno');
+    entornoRuntime?.close?.();
+  }
+
   if (entornoBtn) {
     const showEntorno = /(?:^|[?&])entorno=1(?:&|$)/.test(win.location.search || '');
     if (showEntorno) entornoBtn.hidden = false;
-    sceneController.on(entornoBtn, 'click', async () => {
-      if (entornoLoaded) return;
-      entornoLoaded = true;
-      const mod = await panelLoader.load('entorno');
-      if (!disposed) mod.mountEntornoPanel({ win, doc, state });
-    });
+    sceneController.on(entornoBtn, 'click', () => { void openEntorno(); });
   }
 
-  // --- Lightweight lazy trigger for Biblioteca ---
+  // --- Lightweight lazy trigger for Biblioteca (O08/R2-04/R2-05 guarded, shared transport) ---
   const libraryBtn = doc.querySelector('[data-resident-library]');
   let bibliotecaRuntime = null;
-  if (libraryBtn) {
-    sceneController.on(libraryBtn, 'click', async () => {
-      if (!bibliotecaRuntime) {
-        const mod = await panelLoader.load('biblioteca');
-        if (disposed) return;
-        bibliotecaRuntime = mod.mountBibliotecaPanel({ win, doc, state });
+  let bibliotecaLoading = null;
+  let bibliotecaGen = 0;
+
+  async function openBiblioteca() {
+    if (disposed) return false;
+    const token = ++bibliotecaGen;
+    panelLoader.clearFloatingPanelError('biblioteca');
+    if (bibliotecaRuntime) {
+      bibliotecaRuntime.open?.();
+      return true;
+    }
+    try {
+      if (!bibliotecaLoading) {
+        bibliotecaLoading = (async () => {
+          const mod = await panelLoader.load('biblioteca');
+          if (disposed) return null;
+          const rt = mod.mountBibliotecaPanel({ win, doc, state });
+          if (disposed) {
+            try { rt?.dispose?.(); } catch {}
+            return null;
+          }
+          bibliotecaRuntime = rt;
+          registerRuntimeHandle('biblioteca', rt);
+          return rt;
+        })().finally(() => { bibliotecaLoading = null; });
       }
-      bibliotecaRuntime?.open?.();
-    });
+      const rt = await bibliotecaLoading;
+      if (disposed || token !== bibliotecaGen || !rt) return false;
+      rt.open?.();
+      return true;
+    } catch (err) {
+      if (disposed || token !== bibliotecaGen) return false;
+      panelLoader.showFloatingPanelError('biblioteca', err, () => openBiblioteca(), {
+        onClose: () => { bibliotecaGen++; }
+      });
+      return false;
+    }
   }
 
-  // --- Shared-transport resident coordination (O06: 1 shared frameTransport) ---
+  if (libraryBtn) {
+    sceneController.on(libraryBtn, 'click', () => { void openBiblioteca(); });
+  }
+
+  // --- Shared-transport resident coordination (O06/R2-03: 1 single frameTransport for entire window) ---
+  const transport = state.getTransport();
   const residentHost = doc.getElementById('resident-agent');
   let residentApi = null;
   let authorized = null;
   let officePreparation = null;
   let selectionHandoff = null;
   if (residentHost) {
-    const transport = state.getTransport();
     const label = residentHost.querySelector('[data-resident-status]');
     const caseName = residentHost.querySelector('[data-resident-case]');
     const talk = residentHost.querySelector('[data-resident-talk]');
@@ -327,7 +510,8 @@ export function mountOfficeShell({
     });
 
     win.YodResidentAgents = residentApi;
-    mountResidentDock();
+    const residentDock = mountResidentDock({ win, doc });
+    if (residentDock) sceneController.registerDisposable(() => residentDock.dispose());
     win.dispatchEvent(new CustomEvent('yod-residents-ready', { detail: null }));
 
     if (talk) sceneController.on(talk, 'click', () => doc.getElementById('voice-open')?.click());
@@ -362,12 +546,12 @@ export function mountOfficeShell({
     });
   }
 
-  const entry = mountOfficeEntry();
+  const entry = mountOfficeEntry({ win, doc });
   if (entry) sceneController.registerDisposable(() => entry.dispose());
 
-  // --- Data continuity bridge (replaces data-continuity-boot.mjs with managed timer) ---
+  // --- Data continuity bridge routed through the SINGLE shared frameTransport (R2-03: 1 message listener total) ---
   let dataInvalidationQueued = false;
-  sceneController.on(win, 'message', event => {
+  const offDataChanged = transport.onMessage(event => {
     const m = event.data;
     if (event.origin !== win.location.origin || event.source !== win.parent || win.parent === win || !m ||
       Object.keys(m).sort().join(',') !== 'type,version' || m.type !== 'yod:data:changed' || m.version !== 1 || dataInvalidationQueued) return;
@@ -379,6 +563,7 @@ export function mountOfficeShell({
       win.dispatchEvent(new Event('yod-data-invalidated'));
     }, 200);
   });
+  sceneController.registerDisposable(offDataChanged);
 
   // --- Mount 3D scene singleton & defer decorative hairline-access to idle after officeReady ---
   const scenePromise = sceneController.mount().then(inst => {
@@ -388,7 +573,11 @@ export function mountOfficeShell({
       const runHairline = () => {
         idleHandle = null;
         if (disposed || doc.hidden) return;
-        void panelLoader.load('hairline').catch(() => {});
+        void panelLoader.load('hairline').then(mod => {
+          if (disposed) return;
+          const stop = typeof mod?.installHairline === 'function' ? mod.installHairline(doc) : null;
+          registerRuntimeHandle('hairline', { dispose() { try { stop?.(); mod?.disposeHairline?.(); } catch {} } });
+        }).catch(() => {});
       };
       if (typeof win.requestIdleCallback === 'function') {
         idleHandle = { kind: 'idle', id: win.requestIdleCallback(runHairline, { timeout: 6000 }) };
@@ -397,14 +586,17 @@ export function mountOfficeShell({
         idleHandle = { kind: 'timeout', id: tid };
       }
     };
-    // Only schedule decorative SVG adornments after the first frame is ready.
     setShellTimer(scheduleIdle, 1500);
     return inst;
   });
 
-  function dispose() {
+  function dispose({ fromPagehide = false } = {}) {
     if (disposed) return { disposed: true, idempotent: true };
     disposed = true;
+    modalGen++;
+    circuloGen++;
+    entornoGen++;
+    bibliotecaGen++;
     for (const id of shellTimers) clearTimeout(id);
     shellTimers.clear();
     if (idleHandle) {
@@ -415,14 +607,29 @@ export function mountOfficeShell({
       idleHandle = null;
     }
     cubefarmFacade.dispose();
-    const sceneReport = sceneController.dispose();
+    for (const handle of runtimeHandles.values()) {
+      try { handle?.dispose?.(); } catch {}
+    }
+    runtimeHandles.clear();
+    circuloRuntime = null;
+    entornoRuntime = null;
+    bibliotecaRuntime = null;
     voiceController.dispose();
+    const sceneReport = sceneController.dispose();
     panelLoader.dispose();
-    state.dispose();
     loading?.dispose?.();
+    state.dispose();
+    if (!fromPagehide && lifecycle) {
+      const wasActive = lifecycle.snapshot?.().phase === 'active';
+      try { lifecycle.dispose?.(); } catch {}
+      if (wasActive && win.YodOfficeLifecycle === lifecycle) delete win.YodOfficeLifecycle;
+    }
     delete win.CubefarmYOD;
     delete win.YodAgentMenu;
+    delete win.YodVoiceWorkspace;
+    delete win.YodAgentWorkspace;
     delete win.YodOfficeShell;
+    delete win.officeReady;
     if (activeShell === shell) activeShell = null;
     return {
       disposed: true,
@@ -432,7 +639,7 @@ export function mountOfficeShell({
     };
   }
 
-  sceneController.on(win, 'pagehide', () => { dispose(); }, { once: true });
+  sceneController.on(win, 'pagehide', () => { dispose({ fromPagehide: true }); }, { once: true });
 
   const shell = {
     state,
@@ -440,6 +647,9 @@ export function mountOfficeShell({
     sceneController,
     voiceController,
     scenePromise,
+    openEntorno,
+    closeEntorno,
+    openBiblioteca,
     isDisposed: () => disposed,
     dispose
   };

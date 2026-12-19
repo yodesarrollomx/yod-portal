@@ -4,7 +4,7 @@ import {nativeVolumeCapability} from './project-station.mjs?v=m1705';
 const sections=new Set(['dArq','dVentas','dCostos','dMacro','dDota','dVolumenes']);
 const blockingCodes=new Set(['revision_changed','scenario_changed','case_changed','reading_unconfirmed','editing_in_progress','pending_write','unauthorized','session_changed']);
 const identifier=value=>typeof value==='string'&&/^[A-Za-z0-9_.:-]{1,256}$/.test(value);
-export function createWorkspaceNavigation({win,getFrame,getBinding,getContext,onContext=()=>{},timeoutMs=1800}){
+export function createWorkspaceNavigation({win,getFrame,getBinding,getContext,onContext=()=>{},timeoutMs=1800,onMessage=null}){
  let capability=null,volumeCapability=null,verifiedContext=null,nativeContextAnnounced=null,authorizedCase=null,disposed=false;const pending=new Map();
  const binding=()=>{const frame=getFrame(),b=getBinding();return frame&&b?.bridge&&b.origin&&b.nonce&&b.board_case_id?{frame,...b}:null;};
  const same=(a,b)=>!!a&&!!b&&a.frame===b.frame&&a.nonce===b.nonce&&a.board_case_id===b.board_case_id&&a.origin===b.origin;
@@ -39,7 +39,7 @@ export function createWorkspaceNavigation({win,getFrame,getBinding,getContext,on
   job.finish({status:'confirmed',observed:{case_id:job.context.case_id,tab:'ppp',section_id:job.section_id,
    board_case_id:b.board_case_id,scenario_id:observed.scenario_id,revision:observed.revision}});
  }
- win.addEventListener('message',receive);
+ const offMessage=typeof onMessage==='function'?onMessage(receive):(win.addEventListener('message',receive),()=>win.removeEventListener('message',receive));
  function context(){const c=current(),b=binding(),n=verifiedContext,announced=same(b,nativeContextAnnounced),volumes=same(b,volumeCapability?.binding)?volumeCapability.value:null,navigate=same(b,capability);return c?{...c,...(n&&n.case_id===c.case_id&&same(b,n.binding)?{scenario_id:n.scenario_id,revision:n.revision,confirmed:n.confirmed,pending:n.pending}:announced?{confirmed:false,pending:true}:{}),...(c.local_pending===true?{pending:true}:{}),ppp_enabled:navigate||!!volumes?.read,capabilities:{navigate,...(volumes?{volumes}:{})}}:null;}
  function eligible(payload){const c=context(),b=binding();return c&&b&&c.board_case_id===b.board_case_id&&contextMatches(payload.context,c)&&
    c.confirmed===true&&!c.pending&&sections.has(payload.section_id)?{context:c,binding:b}:null;}
@@ -100,5 +100,5 @@ export function createWorkspaceNavigation({win,getFrame,getBinding,getContext,on
   }catch{return{status:'unavailable',reason:'assisted_navigation_unavailable'};}
  }
  function reset(){capability=null;volumeCapability=null;verifiedContext=null;nativeContextAnnounced=null;for(const job of [...pending.values()])job.finish({status:'unavailable',reason:'context_changed'});}
- return{context,navigate,assisted,reset,dispose(){disposed=true;reset();win.removeEventListener('message',receive);}};
+ return{context,navigate,assisted,reset,dispose(){disposed=true;reset();offMessage?.();}};
 }

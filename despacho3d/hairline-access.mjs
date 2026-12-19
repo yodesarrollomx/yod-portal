@@ -40,4 +40,10 @@ export function installHairline(doc=document){
  return ()=>{stopped=true;observer.disconnect();for(const e of entries.values())e.dispose();entries.clear();};
 }
 let stop=null;
-if(typeof document!=='undefined'){stop=installHairline();window.addEventListener('pagehide',()=>stop?.());window.addEventListener('pageshow',e=>{if(e.persisted)stop=installHairline();});}
+function onHide(){stop?.();stop=null;}
+function onShow(e){if(e.persisted)stop=installHairline();}
+export function disposeHairline(){
+ onHide();
+ if(typeof window!=='undefined'){window.removeEventListener('pagehide',onHide);window.removeEventListener('pageshow',onShow);}
+}
+if(typeof document!=='undefined'&&!(typeof window!=='undefined'&&window.__yodShellOwnsHairline)){stop=installHairline();window.addEventListener('pagehide',onHide);window.addEventListener('pageshow',onShow);}

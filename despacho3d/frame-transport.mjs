@@ -12,7 +12,11 @@ export const FRAME_DIAGNOSTIC_CODES = new Set([
 export function createFrameTransport(win, timeout = 55000) {
   let alive = true;
   const waiting = new Map();
+  const messageListeners = new Set();
   const receive = e => {
+    for (const fn of [...messageListeners]) {
+      try { fn(e); } catch {}
+    }
     if (e.origin !== win.location.origin || e.source !== win.parent || e.data?.type !== 'yod:case:result' || e.data.version !== 1) return;
     const item = waiting.get(e.data.id);
     if (!item) return;
@@ -29,6 +33,11 @@ export function createFrameTransport(win, timeout = 55000) {
     waiting.set(id, { resolve, reject, timer });
     win.parent.postMessage({ type: 'yod:case:request', version: 1, id, method, payload }, win.location.origin);
   });
+  function onMessage(fn) {
+    if (!alive || typeof fn !== 'function') return () => {};
+    messageListeners.add(fn);
+    return () => { messageListeners.delete(fn); };
+  }
   return {
     listAuthorized: p => request('listAuthorized', p),
     readOfficePermissions: p => request('readOfficePermissions', p),
@@ -43,12 +52,15 @@ export function createFrameTransport(win, timeout = 55000) {
     readGoals: p => request('readGoals', p),
     createGoal: p => request('createGoal', p),
     reviewGoal: p => request('reviewGoal', p),
+    onMessage,
     isAlive: () => alive,
     pendingCount: () => waiting.size,
+    subscriberCount: () => messageListeners.size,
     dispose() {
       if (!alive) return;
       alive = false;
       win.removeEventListener('message', receive);
+      messageListeners.clear();
       for (const item of waiting.values()) { clearTimeout(item.timer); item.reject(Error('closed')); }
       waiting.clear();
     }

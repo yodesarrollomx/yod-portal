@@ -14,10 +14,14 @@ import {createVoiceActionExecutor,coalesceGoalReads} from './voice-actions.mjs?v
 import {groupTranscriptFragments} from './live-transcript.mjs?v=m1705';
 
 // The presentation supplies its portrait renderer; voice and business protocols stay shared.
-export function mountLiveVoice({mountAvatarCard}) {
+export function mountLiveVoice({mountAvatarCard, transport: injectedTransport = null, bindOpenButton = true, registerGlobal = true} = {}) {
 const open = document.getElementById('voice-open');
 if (open) {
-  const transport = coalesceGoalReads(createFrameTransport(window)), dialog = document.createElement('dialog');
+  const ac = new AbortController();
+  const sig = { signal: ac.signal };
+  const ownsTransport = !injectedTransport;
+  const rawTransport = injectedTransport || createFrameTransport(window);
+  const transport = coalesceGoalReads(rawTransport), dialog = document.createElement('dialog');
   dialog.className = 'realtime-dialog has-workspace'; dialog.setAttribute('aria-labelledby','voice-title');
   // Private dynamic text always uses textContent.
   dialog.innerHTML = '<div class="station-heading"><button class="voice-close" aria-label="Volver al despacho">← Despacho</button><button id="station-menu" aria-label="Opciones del personaje">◉</button></div>' +
@@ -106,7 +110,7 @@ if (open) {
     }
     return false;
   }
-  const workspace=createWorkspace({mountAvatarCard,container:workspaceHost,transport,onDiscuss:value=>{if(accessPaused||selection?.case_id!==value.case_id)return;discussionDraftCase=value.case_id;chatPanel.open=true;const field=node('station-message');const draft='Sobre la entrega «'+value.title+'» (revisión '+value.revision+'): ';field.value=field.value?field.value+'\n'+draft:draft;field.focus();field.setSelectionRange(field.value.length,field.value.length);node('station-message-status').textContent='Borrador para discutir la entrega. Todavía no se envió ni se creó un encargo.';},getSelection:()=>window.YodResidentAgents?.getSelection?.(),onBoard:revision=>{void voice.notifyBoard(revision,selection?.case_id);},onPresent:presentMeetingSlide,onPresentation:()=>{puesto?.updateWorkspace();interaction?.observe();}});
+  const workspace=createWorkspace({mountAvatarCard,container:workspaceHost,transport,ownsTransport:false,onDiscuss:value=>{if(accessPaused||selection?.case_id!==value.case_id)return;discussionDraftCase=value.case_id;chatPanel.open=true;const field=node('station-message');const draft='Sobre la entrega «'+value.title+'» (revisión '+value.revision+'): ';field.value=field.value?field.value+'\n'+draft:draft;field.focus();field.setSelectionRange(field.value.length,field.value.length);node('station-message-status').textContent='Borrador para discutir la entrega. Todavía no se envió ni se creó un encargo.';},getSelection:()=>window.YodResidentAgents?.getSelection?.(),onBoard:revision=>{void voice.notifyBoard(revision,selection?.case_id);},onPresent:presentMeetingSlide,onPresentation:()=>{puesto?.updateWorkspace();interaction?.observe();}});
   const interactionContext=()=>{const c=workspace.interactionContext();return c?{...c,authorized:c.authorized&&!accessPaused&&dialog.open&&selection?.case_id===window.YodResidentAgents?.getSelection?.()?.case_id,pilot:pilot(selection)}:null;};
   function renderInteractions(records){
     const handlers={confirm:id=>interaction.confirm(id),retry:id=>interaction.retry(id)};
@@ -130,8 +134,8 @@ if (open) {
     reconcile:async()=>({status:'unavailable'}),
     onChange:records=>{renderInteractions(records);const last=records.at(-1);if(last&&['awaiting_confirmation','confirmed','pending','uncertain'].includes(last.state))voice?.notifyInteraction?.(last);}
   });
-  window.YodVoiceWorkspace={isOpen:()=>dialog.open&&!compactVoice,openForCase,prepareNearby:caseId=>{const s=window.YodResidentAgents?.getSelection?.();if(s?.case_id===caseId&&s.can_enqueue&&!active(voice.snapshot()))void voice.prepare(caseId,{connection:true});},releaseNearby:()=>{/* Entry preparation remains warm outside the approach radius. */},pauseEncounter:caseId=>{if(encounterCase===caseId&&voice.snapshot().phase==='listening'&&!voice.snapshot().muted){encounterPaused=true;voice.mute();}},show:tab=>{openBoard(tab);workspaceHost.scrollIntoView({block:'nearest'});}};
-  window.dispatchEvent(new CustomEvent('yod-voice-workspace-ready'));
+  const voiceWorkspaceApi={isOpen:()=>dialog.open&&!compactVoice,openForCase,prepareNearby:caseId=>{const s=window.YodResidentAgents?.getSelection?.();if(s?.case_id===caseId&&s.can_enqueue&&!active(voice.snapshot()))void voice.prepare(caseId,{connection:true});},releaseNearby:()=>{/* Entry preparation remains warm outside the approach radius. */},pauseEncounter:caseId=>{if(encounterCase===caseId&&voice.snapshot().phase==='listening'&&!voice.snapshot().muted){encounterPaused=true;voice.mute();}},show:tab=>{openBoard(tab);workspaceHost.scrollIntoView({block:'nearest'});},workspace,dispose:()=>dispose()};
+  if(registerGlobal){window.YodVoiceWorkspace=voiceWorkspaceApi;window.dispatchEvent(new CustomEvent('yod-voice-workspace-ready'));}
   let stopWatching=null,encounterCase=null,encounterPaused=false,micGrantedInPage=false,encounterNeedsMic=false;
   const micConsentNotice='Pulsa el micrófono para permitir la voz. Después podrás conversar al acercarte.';
   const goalReader=new DurableGoals({transport,getContext:()=>{
@@ -209,7 +213,6 @@ if (open) {
     if(own===generation)node('station-message').focus();
   });
   chatTimer=setInterval(()=>{if(dialog.open&&!document.hidden&&dialog.querySelector('.station-chat').open&&chat.selection&&!chat.busy&&!active(voice.snapshot())&&!(node('station-message').value.trim()&&chat.canSend))void chat.refresh();},12000);
-  window.addEventListener('pagehide',()=>{clearInterval(chatTimer);interaction?.dispose();chat.close();stopWatching?.();});
   function receiveStationTranscript(fragment){
       if(selection?.case_id===voiceCaseId){renderTranscript(fragment);
         if(interactionContext()?.ppp_enabled===true&&fragment.role==='user'){
@@ -329,7 +332,6 @@ if (open) {
       return false;
     }
   }
-  open.addEventListener('click',()=>void openForCase(window.YodResidentAgents?.getSelection?.()?.case_id,'ppp',{startVoice:true,compactOnly:true}));
   async function requestBegin(encounter){
     if(encounter&&pilot(selection)){encounterNeedsMic=true;renderVoiceState(voice.snapshot());return;}
     const own=generation,id=selection?.case_id;
@@ -380,8 +382,9 @@ if (open) {
     const link=document.createElement('a');link.href=url;link.download='conversacion-proyecto.txt';link.click();
     setTimeout(()=>URL.revokeObjectURL(url),1000);
   });
+  if (bindOpenButton) open.addEventListener('click',()=>void openForCase(window.YodResidentAgents?.getSelection?.()?.case_id,'ppp',{startVoice:true,compactOnly:true}),sig);
   node('voice-view-tasks').addEventListener('click',()=>{workspace.setTab('tasks');puesto?.showView('tasks');});
-  window.addEventListener('yod-goals-changed',()=>{if(stopWatching)void goalReader.read();});
+  window.addEventListener('yod-goals-changed',()=>{if(stopWatching)void goalReader.read();},sig);
   node('voice-retry-context').addEventListener('click',()=>{void voice.retryContext();});
   node('voice-retry-actions').addEventListener('click',()=>voice.retryActions());
   node('voice-mute').addEventListener('click', voice.mute);
@@ -394,14 +397,13 @@ if (open) {
   }
   dialog.querySelector('.voice-close').addEventListener('click', () => {if(active(voice.snapshot())&&!pilot(selection)){present(true);stopWatching?.();stopWatching=null;}else void dismiss();});
   dialog.addEventListener('cancel', event => {event.preventDefault();if(!compactVoice&&active(voice.snapshot())&&!pilot(selection))present(true);else void dismiss();});
-  window.addEventListener('pagehide', () => {generation++;voice.abandon();puesto?.dispose();workspace.dispose();setParentTeamHidden(false);delete window.YodVoiceWorkspace;});
   // Visibility alone is not a hangup; mobile permission prompts and app switching can hide the page.
-  document.addEventListener('visibilitychange', () => {if (!document.hidden) void voice.refresh();});
+  document.addEventListener('visibilitychange', () => {if (!document.hidden) void voice.refresh();}, sig);
   window.addEventListener('yod-data-invalidated',()=>{
     if(!dialog.open||document.hidden||active(voice.snapshot()))return;
     if(chat.selection&&!chat.busy)void chat.refresh();
     if(selection?.goals?.ready&&!goalReader.busy)void goalReader.read();
-  });
+  }, sig);
   node('station-reconnect').addEventListener('click',async()=>{
     node('station-reconnect').disabled=true;
     try{
@@ -418,8 +420,8 @@ if (open) {
     const s=window.YodResidentAgents?.getSelection?.();
     return entrance.update(s?.can_enqueue?s.case_id:null,{visible:!document.hidden,idle:!active(voice.snapshot())});
   }
-  const preparationTimer=setInterval(()=>void prepareEntry(),15000);
-  document.addEventListener('visibilitychange',()=>void prepareEntry());
+  let preparationTimer=setInterval(()=>void prepareEntry(),15000);
+  document.addEventListener('visibilitychange',()=>void prepareEntry(),sig);
   function bindResident() {
     const resident=window.YodResidentAgents;
     if(!resident||resident===boundResident)return;
@@ -450,8 +452,34 @@ if (open) {
       void prepareEntry();
     });
   }
-  window.addEventListener('yod-residents-ready',bindResident);bindResident();
-  window.addEventListener('pagehide',()=>{clearInterval(preparationTimer);entrance.clear();unbind?.();transport.dispose();});
+  let disposed=false;
+  function dispose(){
+    if(disposed)return;
+    disposed=true;
+    generation++;
+    ac.abort();
+    if(chatTimer!==null){clearInterval(chatTimer);chatTimer=null;}
+    if(preparationTimer!==null){clearInterval(preparationTimer);preparationTimer=null;}
+    entrance.clear();
+    unbind?.();unbind=null;boundResident=null;
+    stopWatching?.();stopWatching=null;
+    goalReader.hide();
+    interaction?.dispose?.();
+    chat.close();
+    voice.abandon();
+    puesto?.dispose?.();
+    workspace.dispose();
+    portrait?.dispose?.();
+    setParentTeamHidden(false);
+    if(dialog.open){try{dialog.close();}catch{}}
+    dialog.remove();
+    if(ownsTransport)rawTransport.dispose?.();
+    if(registerGlobal&&window.YodVoiceWorkspace===voiceWorkspaceApi)delete window.YodVoiceWorkspace;
+  }
+  window.addEventListener('yod-residents-ready',bindResident,sig);bindResident();
+  window.addEventListener('pagehide',dispose,{once:true,signal:ac.signal});
+  return voiceWorkspaceApi;
 }
 
+return null;
 }

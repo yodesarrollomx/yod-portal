@@ -90,14 +90,35 @@ export function createChinches3D(options){
     if(!ready||readView().mode==='map')return false;
     selectedZone=ZONES.has(readZone())?readZone():'entry';pending=null;setNotice('Toca el lugar que quieres cambiar.');onChange(true);return true;
   },bar});
-  window.addEventListener('message',onMessage);
-  window.addEventListener('keydown',e=>{if(e.key==='Escape'&&(selectedZone||pending))stop();});
-  window.addEventListener('pagehide',()=>{ready=false;stop();uiController.setReady(false);refreshButtons();});
-  window.addEventListener('yod-office-view-unavailable',()=>{stop();refreshButtons();});
-  window.addEventListener('pageshow',e=>{if(e.persisted)announce();});
+  const offMessage=typeof options.frameTransport?.onMessage==='function'
+    ? options.frameTransport.onMessage(onMessage)
+    : (window.addEventListener('message',onMessage),()=>window.removeEventListener?.('message',onMessage));
+  const onKeydown=e=>{if(e.key==='Escape'&&(selectedZone||pending))stop();};
+  const onPagehide=()=>{ready=false;stop();uiController.setReady(false);refreshButtons();};
+  const onViewUnavailable=()=>{stop();refreshButtons();};
+  const onPageshow=e=>{if(e.persisted)announce();};
+  window.addEventListener('keydown',onKeydown);
+  window.addEventListener('pagehide',onPagehide);
+  window.addEventListener('yod-office-view-unavailable',onViewUnavailable);
+  window.addEventListener('pageshow',onPageshow);
   const adapter=window.YODChinche||(window.YODChinche={});
   adapter.senalar=()=>ready?uiController.startGlobal():false;adapter.salirSenalar=stop;
   announce();
-  instance={bindPanel,selectPoint,stop,isSelecting:()=>!!selectedZone,configure:options=>{readView=options.readView;readZone=options.readZone||(()=> 'entry');closeSheets=options.closeSheets||(()=>{});onChange=options.onChange||(()=>{});refreshButtons();}};
+  let disposed=false;
+  function dispose(){
+    if(disposed)return;
+    disposed=true;
+    ready=false;stop();clearTimeout(timeout);timeout=null;
+    uiController?.dispose?.();
+    offMessage?.();
+    window.removeEventListener?.('keydown',onKeydown);
+    window.removeEventListener?.('pagehide',onPagehide);
+    window.removeEventListener?.('yod-office-view-unavailable',onViewUnavailable);
+    window.removeEventListener?.('pageshow',onPageshow);
+    bar.remove?.();
+    if(instance===api)instance=null;
+  }
+  const api={bindPanel,selectPoint,stop,dispose,isSelecting:()=>!!selectedZone,configure:options=>{readView=options.readView;readZone=options.readZone||(()=> 'entry');closeSheets=options.closeSheets||(()=>{});onChange=options.onChange||(()=>{});refreshButtons();}};
+  instance=api;
   return instance;
 }

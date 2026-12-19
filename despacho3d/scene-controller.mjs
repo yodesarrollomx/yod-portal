@@ -107,6 +107,9 @@ export function disposeThreeScene({
     if (typeof renderer.dispose === 'function') {
       try { renderer.dispose(); rendererDisposed = true; } catch {}
     }
+    if (typeof renderer.forceContextLoss === 'function') {
+      try { renderer.forceContextLoss(); } catch {}
+    }
     if (renderer.domElement && typeof renderer.domElement.remove === 'function') {
       try { renderer.domElement.remove(); } catch {}
     }
@@ -215,8 +218,12 @@ export function createSceneController({
 
     mountingPromise = (async () => {
       if (win) win.__yodSceneControllerOwned = true;
+      const sharedTransport = state?.getTransport?.() || null;
       const chinches = win && doc
-        ? createChinches3D({ readView: () => ({ position: null, quaternion: null, fov: null, mode: 'map' }) })
+        ? createChinches3D({
+          readView: () => ({ position: null, quaternion: null, fov: null, mode: 'map' }),
+          frameTransport: sharedTransport
+        })
         : null;
       if (chinches) registerDisposable(chinches);
 
@@ -268,9 +275,10 @@ export function createSceneController({
           const mod = panelLoader
             ? await panelLoader.load('accessible')
             : await import('./office-accessible.mjs?v=m1705');
-          if (disposed) return;
+          if (disposed) return false;
           if (fallback && typeof mod.startAccessibleOffice === 'function') {
             const api = mod.startAccessibleOffice({ onPanelOpened: zone => chinches?.bindPanel?.(zone) });
+            if (api?.dispose) registerDisposable(() => api.dispose());
             chinches?.configure?.({
               readView: () => ({ position: null, quaternion: null, fov: null, mode: 'map' }),
               readZone: () => api.getState().selected,
@@ -278,22 +286,46 @@ export function createSceneController({
             });
           }
           if (typeof mod.mountAccessibleView === 'function') {
-            mod.mountAccessibleView(win?.despacho);
+            const viewHandle = mod.mountAccessibleView(win?.despacho);
+            if (viewHandle?.dispose) registerDisposable(() => viewHandle.dispose());
           }
+          return true;
         };
         if (fallback) {
-          await mountAccessible();
+          try { await mountAccessible(); } catch {}
         } else if (openAccessibleBtn) {
           openAccessibleBtn.hidden = false;
           openAccessibleBtn.disabled = false;
           let accessibleLoaded = false;
-          on(openAccessibleBtn, 'click', async () => {
-            if (accessibleLoaded) return;
-            accessibleLoaded = true;
-            await mountAccessible();
-            const panel = doc.getElementById('office-accessible');
-            if (panel) panel.hidden = false;
-          });
+          let accessibleLoading = null;
+          const triggerAccessible = async () => {
+            if (disposed) return;
+            if (accessibleLoaded) {
+              const panel = doc.getElementById('office-accessible');
+              if (panel) panel.hidden = false;
+              return;
+            }
+            if (accessibleLoading) return accessibleLoading;
+            panelLoader?.clearFloatingPanelError?.('accessible');
+            accessibleLoading = (async () => {
+              try {
+                const ok = await mountAccessible();
+                if (ok && !disposed) {
+                  accessibleLoaded = true;
+                  const panel = doc.getElementById('office-accessible');
+                  if (panel) panel.hidden = false;
+                }
+              } catch (err) {
+                if (!disposed) {
+                  panelLoader?.showFloatingPanelError?.('accessible', err, () => triggerAccessible());
+                }
+              } finally {
+                accessibleLoading = null;
+              }
+            })();
+            return accessibleLoading;
+          };
+          on(openAccessibleBtn, 'click', () => { void triggerAccessible(); });
         }
       }
 

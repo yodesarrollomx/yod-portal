@@ -3,7 +3,7 @@ import { createLibraryClient } from '../biblioteca.mjs?v=m1705';
 
 export function mountBibliotecaPanel({ win = window, doc = document, state = null } = {}) {
   const openBtn = doc.querySelector('[data-resident-library]');
-  const transport = state?.getTransport?.();
+  const transport = state?.getSharedTransport?.() || state?.getTransport?.();
   if (!transport) return { open() {}, dispose() {} };
   const client = createLibraryClient({ mint: p => transport.mintFastSession(p) });
 
@@ -108,6 +108,7 @@ export function mountBibliotecaPanel({ win = window, doc = document, state = nul
       disposed = true;
       cancel();
       client.dispose();
+      if (dialog.open) { try { dialog.close(); } catch {} }
       dialog.remove();
     }
   };

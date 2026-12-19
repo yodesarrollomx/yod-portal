@@ -50,7 +50,62 @@
     return {changed:changed,pathname:nextPath,search:nextSearch,hash:nextHash,href:nextHref||nextRelative};
   }
 
-  // O04: Limpieza defensiva de cachés/SW legados con entradas despacho-retro sin afectar sesión ni datos.
+  // O04 / R2-01: Limpieza defensiva estrictamente acotada al Despacho Retro y rutas de YOD OS/Despacho.
+  // Nunca borra cachés ni rutas vecinas del mismo origen (p. ej. retroalimentacion-clientes-v1 u /otra-app/?office=retro).
+  function parseUrlParts(raw){
+    var s=String(raw||'');
+    var schemeIdx=s.indexOf('://');
+    if(schemeIdx>=0){
+      var afterScheme=s.slice(schemeIdx+3);
+      var slashIdx=afterScheme.indexOf('/');
+      s=slashIdx>=0?afterScheme.slice(slashIdx):'/';
+    }
+    var hashIdx=s.indexOf('#');
+    var hash=hashIdx>=0?s.slice(hashIdx):'';
+    var beforeHash=hashIdx>=0?s.slice(0,hashIdx):s;
+    var queryIdx=beforeHash.indexOf('?');
+    var search=queryIdx>=0?beforeHash.slice(queryIdx):'';
+    var pathname=queryIdx>=0?beforeHash.slice(0,queryIdx):beforeHash;
+    return {pathname:pathname||'/',search:search,hash:hash};
+  }
+  function isDespachoOrOsPath(pathname){
+    var p=String(pathname||'').toLowerCase();
+    if(p==='/'||p==='/index.html'||p==='/os'||p==='/os/'||p==='/os/index.html')return true;
+    if(p==='/yod-portal'||p==='/yod-portal/'||p==='/yod-portal/index.html'||p==='/yod-portal/os'||p==='/yod-portal/os/'||p==='/yod-portal/os/index.html')return true;
+    if(/^\/(?:yod-portal\/)?despacho3d(?:\/|$)/.test(p))return true;
+    return false;
+  }
+  function hasRetroOfficeParam(search,hash){
+    var re=/(?:^|&)office=retro(?:&|$)/i;
+    var sBody=search&&search.charAt(0)==='?'?search.slice(1):'';
+    if(sBody&&re.test(sBody))return true;
+    var h=String(hash||'');
+    var qIdx=h.indexOf('?');
+    if(qIdx>=0&&re.test(h.slice(qIdx+1)))return true;
+    return false;
+  }
+  function isLegacyRetroCacheName(name){
+    return /(?:^|[-_.:/])despacho-retro(?:$|[-_.:/])|^yod-despacho-retro/i.test(String(name||''));
+  }
+  function isLegacyRetroEntryUrl(rawUrl){
+    var parts=parseUrlParts(rawUrl);
+    if(/(?:^|\/)despacho-retro(?:\/|$)/i.test(parts.pathname))return true;
+    return isDespachoOrOsPath(parts.pathname)&&hasRetroOfficeParam(parts.search,parts.hash);
+  }
+  function isLegacyRetroWorker(reg){
+    if(!reg)return false;
+    var urls=[
+      reg.active&&reg.active.scriptURL,
+      reg.installing&&reg.installing.scriptURL,
+      reg.waiting&&reg.waiting.scriptURL,
+      reg.scope
+    ];
+    for(var i=0;i<urls.length;i++){
+      if(!urls[i])continue;
+      if(/(?:^|\/)despacho-retro(?:\/|$)/i.test(parseUrlParts(urls[i]).pathname))return true;
+    }
+    return false;
+  }
   function purgeLegacyRetroCaches(win){
     var tasks=[];
     var removedCaches=0,removedEntries=0,unregisteredWorkers=0;
@@ -58,7 +113,7 @@
       if(win&&win.caches&&typeof win.caches.keys==='function'){
         tasks.push(Promise.resolve(win.caches.keys()).then(function(names){
           return Promise.all((names||[]).map(function(name){
-            if(/retro/i.test(String(name))){
+            if(isLegacyRetroCacheName(name)){
               return Promise.resolve(win.caches.delete(name)).then(function(ok){if(ok)removedCaches++;});
             }
             if(typeof win.caches.open!=='function')return null;
@@ -67,7 +122,7 @@
               return Promise.resolve(cache.keys()).then(function(reqs){
                 return Promise.all((reqs||[]).map(function(req){
                   var u=String(req&&req.url?req.url:req||'');
-                  if(/despacho-retro|(?:^|[?&])office=retro(?:&|#|$)/i.test(u)){
+                  if(isLegacyRetroEntryUrl(u)){
                     return Promise.resolve(cache.delete(req)).then(function(ok){if(ok)removedEntries++;});
                   }
                   return null;
@@ -80,8 +135,7 @@
       if(win&&win.navigator&&win.navigator.serviceWorker&&typeof win.navigator.serviceWorker.getRegistrations==='function'){
         tasks.push(Promise.resolve(win.navigator.serviceWorker.getRegistrations()).then(function(regs){
           return Promise.all((regs||[]).map(function(reg){
-            var url=String((reg&&reg.active&&reg.active.scriptURL)||(reg&&reg.installing&&reg.installing.scriptURL)||(reg&&reg.waiting&&reg.waiting.scriptURL)||(reg&&reg.scope)||'');
-            if(/despacho-retro/i.test(url)&&typeof reg.unregister==='function'){
+            if(isLegacyRetroWorker(reg)&&typeof reg.unregister==='function'){
               return Promise.resolve(reg.unregister()).then(function(ok){if(ok)unregisteredWorkers++;});
             }
             return null;

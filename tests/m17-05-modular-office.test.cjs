@@ -557,3 +557,187 @@ test('O09 · Positiva y Negativa: dispose() determinista libera 100% geometrías
   assert.equal(disposedGeos, 3, 'No doble-dispose de geometrías');
   await assert.rejects(() => ctrl.mount(), /scene_controller_disposed/);
 });
+
+test('R2-02 (O05) · Grafo estático de voice-runtime / live-voice-core / agent-workspace-core no arrastra paneles pesados', () => {
+  const visited = new Set();
+  const queue = [path.join(ROOT, 'despacho3d/panels/voice-runtime.mjs')];
+  while (queue.length) {
+    const abs = queue.shift();
+    const rel = path.relative(ROOT, abs);
+    if (visited.has(rel) || !fs.existsSync(abs)) continue;
+    visited.add(rel);
+    const code = fs.readFileSync(abs, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:\\])\/\/[^\n]*/g, '$1');
+    const staticRe = /(?:import|export)\s+(?:[^'"]*?\s+from\s+)?['"]([^'"]+)['"]|import\s*['"]([^'"]+)['"]/g;
+    let m;
+    while ((m = staticRe.exec(code)) !== null) {
+      const spec = m[1] || m[2];
+      if (!spec || (!spec.startsWith('.') && !spec.startsWith('/'))) continue;
+      const clean = spec.split('?')[0];
+      const next = spec.startsWith('/') ? path.resolve(ROOT, '.' + clean) : path.resolve(path.dirname(abs), clean);
+      queue.push(next);
+    }
+  }
+  const forbiddenHeavyPanels = [
+    'despacho3d/council-view.mjs',
+    'despacho3d/document-tray.mjs',
+    'despacho3d/work-view.mjs',
+    'despacho3d/knowledge-board.mjs',
+    'despacho3d/meeting-view.mjs',
+    'despacho3d/meeting-archive.mjs',
+    'despacho3d/native-moac.mjs',
+    'despacho3d/avatar-card.mjs',
+    'despacho3d/entorno.mjs',
+    'despacho3d/biblioteca.mjs',
+    'despacho3d/panels/terminal-panel.mjs'
+  ];
+  for (const heavy of forbiddenHeavyPanels) {
+    assert.equal(visited.has(heavy), false, `voice-runtime no debe importar estáticamente ${heavy}`);
+  }
+});
+
+test('R2-03 (O06) · Transporte único real (1 listener message), vista prestada no destruye singleton y startSession rechazado no crea sesión ficticia', async () => {
+  const { createOfficeState } = await imp('despacho3d/office-state.mjs');
+  const { createVoiceController } = await imp('despacho3d/voice-controller.mjs');
+  const { crearControladorEntorno } = await imp('despacho3d/entorno.mjs');
+
+  const msgListeners = new Set();
+  const winListeners = new Map();
+  const fakeWin = {
+    location: { origin: 'https://yod-portal.pages.dev', search: '?entorno=1' },
+    parent: { postMessage() {} },
+    crypto: { randomUUID: () => 'uuid-r2-03' },
+    addEventListener(type, fn) {
+      if (type === 'message') msgListeners.add(fn);
+      if (!winListeners.has(type)) winListeners.set(type, new Set());
+      winListeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      if (type === 'message') msgListeners.delete(fn);
+      winListeners.get(type)?.delete(fn);
+    },
+    dispatchEvent() {}
+  };
+
+  const state = createOfficeState({ win: fakeWin });
+  const primary = state.getFrameTransport();
+  assert.equal(msgListeners.size, 1, 'Arranque: exactamente 1 listener message en window');
+
+  // Shared borrowed view must NOT add a listener and its dispose() must NOT tear down primary transport.
+  const borrowed1 = state.getSharedTransport();
+  const borrowed2 = state.getSharedTransport();
+  assert.equal(msgListeners.size, 1);
+  borrowed1.dispose();
+  assert.equal(primary.isAlive(), true, 'dispose() de consumidor no apaga transporte compartido');
+  assert.equal(msgListeners.size, 1);
+
+  // Entorno with injected shared transport must add 0 extra message listeners and clean up 100% on dispose().
+  const { doc } = makeFakeDoc();
+  const entornoBtn = doc.createElement('button');
+  entornoBtn.id = 'entorno-open';
+  doc.body.append(entornoBtn);
+  const origGetById = doc.getElementById;
+  doc.getElementById = id => id === 'entorno-open' ? entornoBtn : origGetById(id);
+  const entornoCtrl = crearControladorEntorno({
+    win: fakeWin, doc, transport: borrowed2, persistentes: true, politica: true, bindButton: false
+  });
+  assert.ok(entornoCtrl && entornoCtrl.ok);
+  assert.equal(msgListeners.size, 1, 'Tras montar Entorno (Visitas + Permisos): sigue en 1 listener message');
+  entornoCtrl.dispose();
+  assert.equal(winListeners.get('yod-agent-arrived')?.size || 0, 0, 'Entorno dispose() limpia yod-agent-arrived');
+  assert.equal(winListeners.get('yod-residents-ready')?.size || 0, 0, 'Entorno dispose() limpia yod-residents-ready');
+  assert.equal(winListeners.get('yod-agents-ready')?.size || 0, 0, 'Entorno dispose() limpia yod-agents-ready');
+  assert.equal(msgListeners.size, 1, 'Transporte singleton sigue vivo tras dispose() de Entorno');
+
+  // Rejected openForCase() returning false MUST NOT create a fake active session or increment sessionsCreated.
+  const voice = createVoiceController({
+    win: fakeWin,
+    doc: null,
+    state,
+    runtimeLoader: async () => ({
+      mountVoiceRuntime: () => ({
+        openForCase: async () => false,
+        dispose() {}
+      })
+    })
+  });
+  const rejected = await voice.startSession({ caseId: 'caso-denegado' });
+  assert.equal(rejected, null, 'startSession devuelve null cuando openForCase devuelve false');
+  assert.equal(voice.getState().sessionsCreated, 0, '0 incrementos a sessionsCreated tras rechazo');
+  assert.equal(voice.getState().activeSessions, 0, '0 sesiones activas tras rechazo');
+  assert.equal(voice.getState().phase, 'idle', 'Fase regresa a idle (jamás active)');
+  const openOk = await voice.openForCase('caso-denegado', 'ppp', { startVoice: true });
+  assert.equal(openOk, false, 'openForCase(startVoice:true) devuelve false si la sesión fue rechazada');
+
+  voice.dispose();
+  state.dispose();
+  assert.equal(msgListeners.size, 0, 'Tras officeState.dispose(): 0 listeners message vivos en window');
+});
+
+test('R2-04 (O07/O08) · Error boundary flotante con Reintentar + &retry=N y cancelación de apertura tardía en Voz', async () => {
+  const { createPanelLoader } = await imp('despacho3d/panel-loader.mjs');
+  const { createVoiceController } = await imp('despacho3d/voice-controller.mjs');
+  const { doc } = makeFakeDoc();
+  const seenSpecs = [];
+  let failOnce = true;
+
+  const loader = createPanelLoader({
+    doc,
+    styleLoader: async () => {},
+    importer: async spec => {
+      seenSpecs.push(spec);
+      if (failOnce) {
+        failOnce = false;
+        throw new Error('http_503');
+      }
+      return {
+        mountVoiceRuntime: () => ({
+          openForCase: async () => ({ close() {} }),
+          dispose() {}
+        })
+      };
+    }
+  });
+
+  const fakeWin = {
+    location: { origin: 'https://yod-portal.pages.dev' },
+    crypto: { randomUUID: () => 'voice-r2-04' },
+    addEventListener() {}, removeEventListener() {}, dispatchEvent() {}
+  };
+  const voice = createVoiceController({ win: fakeWin, doc, panelLoader: loader });
+
+  // 1) First open hits 503 -> returns false (0 unhandledrejection), shows floating role="alert" + Reintentar.
+  const firstOk = await voice.openForCase('caso-r2-04', 'ppp', { startVoice: true });
+  assert.equal(firstOk, false);
+  assert.equal(voice.getState().sessionsCreated, 0);
+  assert.equal(voice.getState().phase, 'idle');
+  assert.equal(doc.body.findAll(n => n.getAttribute('role') === 'alert').length, 1);
+  assert.equal(doc.body.findAll(n => n.getAttribute('data-panel-retry') === 'voice-runtime').length, 1);
+
+  // 2) Retry uses cache-buster &retry=1 and recovers cleanly.
+  const secondOk = await voice.openForCase('caso-r2-04', 'ppp', { startVoice: true });
+  assert.equal(secondOk, true);
+  assert.equal(seenSpecs.length, 2);
+  assert.match(seenSpecs[1], /retry=1/, 'Reintento agrega &retry=1 para evitar caché negativa ESM');
+  assert.equal(doc.body.findAll(n => n.getAttribute('role') === 'alert').length, 0);
+  assert.equal(voice.getState().sessionsCreated, 1);
+  assert.equal(voice.getState().phase, 'active');
+
+  // 3) Slow runtime load cancelled by close() before resolution leaves session idle/closed.
+  let resolveSlow;
+  const slowVoice = createVoiceController({
+    win: fakeWin,
+    doc: null,
+    runtimeLoader: () => new Promise(r => { resolveSlow = r; })
+  });
+  const pendingOpen = slowVoice.startSession({ caseId: 'caso-slow' });
+  slowVoice.close();
+  resolveSlow({ mountVoiceRuntime: () => ({ openForCase: async () => ({ close() {} }), dispose() {} }) });
+  const slowResult = await pendingOpen;
+  assert.equal(slowResult, null, 'Apertura cancelada durante importación lenta no activa sesión');
+  assert.equal(slowVoice.getState().sessionsCreated, 0);
+  assert.equal(slowVoice.getState().activeSessions, 0);
+
+  slowVoice.dispose();
+  voice.dispose();
+  loader.dispose();
+});

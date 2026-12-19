@@ -230,7 +230,7 @@ export async function startOfficeScene({
       selectedCaseId: win.YodResidentAgents?.getSelection?.()?.case_id
     });
   }
-  registerDisposable(() => avatarHUD.clear());
+  registerDisposable(() => avatarHUD.dispose());
 
   function pushCameraState() {
     if (!state) return;
@@ -586,6 +586,7 @@ function release(e, cancel = false) {
   }
 
   chinches = createChinches3D({
+    frameTransport: state?.getTransport?.() || null,
     readZone: () => selected,
     readView: () => doc.getElementById('office-accessible')?.hidden === false || win.despacho?.view === 'map'
       ? { position: null, quaternion: null, fov: null, mode: 'map' }
