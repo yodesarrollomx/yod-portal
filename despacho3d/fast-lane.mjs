@@ -17,7 +17,10 @@ const KNOWN = new Set(['unauthorized', 'unavailable', 'busy', 'rate_limited', 'm
   'invalid_budget_policy', 'lane_not_supported', 'model_policy_unavailable', 'case_mismatch',
   'archive_required', 'stale_revision', 'invalid_state', 'new_delivery_required',
   'auto_send_forbidden', 'gmail_compose_consent_required', 'invalid_header_crlf', 'invalid_recipient',
-  'invalid_subject', 'invalid_body', 'invalid_phone', 'invalid_message', 'drafts_unavailable', 'gmail_draft_failed']);
+  'invalid_subject', 'invalid_body', 'invalid_phone', 'invalid_message', 'drafts_unavailable', 'gmail_draft_failed',
+  'voice_credential_cannot_approve', 'human_webauthn_not_configured', 'human_approver_not_authorized',
+  'private_key_forbidden', 'webauthn_invalid_public_key', 'webauthn_origin_forbidden', 'webauthn_rpid_mismatch',
+  'escenario_congelado']);
 const known = code => (KNOWN.has(code) ? code : 'unavailable');
 
 export function extractCacheMeta(data = null, headers = null) {
@@ -461,5 +464,41 @@ export function createFastLaneClient({mint, fetchImpl = (...args) => globalThis.
     if (!response.ok) throw new FastLaneError(known(data?.error), {status: response.status});
     return data;
   }
-  return {warm, hello, turn, cancel, history, operations, billingStatus, models, saveModelPolicy, createGoal, goalStatus, reviewGoal, listGoals, tuPalabra, tuPalabraRead, tuPalabraDecide, runCouncilMilestone, listDrafts, createGmailDraft, createWhatsAppDraft, lastCacheMeta: () => lastCacheMeta ? {...lastCacheMeta} : null, forget};
+  async function webauthnEnrollOptions(caseId, payload = {}, retried = false) {
+    if (payload !== undefined && payload !== null && (typeof payload !== 'object' || Array.isArray(payload))) {
+      throw new FastLaneError('invalid_request');
+    }
+    const current = await ensure(caseId);
+    let response;
+    try {
+      response = await fetchImpl(current.endpoint + '/board/webauthn/enroll-options', {
+        method: 'POST', cache: 'no-store', credentials: 'omit',
+        headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + current.token},
+        body: JSON.stringify(payload || {})
+      });
+    } catch { throw new FastLaneError('unavailable'); }
+    if (response.status === 401) { forget(); if (retried) throw new FastLaneError('unauthorized', {status: 401}); return webauthnEnrollOptions(caseId, payload, true); }
+    let data = null; try { data = await response.json(); } catch { /* keep null */ }
+    if (!response.ok) throw new FastLaneError(known(data?.error || (response.status === 403 ? 'director_only_forbidden' : 'unavailable')), {status: response.status});
+    return data;
+  }
+  async function webauthnFormatCredential(caseId, payload, retried = false) {
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      throw new FastLaneError('invalid_request');
+    }
+    const current = await ensure(caseId);
+    let response;
+    try {
+      response = await fetchImpl(current.endpoint + '/board/webauthn/format-credential', {
+        method: 'POST', cache: 'no-store', credentials: 'omit',
+        headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + current.token},
+        body: JSON.stringify(payload)
+      });
+    } catch { throw new FastLaneError('unavailable'); }
+    if (response.status === 401) { forget(); if (retried) throw new FastLaneError('unauthorized', {status: 401}); return webauthnFormatCredential(caseId, payload, true); }
+    let data = null; try { data = await response.json(); } catch { /* keep null */ }
+    if (!response.ok) throw new FastLaneError(known(data?.error || (response.status === 403 ? 'director_only_forbidden' : 'unavailable')), {status: response.status});
+    return data;
+  }
+  return {warm, hello, turn, cancel, history, operations, billingStatus, models, saveModelPolicy, createGoal, goalStatus, reviewGoal, listGoals, tuPalabra, tuPalabraRead, tuPalabraDecide, runCouncilMilestone, listDrafts, createGmailDraft, createWhatsAppDraft, webauthnEnrollOptions, webauthnFormatCredential, lastCacheMeta: () => lastCacheMeta ? {...lastCacheMeta} : null, forget};
 }

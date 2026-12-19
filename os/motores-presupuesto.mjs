@@ -27,6 +27,30 @@ export const COUNCIL_ROLE_LABELS = Object.freeze([
   {id: 'critic', label: 'Consejo · Crítico'}
 ]);
 
+export function bytesToBase64(input) {
+  const bytes = input instanceof Uint8Array
+    ? input
+    : ArrayBuffer.isView(input)
+      ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength)
+      : new Uint8Array(input);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+}
+
+export function bytesToBase64Url(input) {
+  return bytesToBase64(input).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+export function base64UrlToBytes(str) {
+  if (typeof str !== 'string' || !/^[A-Za-z0-9_-]+$/.test(str)) throw new Error('invalid_webauthn_options');
+  const pad = str.length % 4 === 0 ? '' : '='.repeat(4 - (str.length % 4));
+  const bin = atob(str.replace(/-/g, '+').replace(/_/g, '/') + pad);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
 export function summarizeProviderHealth(providers = {}) {
   return Object.values(providers || {}).map(item => ({
     provider: item.provider,
@@ -40,6 +64,8 @@ export function mountMotoresPresupuesto({
   container,
   transport = null,
   clientFactory = null,
+  createCredential = null,
+  clipboard = null,
   doc = typeof document !== 'undefined' ? document : null
 } = {}) {
   if (!container || !doc) throw new Error('container_required');
@@ -50,7 +76,11 @@ export function mountMotoresPresupuesto({
     data: null,
     caseBilling: new Map(),
     status: 'Listo para consultar.',
-    saving: false
+    saving: false,
+    enrolling: false,
+    deviceLabel: '',
+    passkeyStatus: '',
+    passkeyJson: ''
   };
 
   const clientCache = new Map();
@@ -88,7 +118,10 @@ export function mountMotoresPresupuesto({
   const budgetBox = doc.createElement('div');
   budgetBox.className = 'motores-block';
 
-  root.append(statusLine, providersBox, presetsBox, lanesBox, caseBox, budgetBox);
+  const passkeyBox = doc.createElement('div');
+  passkeyBox.className = 'motores-block motores-passkey';
+
+  root.append(statusLine, providersBox, presetsBox, lanesBox, caseBox, budgetBox, passkeyBox);
   container.replaceChildren(root);
 
   function setStatus(text) {
@@ -350,6 +383,160 @@ export function mountMotoresPresupuesto({
 
     bgRow.append(mLabel, rLabel, saveBudgetBtn);
     budgetBox.append(bgHead, bgRow);
+
+    // 6. M18-05: Passkey WebAuthn L2 enrollment helper (public key ONLY; 0 secrets in Cloud)
+    passkeyBox.replaceChildren();
+    const pkHead = doc.createElement('h3');
+    pkHead.textContent = 'Llave de aprobación humana PPP (Passkey WebAuthn L2)';
+    const pkNote = doc.createElement('p');
+    pkNote.className = 'motores-passkey-note';
+    pkNote.textContent = 'Solo clave pública; tu llave privada nunca sale de este dispositivo.';
+
+    const pkRow = doc.createElement('div');
+    pkRow.className = 'motores-passkey-row';
+
+    const labelWrap = doc.createElement('label');
+    labelWrap.className = 'motores-field';
+    const labelSpan = doc.createElement('span');
+    labelSpan.textContent = 'Etiqueta del dispositivo';
+    const labelInput = doc.createElement('input');
+    labelInput.type = 'text';
+    labelInput.maxLength = 120;
+    labelInput.placeholder = 'Ej. Chromebook Dirección o celular';
+    labelInput.value = state.deviceLabel || '';
+    labelInput.disabled = !canModify || state.enrolling;
+    labelInput.addEventListener('input', () => { state.deviceLabel = labelInput.value; });
+    labelWrap.append(labelSpan, labelInput);
+
+    const enrollBtn = doc.createElement('button');
+    enrollBtn.type = 'button';
+    enrollBtn.className = 'motores-btn motores-btn-primary';
+    enrollBtn.dataset.action = 'webauthn-enroll';
+    enrollBtn.textContent = state.enrolling
+      ? 'Registrando llave…'
+      : 'Registrar este dispositivo (Chromebook / celular)';
+    enrollBtn.disabled = !canModify || state.saving || state.enrolling;
+    enrollBtn.addEventListener('click', () => void enrollPasskey());
+
+    pkRow.append(labelWrap, enrollBtn);
+    passkeyBox.append(pkHead, pkNote, pkRow);
+
+    if (state.passkeyStatus) {
+      const pkStatus = doc.createElement('p');
+      pkStatus.className = 'motores-passkey-status';
+      pkStatus.dataset.passkeyStatus = '1';
+      pkStatus.setAttribute('role', 'status');
+      pkStatus.textContent = state.passkeyStatus;
+      passkeyBox.append(pkStatus);
+    }
+
+    if (state.passkeyJson) {
+      const outWrap = doc.createElement('div');
+      outWrap.className = 'motores-passkey-output';
+      const outLabel = doc.createElement('p');
+      outLabel.textContent = 'Copia este JSON público en Render → YOD_HUMAN_WEBAUTHN_CREDENTIALS_JSON:';
+      const outArea = doc.createElement('textarea');
+      outArea.readOnly = true;
+      outArea.rows = 8;
+      outArea.dataset.passkeyJson = '1';
+      outArea.value = state.passkeyJson;
+      outArea.textContent = state.passkeyJson;
+      const copyBtn = doc.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'motores-btn';
+      copyBtn.dataset.action = 'webauthn-copy';
+      copyBtn.textContent = 'Copiar JSON público';
+      copyBtn.addEventListener('click', async () => {
+        const clip = clipboard || globalThis.navigator?.clipboard;
+        try {
+          if (clip && typeof clip.writeText === 'function') {
+            await clip.writeText(state.passkeyJson);
+            state.passkeyStatus = 'JSON público copiado. Pégalo en YOD_HUMAN_WEBAUTHN_CREDENTIALS_JSON en Render.';
+          } else {
+            state.passkeyStatus = 'Selecciona y copia el JSON público del recuadro para pegarlo en Render.';
+          }
+        } catch {
+          state.passkeyStatus = 'No se pudo copiar automáticamente. Selecciona y copia el JSON del recuadro.';
+        }
+        if (!disposed) renderAll();
+      });
+      outWrap.append(outLabel, outArea, copyBtn);
+      passkeyBox.append(outWrap);
+    }
+  }
+
+  async function enrollPasskey() {
+    if (disposed || !state.selectedCaseId || state.enrolling) return false;
+    const credCreate = typeof createCredential === 'function'
+      ? createCredential
+      : (globalThis.navigator?.credentials?.create ? opts => globalThis.navigator.credentials.create(opts) : null);
+    if (typeof credCreate !== 'function') {
+      state.passkeyStatus = 'Este navegador no soporta Passkeys WebAuthn (navigator.credentials.create).';
+      renderAll();
+      return false;
+    }
+    state.enrolling = true;
+    state.passkeyJson = '';
+    state.passkeyStatus = 'Solicitando opciones de registro WebAuthn L2…';
+    renderAll();
+    try {
+      const client = clientForCase(state.selectedCaseId);
+      const optRes = await client.webauthnEnrollOptions(state.selectedCaseId);
+      if (disposed) return false;
+      const pk = optRes?.publicKey || optRes;
+      if (!pk?.challenge || !pk?.rp?.id || !pk?.user?.id) {
+        throw new Error('invalid_webauthn_options');
+      }
+      const publicKey = {
+        challenge: base64UrlToBytes(pk.challenge),
+        rp: {id: pk.rp.id, name: pk.rp.name || 'El Despacho en Vivo · YOD'},
+        user: {
+          id: base64UrlToBytes(pk.user.id),
+          name: pk.user.name,
+          displayName: pk.user.displayName || pk.user.name
+        },
+        pubKeyCredParams: Array.isArray(pk.pubKeyCredParams) ? pk.pubKeyCredParams : [{type: 'public-key', alg: -7}],
+        authenticatorSelection: pk.authenticatorSelection || {userVerification: 'required', residentKey: 'preferred'},
+        timeout: Number.isInteger(pk.timeout) ? pk.timeout : 60000,
+        attestation: pk.attestation || 'none',
+        ...(Array.isArray(pk.excludeCredentials) && pk.excludeCredentials.length
+          ? {excludeCredentials: pk.excludeCredentials.map(c => ({type: c.type || 'public-key', id: base64UrlToBytes(c.id)}))}
+          : {})
+      };
+      state.passkeyStatus = 'Confirma con tu huella, PIN o pantalla en este dispositivo…';
+      renderAll();
+      const credential = await credCreate({publicKey});
+      if (disposed) return false;
+      const credentialId = credential?.rawId ? bytesToBase64Url(credential.rawId) : (typeof credential?.id === 'string' ? credential.id : '');
+      const spkiBuffer = typeof credential?.response?.getPublicKey === 'function' ? credential.response.getPublicKey() : null;
+      if (!credentialId || !spkiBuffer) {
+        state.passkeyStatus = 'El dispositivo no devolvió clave pública SPKI (response.getPublicKey). Usa Chrome actualizado.';
+        return false;
+      }
+      const publicKeySpkiB64 = bytesToBase64(spkiBuffer);
+      const formatted = await client.webauthnFormatCredential(state.selectedCaseId, {
+        credential_id: credentialId,
+        public_key_spki_b64: publicKeySpkiB64,
+        ...(state.deviceLabel.trim() ? {device_label: state.deviceLabel.trim()} : {}),
+        rp_id: pk.rp.id,
+        ...(Array.isArray(optRes?.allowed_origins) && optRes.allowed_origins.length ? {allowed_origins: optRes.allowed_origins} : {})
+      });
+      if (disposed) return false;
+      state.passkeyJson = formatted?.env_json || formatted?.credentials_json || '';
+      state.passkeyStatus = 'Clave pública ES256 lista. Solo clave pública; tu llave privada nunca sale de este dispositivo.';
+      return true;
+    } catch (err) {
+      if (!disposed) {
+        const code = err?.code || err?.message || 'error';
+        state.passkeyStatus = (code === 'director_only_forbidden' || code === 'voice_credential_cannot_approve')
+          ? 'Solo Dirección desde sesión humana puede registrar una Passkey WebAuthn L2.'
+          : 'No se pudo completar el registro de la llave (' + code + ').';
+      }
+      return false;
+    } finally {
+      state.enrolling = false;
+      if (!disposed) renderAll();
+    }
   }
 
   async function savePatch(patch) {
