@@ -565,7 +565,82 @@ export function mountOfficeShell({
   });
   sceneController.registerDisposable(offDataChanged);
 
-  // --- Mount 3D scene singleton & defer decorative hairline-access to idle after officeReady ---
+  // --- Deferred post-paint / on-demand «Tu Palabra» tray for Dirección (M18-03, 0 B at startup, hides on 403) ---
+  let tuPalabraRuntime = null;
+  let tuPalabraLoading = null;
+  let tuPalabraGen = 0;
+
+  async function ensureTuPalabra() {
+    if (disposed) return null;
+    if (tuPalabraRuntime) return tuPalabraRuntime;
+    if (tuPalabraLoading) return tuPalabraLoading;
+    tuPalabraLoading = (async () => {
+      const mod = await panelLoader.load('tu-palabra');
+      if (disposed || typeof mod?.mountTuPalabraLauncher !== 'function') return null;
+      const rt = mod.mountTuPalabraLauncher({
+        doc,
+        getCase: () => residentApi?.getSelection?.()?.case_id || state.getSelection?.()?.case_id || null,
+        canWrite: () => Boolean(residentApi?.getSelection?.()?.can_enqueue),
+        onOpenPpp: item => {
+          const cid = item?.case_id || residentApi?.getSelection?.()?.case_id;
+          if (cid) void win.YodVoiceWorkspace?.openForCase?.(cid, 'ppp');
+        },
+        onOpenCouncil: item => {
+          const cid = item?.case_id || residentApi?.getSelection?.()?.case_id;
+          if (cid) void win.YodVoiceWorkspace?.openForCase?.(cid, 'meeting');
+        },
+        request: async (path, opts = {}) => {
+          const sel = residentApi?.getSelection?.() || state.getSelection?.();
+          if (!sel?.case_id) throw Object.assign(new Error('unavailable'), {code: 'unavailable'});
+          const raw = await transport.mintFastSession({case_id: sel.case_id, channel: 'human_ui'});
+          if (!raw?.ok || !raw.token || !raw.endpoint) throw Object.assign(new Error('unauthorized'), {status: 401, code: 'unauthorized'});
+          const method = opts?.method === 'POST' ? 'POST' : 'GET';
+          const resp = await fetch(raw.endpoint + path, {
+            method,
+            cache: 'no-store',
+            credentials: 'omit',
+            redirect: 'error',
+            headers: {
+              Authorization: 'Bearer ' + raw.token,
+              ...(method === 'POST' ? {'Content-Type': 'application/json'} : {})
+            },
+            ...(method === 'POST' ? {body: JSON.stringify(opts?.body ?? {})} : {})
+          });
+          let body = null;
+          try { body = await resp.json(); } catch {}
+          if (!resp.ok) {
+            const err = new Error(body?.error || (resp.status === 403 ? 'director_only_forbidden' : 'unavailable'));
+            err.status = resp.status;
+            err.code = body?.error || (resp.status === 403 ? 'director_only_forbidden' : 'unavailable');
+            throw err;
+          }
+          return body;
+        }
+      });
+      if (disposed) {
+        try { rt?.dispose?.(); } catch {}
+        return null;
+      }
+      tuPalabraRuntime = rt;
+      registerRuntimeHandle('tu-palabra', rt);
+      return rt;
+    })().finally(() => { tuPalabraLoading = null; });
+    return tuPalabraLoading;
+  }
+
+  async function openTuPalabra() {
+    if (disposed) return false;
+    const token = ++tuPalabraGen;
+    try {
+      const rt = await ensureTuPalabra();
+      if (disposed || token !== tuPalabraGen || !rt) return false;
+      return await rt.open();
+    } catch {
+      return false;
+    }
+  }
+
+  // --- Mount 3D scene singleton & defer decorative hairline-access + Tu Palabra to idle after officeReady ---
   const scenePromise = sceneController.mount().then(inst => {
     if (disposed) return inst;
     const scheduleIdle = () => {
@@ -578,6 +653,10 @@ export function mountOfficeShell({
           const stop = typeof mod?.installHairline === 'function' ? mod.installHairline(doc) : null;
           registerRuntimeHandle('hairline', { dispose() { try { stop?.(); mod?.disposeHairline?.(); } catch {} } });
         }).catch(() => {});
+        // M18-03: Deferred post-paint check for Dirección-only «Tu Palabra» badge (hides cleanly on 403).
+        if (residentApi?.getSelection?.()?.case_id || state.getSelection?.()?.case_id) {
+          void ensureTuPalabra().then(rt => { if (!disposed && rt) void rt.refresh(); }).catch(() => {});
+        }
       };
       if (typeof win.requestIdleCallback === 'function') {
         idleHandle = { kind: 'idle', id: win.requestIdleCallback(runHairline, { timeout: 6000 }) };
@@ -597,6 +676,7 @@ export function mountOfficeShell({
     circuloGen++;
     entornoGen++;
     bibliotecaGen++;
+    tuPalabraGen++;
     for (const id of shellTimers) clearTimeout(id);
     shellTimers.clear();
     if (idleHandle) {
@@ -614,6 +694,7 @@ export function mountOfficeShell({
     circuloRuntime = null;
     entornoRuntime = null;
     bibliotecaRuntime = null;
+    tuPalabraRuntime = null;
     voiceController.dispose();
     const sceneReport = sceneController.dispose();
     panelLoader.dispose();
@@ -650,6 +731,7 @@ export function mountOfficeShell({
     openEntorno,
     closeEntorno,
     openBiblioteca,
+    openTuPalabra,
     isDisposed: () => disposed,
     dispose
   };

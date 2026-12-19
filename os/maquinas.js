@@ -100,7 +100,67 @@
       pinta(filas);
     });
   }
+  function montarPuertaMotores() {
+    if (typeof document === 'undefined') return;
+    var anchor = document.getElementById('maquinas');
+    if (!anchor || !anchor.parentNode || document.getElementById('motores-presupuesto')) return;
+    var sec = document.createElement('section');
+    sec.className = 'section motores-section admin-only' + (anchor.classList.contains('hidden') ? ' hidden' : '');
+    sec.id = 'motores-presupuesto';
+    sec.setAttribute('aria-labelledby', 'motores-title');
+
+    var head = document.createElement('div');
+    head.className = 'section-head';
+    var titles = document.createElement('div');
+    var ey = document.createElement('p'); ey.className = 'eyebrow'; ey.textContent = 'Solo Dirección · IA multi-proveedor';
+    var h2 = document.createElement('h2'); h2.id = 'motores-title'; h2.textContent = 'Motores y Presupuesto';
+    titles.appendChild(ey); titles.appendChild(h2);
+    var toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button'; toggleBtn.className = 'section-link'; toggleBtn.id = 'motores-abrir';
+    toggleBtn.textContent = 'Abrir configuración';
+    head.appendChild(titles); head.appendChild(toggleBtn);
+
+    var host = document.createElement('div');
+    host.id = 'motores-presupuesto-host';
+    host.hidden = true;
+    sec.appendChild(head); sec.appendChild(host);
+    anchor.parentNode.insertBefore(sec, anchor.nextSibling);
+
+    var controller = null, loading = null;
+    function abrir() {
+      host.hidden = false;
+      toggleBtn.textContent = 'Actualizar';
+      if (controller) return controller.refresh();
+      if (loading) return loading;
+      loading = import('./motores-presupuesto.mjs?v=m1801').then(function (mod) {
+        if (sec.classList.contains('hidden')) return;
+        controller = mod.mountMotoresPresupuesto({
+          container: host,
+          transport: window.YODCaseTransport || null,
+          doc: document
+        });
+        return controller.refresh();
+      }).catch(function () {
+        host.textContent = 'No se pudo cargar el panel de Motores y Presupuesto.';
+      }).finally(function () { loading = null; });
+      return loading;
+    }
+    toggleBtn.addEventListener('click', function () { void abrir(); });
+
+    if (typeof MutationObserver === 'function') {
+      new MutationObserver(function () {
+        var oculto = anchor.classList.contains('hidden');
+        sec.classList.toggle('hidden', oculto);
+        if (oculto) {
+          if (controller) { controller.dispose(); controller = null; }
+          host.hidden = true;
+          toggleBtn.textContent = 'Abrir configuración';
+        }
+      }).observe(anchor, { attributes: true, attributeFilter: ['class'] });
+    }
+    window.YodMotoresPresupuesto = { abrir: abrir };
+  }
   window.YodMaquinas = { carga: carga, lista: MAQUINAS };
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { carga(false); });
-  else carga(false);
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { carga(false); montarPuertaMotores(); });
+  else { carga(false); montarPuertaMotores(); }
 })();

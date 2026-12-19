@@ -314,6 +314,12 @@ export function createWorkspace({mountAvatarCard,container,getSelection,transpor
  const councilHost=el('section',undefined,'council-panel');sections.meeting.prepend(councilHost);
  const councilSlot=createLazyPanel('./council-view.mjs?v=m1705',m=>m.mountCouncil({container:councilHost,request,getCase:()=>selected&&getSelection()?.case_id===selected.case_id?selected.case_id:null,canWrite:()=>!!selected?.can_enqueue&&getSelection()?.case_id===selected.case_id,doc,onState:state=>win.dispatchEvent(new CustomEvent('yod-council-state',{detail:state}))}),{host:councilHost,label:'Consejo y entregas',key:'council'});
  const council={open(id){const own=generation;return councilSlot.ensure(()=>council.open(id)).then(i=>{if(!disposed&&own===generation)return i?.open?.(id);});},refresh(){return councilSlot.get()?.refresh?.();},clear(){councilSlot.clearError();councilSlot.get()?.clear?.();},dispose(){councilSlot.dispose();}};
+ const tuPalabraHost=el('section',undefined,'tu-palabra-host');tuPalabraHost.hidden=true;sections.meeting.prepend(tuPalabraHost);
+ const tuPalabraSlot=createLazyPanel('./tu-palabra.mjs?v=m1803',m=>m.mountTuPalabra({container:tuPalabraHost,request:(path,opts={})=>request(path,opts?.body,{method:opts?.method||'GET'}),getCase:()=>selected&&getSelection()?.case_id===selected.case_id?selected.case_id:null,canWrite:()=>!!selected?.can_enqueue&&getSelection()?.case_id===selected.case_id,onOpenPpp:()=>setTab('ppp'),doc}),{host:tuPalabraHost,label:'Tu Palabra',key:'tu-palabra'});
+ const tuPalabra={open(id){const own=generation;return tuPalabraSlot.ensure(()=>tuPalabra.open(id)).then(i=>{if(!disposed&&own===generation)return i?.open?.(id);});},refresh(){return tuPalabraSlot.get()?.refresh?.();},clear(){tuPalabraSlot.clearError();tuPalabraSlot.get()?.clear?.();tuPalabraHost.hidden=true;},dispose(){tuPalabraSlot.dispose();}};
+ const yellowDraftsHost=el('section',undefined,'yellow-drafts-host');yellowDraftsHost.hidden=true;sections.meeting.prepend(yellowDraftsHost);
+ const yellowDraftsSlot=createLazyPanel('./yellow-drafts-view.mjs?v=m1804',m=>m.mountYellowDraftsView({container:yellowDraftsHost,request:(path,opts={})=>request(path,opts?.body,{method:opts?.method||'GET'}),getCase:()=>selected&&getSelection()?.case_id===selected.case_id?selected.case_id:null,canWrite:()=>!!selected?.can_enqueue&&getSelection()?.case_id===selected.case_id,doc}),{host:yellowDraftsHost,label:'Borradores Amarillo',key:'yellow-drafts'});
+ const yellowDrafts={open(id){const own=generation;return yellowDraftsSlot.ensure(()=>yellowDrafts.open(id)).then(i=>{if(!disposed&&own===generation)return i?.open?.(id);});},refresh(){return yellowDraftsSlot.get()?.refresh?.();},clear(){yellowDraftsSlot.clearError();yellowDraftsSlot.get()?.clear?.();yellowDraftsHost.hidden=true;},dispose(){yellowDraftsSlot.dispose();}};
  const presentationHost=el('div');sections.meeting.append(presentationHost);
  const meetingSlot=createLazyPanel('./meeting-view.mjs?v=m1705',m=>m.mountMeeting({container:presentationHost,getCase:()=>selected&&getSelection()?.case_id===selected.case_id?selected.case_id:null,doc,win,onPresent,
   onSlide:slide=>win.dispatchEvent(new CustomEvent('yod-meeting-slide',{detail:slide})),
@@ -324,6 +330,9 @@ export function createWorkspace({mountAvatarCard,container,getSelection,transpor
  const knowledgeSlot=createLazyPanel('./knowledge-board.mjs?v=m1705',m=>m.mountKnowledgeBoard({container:sections.knowledge,request,getCase:()=>selected&&getSelection()?.case_id===selected.case_id?selected.case_id:null,onUnauthorized:()=>clear(),doc,win}),{host:sections.knowledge,label:'Notas y versiones',key:'knowledge'});
  const knowledge={open(id){const own=generation;return knowledgeSlot.ensure(()=>knowledge.open(id)).then(i=>{if(!disposed&&own===generation)return i?.open?.(id);});},hide(){knowledgeSlot.get()?.hide?.();},reset(){knowledgeSlot.clearError();knowledgeSlot.get()?.reset?.();},dispose(){knowledgeSlot.dispose();}};
  const browser=sections.browser,form=el('form',undefined,'workspace-address'),address=el('input');address.type='url';address.placeholder='https://…';address.setAttribute('aria-label','Dirección del navegador');address.required=true;
+ const computerUseHost=el('section',undefined,'computer-use-host');browser.prepend(computerUseHost);
+ const computerUseSlot=createLazyPanel('./computer-use-panel.mjs?v=m1806',m=>m.mountComputerUsePanel({container:computerUseHost,request:(path,opts={})=>request(path,opts?.body,{method:opts?.method||'GET'}),getCase:()=>selected&&getSelection()?.case_id===selected.case_id?selected.case_id:null,canWrite:()=>!!selected?.can_enqueue&&getSelection()?.case_id===selected.case_id,doc,win}),{host:computerUseHost,label:'Navegador inteligente',key:'computer-use'});
+ const computerUse={open(id){const own=generation;return computerUseSlot.ensure(()=>computerUse.open(id)).then(i=>{if(!disposed&&own===generation)return i?.open?.(id);});},refresh(){return computerUseSlot.get()?.refresh?.();},clear(){computerUseSlot.clearError();computerUseSlot.get()?.clear?.();},dispose(){computerUseSlot.dispose();}};
  const go=el('button','Abrir');go.type='submit';form.append(address,go);
  const workBoard=el('section',undefined,'workspace-work-board');workBoard.setAttribute('aria-label','Bandeja de encargos');sections.activity.append(workBoard);
  const liveDetail=el('details',undefined,'workspace-live-detail'),liveHost=el('div');liveDetail.append(el('summary','Ver ejecución observada'),liveHost);sections.activity.append(liveDetail);
@@ -437,13 +446,21 @@ export function createWorkspace({mountAvatarCard,container,getSelection,transpor
   if(disposed||own!==generation||getSelection()?.case_id!==id)throw Error('session_changed');
   return credential=validateFastSession(raw,id,Date.now(),'human_ui');
  }
- async function request(path,data={}){
+ async function request(path,data={},opts={}){
   const own=generation,c=await session();
   if(disposed||own!==generation||getSelection()?.case_id!==selected?.case_id)throw Error('session_changed');
-  const r=await fetch(c.endpoint+path,{method:'POST',headers:{Authorization:'Bearer '+c.token,'Content-Type':'application/json'},credentials:'omit',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(55000),body:JSON.stringify(data)});
+  const method=opts?.method==='GET'?'GET':'POST';
+  const headers={Authorization:'Bearer '+c.token,...(method==='POST'?{'Content-Type':'application/json'}:{})};
+  const doFetch=typeof win?.fetch==='function'?win.fetch.bind(win):fetch;
+  const r=await doFetch(c.endpoint+path,{method,headers,credentials:'omit',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(55000),...(method==='POST'?{body:JSON.stringify(data??{})}:{})});
   if(own!==generation||disposed)throw Error('session_changed');
+  const isDomainForbidden=typeof path==='string'&&(path.startsWith('/council/')||path==='/tu-palabra'||path.startsWith('/tu-palabra/')||path.startsWith('/tu-palabra?')||path.startsWith('/drafts/')||path.startsWith('/computer/research')||path.startsWith('/computer/capabilities'));
+  if(r.status===403&&isDomainForbidden){
+   let body=null;try{body=await r.json();}catch{}
+   const err=Error(body?.error||'director_only_forbidden');err.status=403;err.code=body?.error||'director_only_forbidden';throw err;
+  }
   if(r.status===401||r.status===403){officeFastSessions.forget(selected?.case_id,'human_ui');credential=null;clear();throw Error('unauthorized');}
-  const out=await r.json();if(own!==generation||disposed)throw Error('session_changed');if(!r.ok||out.ok!==true)throw Error(out.error||'unavailable');return out;
+  const out=await r.json();if(own!==generation||disposed)throw Error('session_changed');if(!r.ok||out.ok!==true){const err=Error(out.error||'unavailable');err.status=r.status;err.code=out.error||'unavailable';throw err;}return out;
  }
  async function command(name,args){
   if(busy||!selected)return;busy=true;go.disabled=true;notice.textContent='El autón está abriendo la página…';
@@ -459,6 +476,13 @@ export function createWorkspace({mountAvatarCard,container,getSelection,transpor
   caption.textContent=s.captured_at?'Última captura · '+new Date(s.captured_at).toLocaleString()+' · '+(s.title||'Página')+(s.phase==='error'?' · Conservada de la última lectura correcta.':''):'Todavía no hay una captura. Abre una página para comenzar.';
   links.replaceChildren(...(s.links||[]).slice(0,10).map(l=>button(l.title,()=>void command('navegador_abrir',{url:l.url}))));
   activity.replaceChildren(...(s.activity||[]).slice(0,8).map(a=>el('li',a.action+' · '+({working:'en curso',completed:'completado',failed:'sin completar'}[a.status]||a.status)+' · '+new Date(a.at).toLocaleTimeString())));
+ }
+ function fenceBoardClaims(extra={all:true}){
+  if(!frame?.contentWindow||!boardLink?.origin)return false;
+  try{
+   frame.contentWindow.postMessage({type:'yod:ppp:fence-claim',version:1,...(extra&&typeof extra==='object'?extra:{all:true})},boardLink.origin);
+   return true;
+  }catch{return false;}
  }
  function postBoard(type,extra={}){
   if(type==='yod:ppp:apply'&&!isValidHumanApproval(extra?.human_approval||extra?.proposal?.human_approval,extra?.proposal,extra?.proposal?.payload_hash))return false;
@@ -598,7 +622,56 @@ export function createWorkspace({mountAvatarCard,container,getSelection,transpor
   return !!requestId&&(!data.receipt||data.receipt.request_id===requestId);
  }
  let boardQueue=Promise.resolve();
+ function handleVerifyApprovalRpc(e){
+  if(disposed||!boardLink?.bridge||!frame?.contentWindow||e.origin!==boardLink.origin||e.source!==frame.contentWindow)return false;
+  const data=e.data;
+  if(!data||typeof data!=='object'||data.type!=='yod:ppp:verify-approval'||data.version!==1)return false;
+  if(typeof data.rpc_id!=='string'||!/^[A-Za-z0-9_.:-]{1,256}$/.test(data.rpc_id))return true;
+  const rpcId=data.rpc_id,targetWin=frame.contentWindow,targetOrigin=boardLink.origin,own=generation,activeSel=selected,activeLink=boardLink;
+  const replyVerify=result=>{
+   try{targetWin.postMessage({type:'yod:ppp:verify-approval-result',version:1,rpc_id:rpcId,result},targetOrigin);}catch{}
+  };
+  const sendFence=()=>{
+   try{targetWin.postMessage({type:'yod:ppp:fence-claim',version:1,all:true},targetOrigin);}catch{}
+  };
+  void (async()=>{
+   try{
+    if(!activeSel||activeSel.record_only===true||!activeLink?.bridge||getSelection()?.case_id!==activeSel.case_id){
+     replyVerify({ok:false,authorized:false,error:'unauthorized'});return;
+    }
+    const reqPayload=data.request;
+    if(!reqPayload||typeof reqPayload!=='object'||Array.isArray(reqPayload)){
+     replyVerify({ok:false,authorized:false,error:'invalid_arguments'});return;
+    }
+    const expectedBoardId=activeLink.board_case_id;
+    const expectedCaseId=activeSel.case_id;
+    const msgCaseMatches=data.board_case_id===expectedBoardId&&(data.case_id===expectedBoardId||data.case_id===expectedCaseId);
+    const reqCaseMatches=reqPayload.board_case_id===expectedBoardId&&reqPayload.case_id===expectedCaseId;
+    if(!msgCaseMatches||!reqCaseMatches){
+     replyVerify({ok:false,authorized:false,error:'case_mismatch'});return;
+    }
+    // H-01: enforce human_ui session strictly before forwarding to Cloud /board/verify-approval (never voice).
+    const sess=await session();
+    if(own!==generation||disposed||getSelection()?.case_id!==expectedCaseId){
+     sendFence();replyVerify({ok:false,authorized:false,error:'write_claim_fenced'});return;
+    }
+    if(sess?.channel!=='human_ui'){
+     replyVerify({ok:false,authorized:false,error:'voice_credential_cannot_approve'});return;
+    }
+    const result=await request('/board/verify-approval',reqPayload);
+    if(own!==generation||disposed||getSelection()?.case_id!==expectedCaseId){
+     sendFence();replyVerify({ok:false,authorized:false,error:'write_claim_fenced'});return;
+    }
+    replyVerify(result);
+   }catch(err){
+    const code=own!==generation||disposed?'write_claim_fenced':(typeof err?.code==='string'&&err.code?err.code:(typeof err?.message==='string'&&err.message?err.message:'human_approval_unverified'));
+    replyVerify({ok:false,authorized:false,error:code});
+   }
+  })();
+  return true;
+ }
  function receive(e){
+  if(handleVerifyApprovalRpc(e))return;
   if(disposed||!acceptsBoardState(e.data||{})||!boardLink?.bridge||e.origin!==boardLink.origin||e.source!==frame?.contentWindow||e.data?.type!=='yod:ppp:state'||e.data?.version!==1||e.data.nonce!==nonce)return;
   const data=e.data,own=generation;
   boardQueue=boardQueue.catch(()=>{}).then(async()=>{
@@ -682,8 +755,8 @@ export function createWorkspace({mountAvatarCard,container,getSelection,transpor
   for(const [key,section]of Object.entries(sections)){section.hidden=key!=='ppp'&&key!==id;const b=root.querySelector('[data-tab="'+key+'"]');b.setAttribute('aria-pressed',String(Object.hasOwn(WORKSPACE_GROUPS,key)?workspaceGroup(id)===key:key===id));if(b.parentElement===subnav)b.hidden=workspaceGroup(key)!==workspaceGroup(id);}
 
   if(id==='moac'&&selected){paintMoac();void readSources();}if(id==='sources'&&selected&&conversation&&!documentTray){void mountSourcesTray();}if(id==='avatar'&&selected)void avatarCard.open(selected);if(id==='meeting'&&!meeting.snapshot()){presentationHost.replaceChildren(el('p','Buscando la última entrega preparada…'));void openLatestMeeting();}
-  if(id==='meeting'&&selected){archive.open(selected.case_id);council.open(selected.case_id);}
-  mountBoard();if(id==='activity'){notice.textContent='';paintWorkBoard();workView.refresh();}if(id==='browser')workView.refresh();if(id==='ppp'){notice.textContent='';mountBoard();}if(id==='knowledge'&&selected){notice.textContent='';void knowledge.open(selected.case_id);}void refresh();}
+  if(id==='meeting'&&selected){archive.open(selected.case_id);council.open(selected.case_id);tuPalabra.open(selected.case_id);yellowDrafts.open(selected.case_id);}
+  mountBoard();if(id==='activity'){notice.textContent='';paintWorkBoard();workView.refresh();}if(id==='browser'){workView.refresh();if(selected)void computerUse.open(selected.case_id);}if(id==='ppp'){notice.textContent='';mountBoard();}if(id==='knowledge'&&selected){notice.textContent='';void knowledge.open(selected.case_id);}void refresh();}
  async function openLatestMeeting(){
   const own=generation,id=selected?.case_id;if(!id)return;
   const read=await tasks.read();if(own!==generation||getSelection()?.case_id!==id||tab!=='meeting')return;
@@ -692,8 +765,8 @@ export function createWorkspace({mountAvatarCard,container,getSelection,transpor
   if(goal)meeting.open(goal,id,selected.avatar?.name||selected.name);
   else presentationHost.replaceChildren(el('p','Todavía no hay una entrega preparada para presentar.'),button('Ver pendientes',()=>setTab('tasks')));
  }
- function clear(){council.clear();nativeRecovery.clear();navigation.reset();lastMoacRaw=null;moacModel={phase:'loading',notice:'Consultando el MOAC del proyecto…'};sections.moac.replaceChildren();archive.clear();documentTray?.destroy();documentTray=null;meeting.clear();avatarCard.clear();workView.clear();generation++;fetching=null;clearBoardHandshake();boardHandshakeTimedOut=false;boardReadingReceived=false;clearTimeout(applyTimer);applyTimer=null;application=null;approving=null;lastAppliedCalculated=null;lastAppliedSuperseded=false;lastAppliedRejection=false;receipts.clear();receiptRetry.hidden=true;receiptRetry.disabled=false;applyNotice.textContent='';boardSummary.textContent='Todavía no hay una lectura compartida.';boardRetry.hidden=true;focusedGoal=null;workBoard.replaceChildren();knowledge.reset();lastTaskRead=0;goalSnapshot=null;taskModelKey=null;brief.replaceChildren();credential=null;selected=null;board=null;boardRevision=null;conversation=null;readingSources=null;sourceAttempts=0;sourceRetryAt=0;boardLink=null;proposals=[];goalDraft={title:'',instruction:'',criterion:''};for(const input of Object.values(goalInputs))input.value='';newGoal.open=false;frame?.remove();frame=null;image.removeAttribute('src');image.hidden=true;activity.replaceChildren();links.replaceChildren();taskList.replaceChildren();sections.sources.replaceChildren();proposalHost.replaceChildren();pppHost.replaceChildren();pppActions.querySelector('.workspace-external-board')?.remove();goalState={model:null,status:'disconnected',notice:'',pending:null};tasks.hide();notice.textContent='El acceso cambió. Vuelve a abrir tu despacho.';onPresentation();}
+ function clear(){fenceBoardClaims({all:true});council.clear();tuPalabra.clear();yellowDrafts.clear();computerUse.clear();nativeRecovery.clear();navigation.reset();lastMoacRaw=null;moacModel={phase:'loading',notice:'Consultando el MOAC del proyecto…'};sections.moac.replaceChildren();archive.clear();documentTray?.destroy();documentTray=null;meeting.clear();avatarCard.clear();workView.clear();generation++;fetching=null;clearBoardHandshake();boardHandshakeTimedOut=false;boardReadingReceived=false;clearTimeout(applyTimer);applyTimer=null;application=null;approving=null;lastAppliedCalculated=null;lastAppliedSuperseded=false;lastAppliedRejection=false;receipts.clear();receiptRetry.hidden=true;receiptRetry.disabled=false;applyNotice.textContent='';boardSummary.textContent='Todavía no hay una lectura compartida.';boardRetry.hidden=true;focusedGoal=null;workBoard.replaceChildren();knowledge.reset();lastTaskRead=0;goalSnapshot=null;taskModelKey=null;brief.replaceChildren();credential=null;selected=null;board=null;boardRevision=null;conversation=null;readingSources=null;sourceAttempts=0;sourceRetryAt=0;boardLink=null;proposals=[];goalDraft={title:'',instruction:'',criterion:''};for(const input of Object.values(goalInputs))input.value='';newGoal.open=false;frame?.remove();frame=null;image.removeAttribute('src');image.hidden=true;activity.replaceChildren();links.replaceChildren();taskList.replaceChildren();sections.sources.replaceChildren();proposalHost.replaceChildren();pppHost.replaceChildren();pppActions.querySelector('.workspace-external-board')?.remove();goalState={model:null,status:'disconnected',notice:'',pending:null};tasks.hide();notice.textContent='El acceso cambió. Vuelve a abrir tu despacho.';onPresentation();}
  function open(selection,target='ppp'){if(selected?.case_id===selection.case_id){selected=selection;active=true;setTab(target);void readSources();return;}clear();selected=selection;if(!selection.goals?.ready)taskList.append(el('p','El seguimiento de objetivos aún no está conectado para este proyecto.'));root.setAttribute('aria-label','Puesto de '+stationIdentity(selection).name);active=true;generation++;notice.textContent='Preparando el puesto de '+selection.name+'…';paintBrief();setTab(target);void readSources();if(!timer)timer=setInterval(()=>void refresh(),tab==='tasks'?12000:4000);}
  const offReceive=typeof transport?.onMessage==='function'?transport.onMessage(receive):(win.addEventListener('message',receive),()=>win.removeEventListener('message',receive));
- return{open,setTab,getTab:()=>tab,interactionContext:()=>navigation.context(),navigateInteraction:value=>navigation.navigate(value),navigateAssisted:value=>navigation.assisted(value),presentationSnapshot:()=>({case_id:selected?.case_id||null,board,goalState,boardLink,selected,active}),reset:clear,setActive(value){if(active===value)return;active=value;if(!value){meeting.hide();knowledge.hide();clearBoardHandshake();}if(value)void refresh();},dispose(){if(disposed)return;disposed=true;clear();navigation.dispose();council.dispose();meeting.dispose();archive.dispose();workView.dispose();knowledge.dispose();avatarCard?.dispose?.();clearInterval(timer);timer=null;offReceive?.();root.remove();if(shouldDisposeTransport)transport.dispose?.();},root};
+ return{open,setTab,getTab:()=>tab,interactionContext:()=>navigation.context(),navigateInteraction:value=>navigation.navigate(value),navigateAssisted:value=>navigation.assisted(value),presentationSnapshot:()=>({case_id:selected?.case_id||null,board,goalState,boardLink,selected,active}),reset:clear,setActive(value){if(active===value)return;active=value;if(!value){meeting.hide();knowledge.hide();clearBoardHandshake();}if(value)void refresh();},dispose(){if(disposed)return;disposed=true;clear();navigation.dispose();council.dispose();tuPalabra.dispose();yellowDrafts.dispose();computerUse.dispose();meeting.dispose();archive.dispose();workView.dispose();knowledge.dispose();avatarCard?.dispose?.();clearInterval(timer);timer=null;offReceive?.();root.remove();if(shouldDisposeTransport)transport.dispose?.();},root};
 }

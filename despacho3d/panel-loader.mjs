@@ -32,6 +32,21 @@ export const PANEL_REGISTRY = Object.freeze({
     styles: Object.freeze(['council.css?v=m1705']),
     title: 'Consejo y entregas'
   }),
+  'tu-palabra': Object.freeze({
+    module: './tu-palabra.mjs?v=m1803',
+    styles: Object.freeze([]),
+    title: 'Tu Palabra'
+  }),
+  'yellow-drafts': Object.freeze({
+    module: './yellow-drafts-view.mjs?v=m1804',
+    styles: Object.freeze([]),
+    title: 'Borradores Amarillo'
+  }),
+  'computer-use': Object.freeze({
+    module: './computer-use-panel.mjs?v=m1806',
+    styles: Object.freeze([]),
+    title: 'Navegador inteligente'
+  }),
   goals: Object.freeze({
     module: './panels/goals-panel.mjs?v=m1705',
     styles: Object.freeze(['agents.css?v=m1705']),

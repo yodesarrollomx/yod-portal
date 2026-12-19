@@ -1,9 +1,8 @@
 {
-  "model_revision": "2026-12-19.m17-07.1",
-  "proposal_id": "CHG-M17-05-OFICINA-3D-LIGERA-20261219",
-  "summary": "M17 Olas 1–4 + cierre H-01 integrados con origin/main (PRs #399–#402): retiro definitivo de Oficina Retro (despacho-retro/ y RETRO_FRAME_PATH), normalización sin bucles de ?office=retro, destino canónico SYS-DESPACHO en os/#/despacho, purga defensiva de cachés Retro, descomposición modular de despacho3d/agents.js en 6 módulos núcleo + paneles diferidos, separación criptográfica de canales fast-session ('voice' vs 'human_ui' en puente, transporte, pool, Voz, UI Humana y Manus) y preservación íntegra de Sala/Embudo y Manus UI con 0 cambios sobre los 16 archivos de PR #398.",
+  "model_revision": "2026-12-19.m18-v2.1",
+  "proposal_id": "CHG-M18-V2-PORTAL-20261219",
+  "summary": "Meta M18 v2 (Portal · Olas 1-3 + remediación R09): selector multi-modelo y presupuesto $40/$8 en Máquinas (os/motores-presupuesto.mjs), pantalla compartida read-only K=1 RAM y audio bidireccional Gemini Live WS en despacho3d/live-voice.mjs y screen-share.mjs, paneles diferidos Tu Palabra, Consejo v2, Borradores Amarillos (0 envíos automáticos) y Navegador Inteligente N1/N2, puente parent RPC WebAuthn L2 (yod:ppp:verify-approval/fence-claim) con preservación de metadatos de congelamiento PPP en project-station.mjs, y 0 cambios en los 16 archivos funcionales de Sala de Edición (PR #398) ni en despacho3d/agents.js (470 B).",
   "components": [
-    "EXT-DRIVE",
     "GAS-PORTERO",
     "SVC-AUTON-CLOUD",
     "SYS-AMALAYA",
@@ -22,8 +21,8 @@
   "tests": [
     "node verify-os.cjs && node verify-portal.cjs && node verify-accesos.cjs && node verify-obra-app.cjs",
     "node scripts/versiones.cjs --check && node scripts/arquitectura.cjs --check",
-    "node scripts/verificar-impacto.cjs --repo yodesarrollomx/yod-portal --base 883741922e --head HEAD",
-    "nice -n 19 ionice -c3 node --test --test-concurrency=1 tests/m17-01-candado-voz-ppp.test.cjs tests/m17-03-conversation-pagination-cases.test.cjs tests/m17-05-no-retro-routing.test.cjs tests/m17-05-modular-office.test.cjs tests/m17-06-channel-separation.test.cjs tests/despacho-office-preparation.test.cjs tests/despacho-conversation.test.cjs tests/despacho-transport.test.cjs tests/despacho-fast-lane.test.cjs tests/despacho-section.test.cjs tests/despacho-puesto2.test.cjs tests/manus-client.test.cjs tests/manus-panel.test.cjs tests/embudo-pila.test.cjs tests/embudo-estado.test.cjs tests/embudo-sala.test.cjs"
+    "node scripts/verificar-impacto.cjs --model docs/arquitectura/modelo.json --base 447fc85daff3c9be0f52a89b85b1a85f26545952 --head HEAD --repo yodesarrollomx/yod-portal",
+    "nice -n 19 ionice -c3 node --test --test-concurrency=1 tests/m18-01-model-selector.test.mjs tests/m18-02-screen-share.test.mjs tests/m18-03-tu-palabra-ui.test.mjs tests/m18-04-yellow-drafts-ui.test.mjs tests/m18-05-board-auth-bridge.test.mjs tests/m18-06-computer-use-ui.test.mjs tests/m17-*.test.cjs tests/despacho-*.test.cjs"
   ],
-  "rollback": "Revertir el PR de integración M17 en yodesarrollomx/yod-portal; se conservan intactos los datos de Sala/Embudo, Drive, Sheets, Metas y el historial previo en origin/main."
+  "rollback": "Revertir el PR de integración M18 v2 en yodesarrollomx/yod-portal (git revert); se conservan intactos Sala/Embudo, Drive, Sheets, Metas y el historial previo en origin/main."
 }

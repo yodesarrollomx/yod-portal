@@ -42,13 +42,64 @@ export function resolveBoard(selection,documents=[]) {
  return ppp.length===1?ppp[0]:ppp.length===0&&unique.length===1?unique[0]:null;
 }
 
+const SAFE_SCENARIO_TOKEN = /^[A-Za-z0-9_.:-]{1,40}$/;
+export function normalizeScenarioEntry(entry, activeId = null){
+ if(!entry||typeof entry!=='object'||Array.isArray(entry)||!id(entry.id))return null;
+ const name=typeof entry.name==='string'&&entry.name.trim()?entry.name.slice(0,160):(typeof entry.nombre==='string'&&entry.nombre.trim()?entry.nombre.slice(0,160):entry.id);
+ const parentCandidate=entry.parent_scenario_id||entry.parentScenarioId;
+ const parent_scenario_id=id(parentCandidate)&&parentCandidate!==entry.id?parentCandidate:undefined;
+ const kindRaw=typeof entry.variant_kind==='string'?entry.variant_kind:(typeof entry.variantKind==='string'?entry.variantKind:undefined);
+ const variant_kind=kindRaw&&SAFE_SCENARIO_TOKEN.test(kindRaw.trim())?kindRaw.trim():undefined;
+ const statusRaw=typeof entry.status==='string'&&SAFE_SCENARIO_TOKEN.test(entry.status.trim())?entry.status.trim():undefined;
+ return{
+  id:entry.id,
+  name,
+  ...(typeof entry.base==='boolean'?{base:entry.base}:{}),
+  ...(typeof entry.active==='boolean'?{active:entry.active}:(activeId?{active:entry.id===activeId}:{})),
+  ...(typeof entry.frozen==='boolean'?{frozen:entry.frozen}:{}),
+  ...(typeof entry.read_only==='boolean'?{read_only:entry.read_only}:{}),
+  ...(typeof entry.archived==='boolean'?{archived:entry.archived}:{}),
+  ...(typeof entry.simulated==='boolean'?{simulated:entry.simulated}:{}),
+  ...(parent_scenario_id?{parent_scenario_id}:{}),
+  ...(variant_kind?{variant_kind}:{}),
+  ...(statusRaw?{status:statusRaw}:{})
+ };
+}
+
 export function nativeBoardState(value,selection,link){
  if(!selection||!link?.bridge||!value)return null;
  // Map only identities from the exact registered descriptor, after the frame/nonce checks.
  if(value.case_id!==selection.case_id&&value.case_id!==link.board_case_id)return null;
  if(value.version_context&&value.version_context.board_case_id!==link.board_case_id)return null;
- if(selection.ppp?.scenario_id&&value.scenario_id!==selection.ppp.scenario_id)return null;
- return {...value,case_id:selection.case_id,board_case_id:link.board_case_id};
+ const activeId=value.version_context?.viewed_scenario_id||value.scenario_id||null;
+ const normalizedVersions=Array.isArray(value.version_context?.versions)
+  ? value.version_context.versions.map(v=>normalizeScenarioEntry(v,activeId)).filter(Boolean)
+  : null;
+ const normalizedScenarios=Array.isArray(value.scenarios)
+  ? value.scenarios.map(v=>normalizeScenarioEntry(v,activeId)).filter(Boolean)
+  : null;
+ const activeEntry=(normalizedVersions||normalizedScenarios||[]).find(v=>v.id===value.scenario_id)||null;
+ const parentId=id(value.parent_scenario_id)&&value.parent_scenario_id!==value.scenario_id
+  ? value.parent_scenario_id
+  : (activeEntry?.parent_scenario_id||undefined);
+ if(selection.ppp?.scenario_id&&value.scenario_id!==selection.ppp.scenario_id&&parentId!==selection.ppp.scenario_id)return null;
+ const out={
+  ...value,
+  case_id:selection.case_id,
+  board_case_id:link.board_case_id,
+  ...(value.version_context?{version_context:{...value.version_context,...(normalizedVersions?{versions:normalizedVersions}:{})}}:{}),
+  ...(normalizedScenarios?{scenarios:normalizedScenarios}:{})
+ };
+ for(const flag of ['frozen','read_only','archived','base','active','simulated']){
+  if(typeof value[flag]==='boolean')out[flag]=value[flag];
+  else if(activeEntry&&typeof activeEntry[flag]==='boolean')out[flag]=activeEntry[flag];
+ }
+ if(parentId)out.parent_scenario_id=parentId;
+ const variantKind=typeof value.variant_kind==='string'&&SAFE_SCENARIO_TOKEN.test(value.variant_kind.trim())
+  ? value.variant_kind.trim()
+  : activeEntry?.variant_kind;
+ if(variantKind)out.variant_kind=variantKind;
+ return out;
 }
 
 const volumeIds=['name','footprint_m2','open_courtyard_m2','residential_levels','units_per_level','units','private_area_per_unit_m2','private_residential_area_m2','built_residential_area_m2','commercial_ground_m2','ground_services_m2','covered_ground_m2','gross_area_m2','basement_area_m2','direct_cost','construction_start_month','construction_duration_months','construction_end_month','sales_start_month','presale_months','delivery_months'];

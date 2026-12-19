@@ -12,6 +12,7 @@ import {createWorkspace} from './agent-workspace-core.mjs?v=m1705';
 import {DurableGoals,watchGoals,goalRoadmap,goalDisplay} from './goals.mjs?v=m1705';
 import {createVoiceActionExecutor,coalesceGoalReads} from './voice-actions.mjs?v=m1705';
 import {groupTranscriptFragments} from './live-transcript.mjs?v=m1705';
+import {createModelSelector,formatResponseBadge} from './model-selector.mjs?v=m1801';
 
 // The presentation supplies its portrait renderer; voice and business protocols stay shared.
 export function mountLiveVoice({mountAvatarCard, mountManus, transport: injectedTransport = null, bindOpenButton = true, registerGlobal = true, onDialogClose = null} = {}) {
@@ -29,8 +30,8 @@ if (open) {
     '<p class="voice-eyebrow">Puesto del proyecto</p><h1 id="voice-title">Tu autón</h1><p id="voice-case">Comprobando proyecto…</p>' +
     '<section class="station-activity" aria-label="Trabajo actual"><small>AHORA</small><div id="voice-work">Consultando actividad…</div><p id="voice-task" role="status"></p><button id="voice-view-tasks">Ver pendientes</button><button id="voice-retry-actions" hidden>Comprobar acción pendiente</button></section>' +
     '<section class="voice-state-card" aria-labelledby="voice-connection-label"><h2 id="voice-connection-label">Conversación</h2><strong id="voice-phase">Disponible</strong><p id="voice-status" role="status">Habla cuando quieras.</p>' +
-    '<p id="voice-input" role="status"></p><audio id="voice-audio" autoplay aria-label="Voz del autón"></audio><button id="voice-play" hidden>Activar sonido</button>' +
-    '<div class="voice-actions"><button id="voice-start" disabled>Hablar</button><button id="voice-interrupt" hidden>Escúchame</button><button id="voice-stop" hidden disabled>Finalizar</button></div>' +
+    '<p id="voice-input" role="status"></p><p id="voice-experimental-note" class="voice-note m18-experimental-note" role="note" hidden></p><audio id="voice-audio" autoplay aria-label="Voz del autón"></audio><button id="voice-play" hidden>Activar sonido</button>' +
+    '<div class="voice-actions"><button id="voice-start" disabled>Hablar</button><button id="voice-interrupt" hidden>Escúchame</button><button id="voice-screen-share" type="button" disabled>Compartir pestaña (Ver contigo)</button><button id="voice-stop" hidden disabled>Finalizar</button></div>' +
     '<details class="voice-options"><summary>Audio y conexión</summary><button id="voice-mute" disabled>Silenciar micrófono</button><p class="voice-note">Voz generada por IA.</p>' +
     '<p id="voice-timing" class="voice-note"></p><p id="voice-context" role="status">El expediente se comprueba al conectar.</p><button id="voice-retry-context" hidden>Recuperar expediente</button></details></section>' +
     '<details class="station-chat"><summary>Conversación</summary><div id="station-messages" role="log" aria-live="off"></div><form id="station-message-form"><label for="station-message">Mensaje</label><textarea id="station-message" maxlength="6000" required placeholder="Qué resolvemos ahora…"></textarea><button id="station-send" disabled>Enviar</button></form><p id="station-message-status" role="status"></p><button id="station-write" hidden>Terminar voz y escribir</button><button id="station-refresh">Actualizar historial</button></details>' +
@@ -41,7 +42,10 @@ if (open) {
   while(dialog.firstChild)sidebar.append(dialog.firstChild);layout.append(sidebar,workspaceHost);dialog.append(layout);
   const capsule=document.createElement('div');capsule.className='voice-capsule';
   capsule.innerHTML='<button id="compact-mic" aria-label="Hablar"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8"/></svg></button><button id="compact-expand" aria-label="Abrir plan de potencial"><b id="compact-name">Tu autón</b><small id="compact-phase">Preparando voz…</small><span aria-hidden="true">↗</span></button><button id="compact-interrupt" hidden aria-label="Escúchame">Escúchame</button><button id="compact-stop" aria-label="Finalizar conversación">×</button><p id="compact-notice" role="status" hidden></p>';
-  dialog.append(capsule);document.body.append(dialog);
+  const screenPill=document.createElement('div');screenPill.id='voice-screen-pill';screenPill.className='voice-screen-pill';screenPill.setAttribute('role','status');screenPill.setAttribute('aria-live','assertive');screenPill.hidden=true;
+  const screenStopBtn=document.createElement('button');screenStopBtn.id='voice-screen-stop';screenStopBtn.type='button';screenStopBtn.className='voice-screen-stop-btn';screenStopBtn.textContent='AUTÓN VIENDO ESTA PESTAÑA · DETENER';
+  screenPill.append(screenStopBtn);
+  dialog.append(screenPill,capsule);document.body.append(dialog);
   let compactVoice=false,puesto=null,switchingDialog=false;
   const pilot=value=>isPuesto2(value,presentationLocation(window));
   function present(compactOnly){
@@ -64,7 +68,9 @@ if (open) {
   const activitySummary=document.createElement('summary');activitySummary.textContent='Actividad y registro';
   activityDetails.append(activitySummary,activityCard);
   const chatPanel=sidebar.querySelector('.station-chat'),chatForm=sidebar.querySelector('#station-message-form');
+  const modelSelectorHost=document.createElement('div');modelSelectorHost.className='m18-chat-selector-host';
   chatPanel.insertBefore(sidebar.querySelector('.voice-transcript-details'),chatForm);
+  chatPanel.insertBefore(modelSelectorHost,chatForm);
   chatPanel.open=false;
   chatPanel.append(activityDetails);
   voiceCard.append(sidebar.querySelector('#voice-save'),sidebar.querySelector('#voice-previous'));
@@ -153,12 +159,16 @@ if (open) {
     node('voice-work').textContent=route.goal?route.goal.title+' · '+goalDisplay(route.goal).label+' · '+route.next:'En espera · listo para el siguiente objetivo.';
   });
   const chat=new Conversation({transport,sessions:officeFastSessions,notify:renderChat});
+  const modelSelector=createModelSelector({doc:document,host:modelSelectorHost,voiceOptionsHost:sidebar.querySelector('.voice-options'),getCaseId:()=>selection?.case_id||null,getClient:()=>chat.fastClient(),onChange:()=>{renderVoiceState(voice.snapshot());}});
+  voiceWorkspaceApi.getVoiceModelSelection=()=>modelSelector.getVoiceSelection();
+  voiceWorkspaceApi.startScreenShare=opts=>voice.startScreenShare(opts);
+  voiceWorkspaceApi.stopScreenShare=reason=>voice.stopScreenShare(reason);
   let chatTimer=null,lastChatVoicePhase='idle',stationSubmission=null;const typedTurns=[];
   function renderChat(state){
     if(!selection||state.selection&&state.selection.case_id!==selection.case_id)return;
     const host=node('station-messages'),messages=state.model?.messages||[];
     host.replaceChildren(...messages.slice(-30).map(m=>{const p=document.createElement('p'),b=document.createElement('b'),text=document.createElement('span');b.textContent=m.role==='user'?'Tú':agentName();text.textContent=m.body;p.append(b,text);return p;}));
-    for(const turn of state.fastTurns||[]){for(const [label,text]of [['Tú',turn.message],[agentName(),turn.reply]])if(text){const p=document.createElement('p'),b=document.createElement('b'),body=document.createElement('span');b.textContent=label;body.textContent=text;p.append(b,body);host.append(p);}}
+    for(const turn of state.fastTurns||[]){for(const [isAssistant,label,text]of [[false,'Tú',turn.message],[true,agentName(),turn.reply]])if(text){const p=document.createElement('p'),b=document.createElement('b'),body=document.createElement('span');b.textContent=label;body.textContent=text;p.append(b,body);if(isAssistant&&turn.meta){const badge=formatResponseBadge(turn.meta);if(badge){const tag=document.createElement('small');tag.className='turn-model-badge';tag.textContent=badge.text;p.append(tag);}}host.append(p);}}
     for(const turn of typedTurns.filter(t=>t.caseId===selection.case_id)){const p=document.createElement('p'),b=document.createElement('b'),body=document.createElement('span');b.textContent='Tú · texto durante voz';body.textContent=turn.text;p.append(b,body);host.append(p);}
     const voiceState=voice.snapshot();
     const live=dialog.dataset.voicePhase&&!['idle','error'].includes(dialog.dataset.voicePhase);
@@ -169,7 +179,7 @@ if (open) {
     const draftNotice=discussionDraftCase===selection.case_id&&node('station-message').value.trim()?'Borrador para discutir la entrega. Todavía no se envió ni se creó un encargo.':'';
     node('station-message-status').textContent=[messageStatus,draftNotice].filter(Boolean).join(' ');
   }
-  dialog.querySelector('.station-chat').addEventListener('toggle',()=>{if(dialog.querySelector('.station-chat').open&&selection&&!chat.selection&&!chat.busy)void chat.open(AUTONES_MULTIPLES?selection.case_id:null);});
+  dialog.querySelector('.station-chat').addEventListener('toggle',()=>{if(dialog.querySelector('.station-chat').open&&selection){if(!chat.selection&&!chat.busy)void chat.open(AUTONES_MULTIPLES?selection.case_id:null);if(selection.can_enqueue)void modelSelector.refresh(selection.case_id);}});
   node('station-message').addEventListener('input',()=>{if(discussionDraftCase)renderChat(chat);});
   function stationMessageContext(own,id){
     const resident=window.YodResidentAgents,current=resident?.getSelection?.();
@@ -199,9 +209,11 @@ if (open) {
       }
       if(!stationMessageContext(own,id))return false;
       const sentText=inVoice?text:chat.pending?.message||text;
-      const sent=await(inVoice?voice.sendText(text):chat.send(text));
+      const turnOpts=inVoice||typeof modelSelector==='undefined'?null:modelSelector.getTurnOptions();
+      const sent=await(inVoice?voice.sendText(text):(turnOpts?chat.send(text,turnOpts):chat.send(text)));
       if(sent&&stationMessageContext(own,id)){
         if(inVoice)typedTurns.push({caseId:id,text});
+        else if(typeof modelSelector!=='undefined'){modelSelector.consumeTurnOverride();void modelSelector.refresh(id);}
         if(node('station-message').value===sentText)node('station-message').value='';renderChat(chat);
       }
       return !!sent;
@@ -227,6 +239,7 @@ if (open) {
       }
   }
   const voice = createLiveVoice({canOperate:()=>!accessPaused&&!!selection,actions:actionExecutor,sessions:officeFastSessions,audio: node('voice-audio'), forgetCredential:id=>officeFastSessions.forget(id,'voice'), mint: value => officeFastSessions.ensure(value.case_id,p=>transport.mintFastSession(p),{priority:true,channel:'voice'}),
+    getVoiceModelSelection: () => modelSelector.getVoiceSelection(),
     onChange: renderVoiceState,
     onTranscript: receiveStationTranscript});
   puesto=mountPuestoAgente({dialog,sidebar,workspaceHost,workspace,getSelection:()=>selection,doc:document,win:window});
@@ -242,9 +255,21 @@ if (open) {
       setText('voice-transcript-label',freshTranscript&&fragments.length?'Transcripción anterior · se conserva mientras conectas':'Transcripción de esta conversación');
       setText('voice-phase',view.title);
       if(dialog.open&&!compactVoice&&selection?.goals?.ready&&!stopWatching)stopWatching=watchGoals(goalReader,{visible:()=>dialog.open&&!document.hidden&&!voice.snapshot().actions_pending});
-      const connectionNotice=state.credential_pending?'La voz continúa. Recuperando la autorización antes de que venza.':state.session_ending?'Esta conversación se acerca al límite de duración. El puesto seguirá abierto para continuar.':state.notice;
+      const connectionNotice=state.screen_share_error|| (state.credential_pending?'La voz continúa. Recuperando la autorización antes de que venza.':state.session_ending?'Esta conversación se acerca al límite de duración. El puesto seguirá abierto para continuar.':state.notice);
       setText('voice-status',connectionNotice);
       setText('voice-input',state.phase!=='listening'?'':state.muted?'Micrófono en pausa.':state.local_speaking?'Te escucho.':state.input_received?'Tu voz está llegando a la conversación.':state.input_detected?'Tu micrófono detecta sonido. Aún no recibimos palabras.':'Micrófono abierto. Aún no recibimos palabras.');
+      const selVoice = modelSelector.getVoiceSelection();
+      const expNote = (live && state.experimental && state.language_note)
+        ? state.language_note
+        : (selVoice?.experimental && selVoice?.language_note ? selVoice.language_note : '');
+      node('voice-experimental-note').hidden = !expNote;
+      setText('voice-experimental-note', expNote);
+      const modelSupportsScreen = live ? state.screen_share_supported !== false : selVoice?.screen_frames_supported !== false;
+      const screenActive = state.screen_share_active === true;
+      node('voice-screen-share').disabled = !view.listening || accessPaused || !modelSupportsScreen || screenActive;
+      setText('voice-screen-share', screenActive ? 'Compartiendo pestaña…' : 'Compartir pestaña (Ver contigo)');
+      node('voice-screen-pill').hidden = !screenActive;
+      dialog.classList.toggle('has-screen-share', screenActive);
       setText('voice-context',view.context);
       const stages=[['microphone_ms','micrófono'],['access_ms','acceso'],['offer_ms','WebRTC'],['signalling_ms','servidor'],['listening_ms','escucha'],['playback_ms','reproducción habilitada'],['context_ms','expediente']];
       const timings=stages.filter(([key])=>Number.isFinite(state.timings?.[key])).map(([key,label])=>label+' '+(state.timings[key]/1000).toFixed(1)+' s');
@@ -320,11 +345,12 @@ if (open) {
       if (current !== generation || !dialog.open || caseId&&fresh.case_id!==caseId) return false;
       if(pilot(fresh)){startVoice=false;compactOnly=false;encounter=false;present(false);}
       selection = fresh;puesto?.setSelection(fresh);interaction?.observe();node('voice-audio').muted=false; node('voice-case').textContent = fresh.name;
-      if(transcriptCase!==fresh.case_id){discussionDraftCase=null;fragments.length=0;node('voice-transcript').replaceChildren();node('voice-download').disabled=true;node('voice-previous').hidden=true;node('station-message').value='';node('station-messages').replaceChildren();chat.close();transcriptCase=fresh.case_id;}
+      if(transcriptCase!==fresh.case_id){void voice?.stopScreenShare?.('case_switch');discussionDraftCase=null;fragments.length=0;node('voice-transcript').replaceChildren();node('voice-download').disabled=true;node('voice-previous').hidden=true;node('station-message').value='';node('station-messages').replaceChildren();chat.close();transcriptCase=fresh.case_id;}
       dialog.querySelector('.voice-transcript-details').hidden=false;
       if(!compactVoice){workspace.open(fresh,tab);if(pilot(fresh)&&tab!=='ppp')puesto?.showView(tab);void portrait.open(fresh);}else workspace.setActive(false);
       if(!fresh.goals?.ready)node('voice-work').textContent='El seguimiento de objetivos aún no está conectado para este proyecto.';
       if(dialog.querySelector('.station-chat').open&&!chat.selection)void chat.open(AUTONES_MULTIPLES?selection.case_id:null);
+      if(fresh.can_enqueue&&typeof modelSelector!=='undefined')void modelSelector?.refresh?.(fresh.case_id);
       setText('voice-title',agentName());manus?.sync();
       renderVoiceState(voice.snapshot());
       node('voice-start').disabled = !fresh.can_enqueue||voice.stateForCase(fresh.case_id).creation_uncertain;
@@ -393,9 +419,12 @@ if (open) {
   node('voice-retry-context').addEventListener('click',()=>{void voice.retryContext();});
   node('voice-retry-actions').addEventListener('click',()=>voice.retryActions());
   node('voice-mute').addEventListener('click', voice.mute);
-  node('voice-stop').addEventListener('click', () => {suppressEncounter();void voice.stop();});
+  node('voice-screen-share').addEventListener('click', () => {void voice?.startScreenShare?.();});
+  node('voice-screen-stop').addEventListener('click', () => {void voice?.stopScreenShare?.('user_stopped');});
+  node('voice-stop').addEventListener('click', () => {suppressEncounter();void voice?.stopScreenShare?.('call_ended');void voice.stop();});
   async function dismiss() {
     if (dismissing) return; dismissing = true;suppressEncounter();
+    await voice?.stopScreenShare?.('panel_closed');
     const wasLive = active(voice.snapshot()), result = await voice.stop();
     if (wasLive && (result?.incomplete || result?.pending)) {dismissing = false; return;}
     generation++; selection = null;puesto?.setSelection(null);interaction?.observe();stopWatching?.();stopWatching=null;goalReader.hide();workspace.setActive(false);dialog.close();visibility(false);previousFocus?.focus?.(); dismissing = false;
@@ -447,13 +476,14 @@ if (open) {
         workspace.setActive(dialog.open&&!compactVoice);renderVoiceState(voice.snapshot());
       }
       if(access==='lost'){
-        entrance.clear();generation++;selection=null;puesto?.setSelection(null);interaction?.observe();encounterNeedsMic=false;stopWatching?.();stopWatching=null;goalReader.hide();chat.close();workspace.reset();portrait.clear();workspace.setActive(false);
+        entrance.clear();generation++;selection=null;puesto?.setSelection(null);interaction?.observe();encounterNeedsMic=false;stopWatching?.();stopWatching=null;goalReader.hide();chat.close();modelSelector.reset();workspace.reset();portrait.clear();workspace.setActive(false);
         fragments.length=0;freshTranscript=false;node('voice-transcript').replaceChildren();node('voice-work').replaceChildren();node('voice-task').textContent='';
         node('voice-download').disabled=true;node('voice-start').disabled=true;node('voice-previous').hidden=true;node('voice-audio').muted=true;
         setText('voice-case','El acceso al expediente cambió.');setText('voice-title','Tu autón');discussionDraftCase=null;node('station-message').value='';node('station-messages').replaceChildren();
         accessPaused=true;
         setText('station-access',state.phase==='unauthorized'?'Tu acceso al proyecto dejó de ser válido. El contenido privado se retiró. Reconecta el puesto para continuar.':'No pudimos renovar el acceso al proyecto. La voz se detuvo y el contenido privado se retiró; puedes reconectar aquí.');
         node('station-access').hidden=false;node('station-reconnect').hidden=false;
+        void voice.stopScreenShare('case_switch');
         void voice.stop();
       }
       manus?.sync();void prepareEntry();
@@ -474,6 +504,8 @@ if (open) {
     goalReader.hide();
     interaction?.dispose?.();
     chat.close();
+    modelSelector.dispose();
+    void voice.stopScreenShare('panel_closed');
     voice.abandon();
     puesto?.dispose?.();
     workspace.dispose();

@@ -5,6 +5,16 @@ export const COUNCIL_ROLES=Object.freeze([
  {id:'operations',name:'Operación',color:'#8f779f',question:'¿Qué debe resolverse, quién lo hace y cómo se comprueba?'},
  {id:'critic',name:'Contraste',color:'#b36b61',question:'¿Qué contradicción, dependencia o supuesto puede invalidar la entrega?'}
 ]);
+export const COUNCIL_V2_ROLES=Object.freeze([
+ {id:'development',name:'Desarrollo',color:'#4c8e90',question:'¿El proyecto resuelve el objetivo con evidencia suficiente?'},
+ {id:'market_capital',name:'Mercado y Capital',color:'#b78a53',question:'¿Demanda, supuestos financieros y cobros sostienen el siguiente paso?'},
+ {id:'critic',name:'Crítico independiente',color:'#b36b61',question:'¿Qué contradicción, riesgo o supuesto puede invalidar la entrega?'},
+ {id:'quick_review',name:'Revisión rápida',color:'#4c8e90',question:'¿El entregable está completo, respaldado y listo para Dirección?'}
+]);
+const ROLE_LABELS=Object.freeze(Object.fromEntries([...COUNCIL_ROLES,...COUNCIL_V2_ROLES].map(r=>[r.id,r.name])));
+export const VALID_COUNCIL_ROLES=Object.freeze(Object.keys(ROLE_LABELS));
+export const councilRoleName=id=>ROLE_LABELS[id]||id;
+export const COUNCIL_NOTIFICATION_REASONS=Object.freeze(['sent_milestone','in_app_only_routine','deduplicated_already_sent','channel_unconfigured','budget_paused','director_only_filtered']);
 export const AUTON_STAGES=Object.freeze(['potential','codevelopment','project','construction','sales']);
 export const STAGE_LABELS=Object.freeze({unconfirmed:'Etapa por confirmar',potential:'Potencial',codevelopment:'Codesarrollo',project:'Proyecto',construction:'Obra',sales:'Ventas'});
 export const COUNCIL_STATES=Object.freeze({queued:'Esperando consejo',reviewing:'En consejo',correcting:'Resolviendo observaciones',ready:'Lista para tu revisión',needs_input:'Necesita tu decisión',interrupted:'Revisión interrumpida',accepted:'Entrega aceptada'});
@@ -14,12 +24,20 @@ export function validateCouncil(value,caseId){
  if(value.lifecycle!==undefined)validateLifecycle(value.lifecycle,caseId);
  for(const s of value.sessions){
   if(s.case_id!==caseId||!text(s.id,200)||!s.id||!text(s.goal_id,200)||!text(s.title,200)||!Number.isSafeInteger(s.revision)||s.revision<1||!Object.hasOwn(COUNCIL_STATES,s.state)||!Object.hasOwn(STAGE_LABELS,s.stage)||!Array.isArray(s.reviews)||s.reviews.length>30||!Array.isArray(s.feedback)||s.feedback.length>50||!Array.isArray(s.tasks)||s.tasks.length>50||!text(s.summary,8000)||!Number.isFinite(Date.parse(s.updated_at)))throw Error('invalid_council');
+  if(s.mode!==undefined&&!['routine','milestone','legacy_full'].includes(s.mode))throw Error('invalid_council');
+  if(s.severity!==undefined&&!['routine','milestone'].includes(s.severity))throw Error('invalid_council');
+  if(s.models_used!==undefined&&(!Array.isArray(s.models_used)||s.models_used.length>30))throw Error('invalid_council');
   if(s.resume_available!==undefined&&(typeof s.resume_available!=='boolean'||s.resume_available&&s.state!=='interrupted'))throw Error('invalid_council');
   if(s.blocked_reason!==undefined&&(s.blocked_reason!=='task_limit'||s.state!=='needs_input'||s.resume_available===true||s.next_action!=='new_delivery_required'||!text(s.blocked_message,1000)||!s.blocked_message.trim()))throw Error('invalid_council');
-  for(const r of s.reviews)if(!COUNCIL_ROLES.some(x=>x.id===r.role)||!['pass','revise','needs_input'].includes(r.verdict)||!text(r.comment,2500)||!Array.isArray(r.evidence_ids)||r.evidence_ids.length>8||!Number.isInteger(r.round))throw Error('invalid_council');
+  for(const r of s.reviews){
+   if(!VALID_COUNCIL_ROLES.includes(r.role)||!['pass','revise','needs_input'].includes(r.verdict)||!text(r.comment,2500)||!Array.isArray(r.evidence_ids)||r.evidence_ids.length>8||!Number.isInteger(r.round))throw Error('invalid_council');
+   if(r.model_used!==undefined&&!text(r.model_used,160))throw Error('invalid_council');
+   if(r.provider_used!==undefined&&!text(r.provider_used,64))throw Error('invalid_council');
+  }
   for(const t of s.tasks)if(!text(t.id,200)||!text(t.title,600)||!text(t.criterion,1000)||!['pending','resolved','needs_input'].includes(t.state))throw Error('invalid_council');
   for(const f of s.feedback)if(!text(f.text,4000)||!Number.isFinite(Date.parse(f.at)))throw Error('invalid_council');
-  if(!['not_configured','pending','sent','uncertain','suppressed'].includes(s.notification?.state))throw Error('invalid_council');
+  if(!['not_configured','pending','sent','uncertain','suppressed','in_app_only'].includes(s.notification?.state))throw Error('invalid_council');
+  if(s.notification?.reason!==undefined&&!COUNCIL_NOTIFICATION_REASONS.includes(s.notification.reason))throw Error('invalid_council');
  }
  return structuredClone(value);
 }
