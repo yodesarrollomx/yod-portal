@@ -1538,4 +1538,89 @@ test('8. R09-R5-01: arranque fallido con /voice/close lento (800ms, 3000ms o col
     assert.equal(tracks[1].stops, 1);
     assert.deepEqual(closeIds, ['gemini-live:r5-seq-1', 'gemini-live:r5-seq-2']);
   }
+
+  // R09-R6-01: Lost /voice/close delivery & pending-block receipt recovery on failed startup
+  // MUST update finalized:true, saved/pending counters AND preserve the capture-failure notice & phase:'error'!
+  for (const recoveryMode of ['lost_close_response', 'pending_block_then_saved']) {
+    let ctxInst = null;
+    const statusCalls = [];
+    const closeCalls = [];
+    class ReceiptRecoveryCtx {
+      constructor() { this.sampleRate = 16000; this.state = 'suspended'; this.destination = {}; this.closes = 0; ctxInst = this; }
+      createMediaStreamSource() { return {connect() {}, disconnect() {}}; }
+      createScriptProcessor() { return {onaudioprocess: null, connect() {}, disconnect() {}}; }
+      resume() { return new Promise(() => {}); }
+      async close() { this.closes++; this.state = 'closed'; }
+    }
+    const audioTrack = {kind: 'audio', enabled: true, stops: 0, stop() { this.stops++; }};
+    const voice = createLiveVoice({
+      audio: {srcObject: null, muted: false, pause() {}, play: async () => {}},
+      AudioCtx: ReceiptRecoveryCtx,
+      captureReadyTimeout: 60,
+      media: {getUserMedia: async () => ({getTracks: () => [audioTrack], getAudioTracks: () => [audioTrack]})},
+      getVoiceModelSelection: () => ({voice_live: 'google:gemini-live-1', screen_frames_supported: true}),
+      schedule: () => 1,
+      cancel: () => {},
+      mint: async ({case_id}) => ({ok: true, case_id, token: '7'.repeat(30) + '.' + '7'.repeat(64), endpoint: 'https://synthetic-engine.onrender.com', expires_at: Date.now() + 600_000}),
+      fetchImpl: async (url, options) => {
+        if (url.includes('/voice/gemini-stream')) return new Promise(() => {});
+        if (url.endsWith('/voice/session')) {
+          return {
+            ok: true, status: 200,
+            json: async () => ({
+              ok: true, mode: 'basic', session: {id: 'gemini-live:r6-' + recoveryMode},
+              transport: {type: 'websocket', protocol: 'gemini-live-v1beta', relay: true},
+              model: {canonical_id: 'google:gemini-live-1', provider: 'google', model: 'gemini-live-1'},
+              screen_share_supported: true
+            })
+          };
+        }
+        if (url.endsWith('/voice/close')) {
+          closeCalls.push(JSON.parse(options.body));
+          if (recoveryMode === 'lost_close_response') throw Error('respuesta perdida');
+          return {
+            ok: true, status: 200,
+            json: async () => ({ok: true, active: false, finalized: true, fragments: 1, blocks: 1, saved: 0, pending: 1, incomplete: false})
+          };
+        }
+        if (url.endsWith('/voice/status')) {
+          statusCalls.push(JSON.parse(options.body));
+          return {
+            ok: true, status: 200,
+            json: async () => ({ok: true, active: false, finalized: true, fragments: 1, blocks: 1, saved: 1, pending: 0, incomplete: false})
+          };
+        }
+        return {ok: true, status: 200, json: async () => ({ok: true})};
+      }
+    });
+
+    assert.equal(await voice.start('caso-r6-' + recoveryMode), false);
+    const initialNotice = voice.snapshot().notice;
+    assert.match(initialNotice, /captura de audio/i);
+    assert.equal(voice.snapshot().phase, 'error');
+    assert.equal(ctxInst.state, 'closed');
+    assert.equal(audioTrack.stops, 1);
+    assert.equal(closeCalls.length, 1);
+
+    // Wait a tick for detached /voice/close settlement to register startupFailure closeReceipt, then reconcile via refresh()
+    await new Promise(r => setTimeout(r, 30));
+    await voice.refresh();
+
+    const after = voice.snapshot();
+    assert.equal(statusCalls.length, 1, `${recoveryMode}: refresh() debe consultar /voice/status una vez`);
+    assert.equal(after.phase, 'error', `${recoveryMode}: fase debe seguir en error`);
+    assert.equal(after.finalized, true, `${recoveryMode}: recibo recuperado debe actualizar finalized=true`);
+    assert.equal(after.blocks, 1);
+    assert.equal(after.saved, 1);
+    assert.equal(after.pending, 0);
+    assert.equal(after.status_pending, false);
+    assert.equal(after.notice, initialNotice, `${recoveryMode}: debe conservar la explicación original del fallo de captura`);
+    assert.equal(audioTrack.stops, 1);
+    assert.equal(ctxInst.closes, 1);
+    assert.equal(closeCalls.length, 1);
+
+    // Subsequent refresh() after receipt cleared must not re-query Cloud
+    await voice.refresh();
+    assert.equal(statusCalls.length, 1);
+  }
 });

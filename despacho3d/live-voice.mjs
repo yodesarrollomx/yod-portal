@@ -869,9 +869,9 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
           !['fragments','blocks','saved','pending'].every(key => Number.isSafeInteger(result[key]) && result[key] >= 0) ||
           result.saved + result.pending > result.blocks || result.blocks < state.blocks || result.saved < state.saved)
         throw Error('invalid_close_receipt');
-      report(result); publish({status_pending:false});
+      report(result); publish({status_pending:false, ...(receipt.startupFailure ? {finalized: true} : {})});
       if (!result.pending) {
-        if (!state.incomplete && state.finalized && result.saved === result.blocks)
+        if (!receipt.startupFailure && !state.incomplete && state.finalized && result.saved === result.blocks)
           publish({notice:'Conversación finalizada. Historial confirmado.'});
         forgetCloseReceipt();
       }
@@ -1249,14 +1249,14 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
               if (epoch !== failedEpoch || leaving || closing || state.phase !== 'error') return;
               if (res && typeof res.fragments === 'number') report(res);
               publish({finalized: res?.finalized === true});
-              if (res?.pending && Number.isFinite(closeCred.expires_at)) {
-                closeReceipt = {id: closeId, credential: closeCred, caseId: closeCaseId, epoch: failedEpoch, busy: false, until: Math.min(closeCred.expires_at, now() + 300000)};
+              if ((res?.pending || res?.finalized !== true) && Number.isFinite(closeCred.expires_at)) {
+                closeReceipt = {id: closeId, credential: closeCred, caseId: closeCaseId, epoch: failedEpoch, busy: false, startupFailure: true, until: Math.min(closeCred.expires_at, now() + 300000)};
                 receiptTimer = schedule(() => {void refreshCloseReceipt();}, 10000);
               }
             }).catch(() => {
               if (epoch !== failedEpoch || leaving || closing || state.phase !== 'error') return;
               if (Number.isFinite(closeCred.expires_at)) {
-                closeReceipt = {id: closeId, credential: closeCred, caseId: closeCaseId, epoch: failedEpoch, busy: false, until: Math.min(closeCred.expires_at, now() + 300000)};
+                closeReceipt = {id: closeId, credential: closeCred, caseId: closeCaseId, epoch: failedEpoch, busy: false, startupFailure: true, until: Math.min(closeCred.expires_at, now() + 300000)};
                 receiptTimer = schedule(() => {void refreshCloseReceipt();}, 10000);
               }
             }).finally(() => {
