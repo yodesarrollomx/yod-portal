@@ -345,12 +345,12 @@ if (open) {
       if (current !== generation || !dialog.open || caseId&&fresh.case_id!==caseId) return false;
       if(pilot(fresh)){startVoice=false;compactOnly=false;encounter=false;present(false);}
       selection = fresh;puesto?.setSelection(fresh);interaction?.observe();node('voice-audio').muted=false; node('voice-case').textContent = fresh.name;
-      if(transcriptCase!==fresh.case_id){void voice.stopScreenShare('case_switch');discussionDraftCase=null;fragments.length=0;node('voice-transcript').replaceChildren();node('voice-download').disabled=true;node('voice-previous').hidden=true;node('station-message').value='';node('station-messages').replaceChildren();chat.close();transcriptCase=fresh.case_id;}
+      if(transcriptCase!==fresh.case_id){void voice?.stopScreenShare?.('case_switch');discussionDraftCase=null;fragments.length=0;node('voice-transcript').replaceChildren();node('voice-download').disabled=true;node('voice-previous').hidden=true;node('station-message').value='';node('station-messages').replaceChildren();chat.close();transcriptCase=fresh.case_id;}
       dialog.querySelector('.voice-transcript-details').hidden=false;
       if(!compactVoice){workspace.open(fresh,tab);if(pilot(fresh)&&tab!=='ppp')puesto?.showView(tab);void portrait.open(fresh);}else workspace.setActive(false);
       if(!fresh.goals?.ready)node('voice-work').textContent='El seguimiento de objetivos aún no está conectado para este proyecto.';
       if(dialog.querySelector('.station-chat').open&&!chat.selection)void chat.open(AUTONES_MULTIPLES?selection.case_id:null);
-      if(fresh.can_enqueue)void modelSelector.refresh(fresh.case_id);
+      if(fresh.can_enqueue&&typeof modelSelector!=='undefined')void modelSelector?.refresh?.(fresh.case_id);
       setText('voice-title',agentName());manus?.sync();
       renderVoiceState(voice.snapshot());
       node('voice-start').disabled = !fresh.can_enqueue||voice.stateForCase(fresh.case_id).creation_uncertain;
@@ -419,12 +419,12 @@ if (open) {
   node('voice-retry-context').addEventListener('click',()=>{void voice.retryContext();});
   node('voice-retry-actions').addEventListener('click',()=>voice.retryActions());
   node('voice-mute').addEventListener('click', voice.mute);
-  node('voice-screen-share').addEventListener('click', () => {void voice.startScreenShare();});
-  node('voice-screen-stop').addEventListener('click', () => {void voice.stopScreenShare('user_stopped');});
-  node('voice-stop').addEventListener('click', () => {suppressEncounter();void voice.stopScreenShare('call_ended');void voice.stop();});
+  node('voice-screen-share').addEventListener('click', () => {void voice?.startScreenShare?.();});
+  node('voice-screen-stop').addEventListener('click', () => {void voice?.stopScreenShare?.('user_stopped');});
+  node('voice-stop').addEventListener('click', () => {suppressEncounter();void voice?.stopScreenShare?.('call_ended');void voice.stop();});
   async function dismiss() {
     if (dismissing) return; dismissing = true;suppressEncounter();
-    await voice.stopScreenShare('panel_closed');
+    await voice?.stopScreenShare?.('panel_closed');
     const wasLive = active(voice.snapshot()), result = await voice.stop();
     if (wasLive && (result?.incomplete || result?.pending)) {dismissing = false; return;}
     generation++; selection = null;puesto?.setSelection(null);interaction?.observe();stopWatching?.();stopWatching=null;goalReader.hide();workspace.setActive(false);dialog.close();visibility(false);previousFocus?.focus?.(); dismissing = false;

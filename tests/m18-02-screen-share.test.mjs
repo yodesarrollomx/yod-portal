@@ -348,9 +348,9 @@ test('3. Cableado UI (píldora roja DETENER, botón compartir, nota experimental
   assert.match(coreSrc, /screenPill\.setAttribute\('aria-live','assertive'\)/, 'Píldora roja tiene aria-live="assertive"');
   assert.match(coreSrc, /AUTÓN VIENDO ESTA PESTAÑA · DETENER/, 'Etiqueta exacta en píldora roja');
   assert.match(coreSrc, /getVoiceModelSelection:\s*\(\)\s*=>\s*modelSelector\.getVoiceSelection\(\)/, 'Lee getVoiceModelSelection() al abrir sesión');
-  assert.match(coreSrc, /voice\.stopScreenShare\('case_switch'\)/, 'Auto-corte garantizado al cambiar caso');
-  assert.match(coreSrc, /voice\.stopScreenShare\('panel_closed'\)/, 'Auto-corte garantizado al cerrar panel');
-  assert.match(coreSrc, /voice\.stopScreenShare\('call_ended'\)/, 'Auto-corte garantizado al terminar llamada');
+  assert.match(coreSrc, /voice\??\.stopScreenShare(?:\?\.)?\('case_switch'\)/, 'Auto-corte garantizado al cambiar caso');
+  assert.match(coreSrc, /voice\??\.stopScreenShare(?:\?\.)?\('panel_closed'\)/, 'Auto-corte garantizado al cerrar panel');
+  assert.match(coreSrc, /voice\??\.stopScreenShare(?:\?\.)?\('call_ended'\)/, 'Auto-corte garantizado al terminar llamada');
   assert.match(coreSrc, /voice-experimental-note/, 'Aviso discreto de modelo experimental');
 
   const cssSrc = readFileSync(join(ROOT, 'despacho3d', 'live-voice.css'), 'utf8');
