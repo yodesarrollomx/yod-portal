@@ -155,11 +155,11 @@
  .voice-sidebar #voice-status{font-size:11px;line-height:1.3;margin:3px 0;max-width:45%;max-height:30px;overflow:auto}
  .voice-sidebar #voice-input{font-size:10px;margin:3px 0;max-width:45%;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
  .voice-sidebar #voice-save{font-size:10px;max-width:45%;margin:3px 0;max-height:20px;overflow:auto}
- .voice-sidebar .voice-actions{position:absolute;right:12px;bottom:12px;display:flex;gap:6px}
- .voice-sidebar .voice-actions button{font-size:12px;min-height:44px;padding:8px 11px}
+ .voice-sidebar .voice-actions{position:absolute;right:12px;bottom:12px;display:flex;flex-wrap:nowrap;gap:6px}
+ .voice-sidebar .voice-actions button{flex:0 0 auto;font-size:12px;min-height:44px;padding:8px 11px}
  .voice-sidebar .voice-options{position:absolute;right:12px;bottom:62px;margin:0;padding:0;border:0;max-width:calc(100vw - 24px)}
  .voice-sidebar .voice-options>summary{font-size:10px;min-height:24px;padding:4px 8px;text-align:right}
- .voice-sidebar .voice-options[open]{width:280px;background:#fffdf8;border:1px solid #d8ded3;border-radius:14px;padding:12px;box-shadow:0 12px 32px #12372b20;max-height:55dvh;overflow:auto}
+ .voice-sidebar .voice-options[open]{bottom:96px;z-index:12;width:280px;background:#fffdf8;border:1px solid #d8ded3;border-radius:14px;padding:12px;box-shadow:0 12px 32px #12372b20;max-height:55dvh;overflow:auto}
  .voice-sidebar .station-chat{position:absolute;left:12px;right:12px;bottom:98px;margin:0;padding:0 14px;background:#fffdf8;border:1px solid #d8ded3;border-radius:14px;z-index:7;box-shadow:0 4px 20px #12372b10;font-size:12px}
  .voice-sidebar .station-chat>summary{padding:10px 0;box-sizing:border-box;min-height:42px}
  .voice-sidebar .station-chat[open]{max-height:60dvh;overflow:auto;overscroll-behavior:contain;padding-bottom:14px;box-shadow:0 12px 36px #12372b30}
@@ -265,6 +265,7 @@
 .workspace-task-route details{font-size:13px;margin-top:6px}
 .workspace-goal-history>summary{padding:14px 0;min-height:44px;cursor:pointer;font-weight:600}
 @media(max-width:650px){
+ .voice-sidebar .voice-actions #voice-screen-share{display:none}
  .workspace-brief{grid-template-columns:minmax(0,1fr) auto;padding:8px 10px;gap:6px 10px}
  .workspace-brief-meta{grid-column:1}
  .workspace-brief-next{grid-column:1}
