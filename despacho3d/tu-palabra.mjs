@@ -1,7 +1,9 @@
-// M18-03 · Bandeja «Tu Palabra» dentro de la Oficina 3D (lazy-loaded, SOLO Dirección).
+// M18-03 + M18-04 · Bandeja «Tu Palabra» dentro de la Oficina 3D (lazy-loaded, SOLO Dirección).
 // Agrega propuestas PPP (solo lectura; aplicar sigue exigiendo WebAuthn L2 en PPP),
-// Borradores Amarillo (M18-04 ready: Gmail Draft / WhatsApp) y Dictámenes de Consejo v2.
+// Borradores Amarillo (M18-04: Gmail Draft ID + WhatsApp prellenado, 0 envío automático) y Dictámenes de Consejo v2.
 // Si el servidor responde 403 (director_only_forbidden), se oculta limpiamente sin residuos.
+
+import {buildYellowDraftElements, ensureYellowDraftsStyles} from './yellow-drafts-view.mjs';
 
 export const TU_PALABRA_FILTERS = Object.freeze([
   Object.freeze({id: 'all', label: 'Todo'}),
@@ -105,6 +107,7 @@ const TU_PALABRA_CSS = `
 `;
 
 function ensureStyles(doc) {
+  ensureYellowDraftsStyles(doc);
   if (!doc?.head || typeof doc.querySelector !== 'function') return;
   if (doc.querySelector('style[data-yod-tu-palabra-css]')) return;
   const style = doc.createElement('style');
@@ -254,11 +257,13 @@ export function mountTuPalabra({
         card.append(el('h4', item.title || 'Pendiente de Dirección'));
         if (item.summary) card.append(el('p', item.summary));
 
+        let draftLink = null;
         if (item.kind === 'draft' && item.draft) {
-          const draftMeta = item.draft.channel === 'gmail'
-            ? `Borrador Gmail${item.draft.gmail_draft_id ? ' · ID ' + item.draft.gmail_draft_id : ''}${item.draft.recipient_label ? ' · Para: ' + item.draft.recipient_label : ''}`
-            : `Borrador WhatsApp${item.draft.recipient_label ? ' · Para: ' + item.draft.recipient_label : ''}`;
-          card.append(el('div', draftMeta, 'tp-models'));
+          const builtDraft = buildYellowDraftElements(item.draft, {doc});
+          if (builtDraft) {
+            card.append(builtDraft.box);
+            draftLink = builtDraft.actionLink;
+          }
         }
 
         const modelsLine = formatModelsLine(item);
@@ -287,6 +292,9 @@ export function mountTuPalabra({
           openPppBtn.addEventListener('click', () => { onOpenPpp?.(item); });
           actions.append(openPppBtn);
         } else {
+          if (draftLink) {
+            actions.append(draftLink);
+          }
           if (item.kind === 'council') {
             const msBtn = el('button', 'Pedir Consejo completo (3 modelos en paralelo)', 'tp-btn tp-btn-milestone');
             msBtn.type = 'button';

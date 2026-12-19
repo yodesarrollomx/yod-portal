@@ -37,6 +37,11 @@ export const PANEL_REGISTRY = Object.freeze({
     styles: Object.freeze([]),
     title: 'Tu Palabra'
   }),
+  'yellow-drafts': Object.freeze({
+    module: './yellow-drafts-view.mjs?v=m1804',
+    styles: Object.freeze([]),
+    title: 'Borradores Amarillo'
+  }),
   goals: Object.freeze({
     module: './panels/goals-panel.mjs?v=m1705',
     styles: Object.freeze(['agents.css?v=m1705']),

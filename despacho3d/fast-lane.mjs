@@ -15,7 +15,9 @@ const KNOWN = new Set(['unauthorized', 'unavailable', 'busy', 'rate_limited', 'm
   'voice_credential_cannot_modify_policy', 'human_ui_required', 'director_required', 'director_only_forbidden', 'webauthn_ppp_required', 'privacy_tier_blocked',
   'unknown_model_tariff', 'invalid_model_override', 'invalid_preset', 'invalid_effort', 'invalid_policy',
   'invalid_budget_policy', 'lane_not_supported', 'model_policy_unavailable', 'case_mismatch',
-  'archive_required', 'stale_revision', 'invalid_state', 'new_delivery_required']);
+  'archive_required', 'stale_revision', 'invalid_state', 'new_delivery_required',
+  'auto_send_forbidden', 'gmail_compose_consent_required', 'invalid_header_crlf', 'invalid_recipient',
+  'invalid_subject', 'invalid_body', 'invalid_phone', 'invalid_message', 'drafts_unavailable', 'gmail_draft_failed']);
 const known = code => (KNOWN.has(code) ? code : 'unavailable');
 
 export function extractCacheMeta(data = null, headers = null) {
@@ -397,5 +399,67 @@ export function createFastLaneClient({mint, fetchImpl = (...args) => globalThis.
     if (!response.ok) throw new FastLaneError(known(data?.error || (response.status === 403 ? 'director_only_forbidden' : 'unavailable')), {status: response.status});
     return data;
   }
-  return {warm, hello, turn, cancel, history, operations, billingStatus, models, saveModelPolicy, createGoal, goalStatus, reviewGoal, listGoals, tuPalabra, tuPalabraRead, tuPalabraDecide, runCouncilMilestone, lastCacheMeta: () => lastCacheMeta ? {...lastCacheMeta} : null, forget};
+  async function listDrafts(caseIdOrOpts, opts = {}, retried = false) {
+    const isObj = caseIdOrOpts && typeof caseIdOrOpts === 'object';
+    const case_id = isObj ? caseIdOrOpts.case_id : caseIdOrOpts;
+    const channel = isObj ? caseIdOrOpts.channel : opts?.channel;
+    const limit = isObj ? caseIdOrOpts.limit : opts?.limit;
+    const current = await ensure(case_id);
+    const params = new URLSearchParams();
+    if (channel && channel !== 'all') params.set('channel', String(channel));
+    if (Number.isInteger(limit) && limit > 0) params.set('limit', String(limit));
+    const qs = params.toString();
+    let response;
+    try {
+      response = await fetchImpl(current.endpoint + '/drafts/list' + (qs ? '?' + qs : ''), {
+        method: 'GET', cache: 'no-store', credentials: 'omit',
+        headers: {Authorization: 'Bearer ' + current.token}
+      });
+    } catch { throw new FastLaneError('unavailable'); }
+    if (response.status === 401) { forget(); if (retried) throw new FastLaneError('unauthorized', {status: 401}); return listDrafts(caseIdOrOpts, opts, true); }
+    let data = null; try { data = await response.json(); } catch { /* keep null */ }
+    if (!response.ok) throw new FastLaneError(known(data?.error), {status: response.status});
+    return data;
+  }
+  async function createGmailDraft(caseIdOrPayload, payload = null, retried = false) {
+    const isObj = caseIdOrPayload && typeof caseIdOrPayload === 'object';
+    const case_id = isObj ? caseIdOrPayload.case_id : caseIdOrPayload;
+    const raw = isObj ? {...caseIdOrPayload} : {...(payload || {})};
+    delete raw.case_id;
+    if (raw.request_id != null && !REQUEST_ID.test(raw.request_id)) throw new FastLaneError('invalid_request');
+    const current = await ensure(case_id);
+    let response;
+    try {
+      response = await fetchImpl(current.endpoint + '/drafts/gmail', {
+        method: 'POST', cache: 'no-store', credentials: 'omit',
+        headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + current.token},
+        body: JSON.stringify(raw)
+      });
+    } catch { throw new FastLaneError('unavailable'); }
+    if (response.status === 401) { forget(); if (retried) throw new FastLaneError('unauthorized', {status: 401}); return createGmailDraft(caseIdOrPayload, payload, true); }
+    let data = null; try { data = await response.json(); } catch { /* keep null */ }
+    if (!response.ok) throw new FastLaneError(known(data?.error), {status: response.status});
+    return data;
+  }
+  async function createWhatsAppDraft(caseIdOrPayload, payload = null, retried = false) {
+    const isObj = caseIdOrPayload && typeof caseIdOrPayload === 'object';
+    const case_id = isObj ? caseIdOrPayload.case_id : caseIdOrPayload;
+    const raw = isObj ? {...caseIdOrPayload} : {...(payload || {})};
+    delete raw.case_id;
+    if (raw.request_id != null && !REQUEST_ID.test(raw.request_id)) throw new FastLaneError('invalid_request');
+    const current = await ensure(case_id);
+    let response;
+    try {
+      response = await fetchImpl(current.endpoint + '/drafts/whatsapp', {
+        method: 'POST', cache: 'no-store', credentials: 'omit',
+        headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + current.token},
+        body: JSON.stringify(raw)
+      });
+    } catch { throw new FastLaneError('unavailable'); }
+    if (response.status === 401) { forget(); if (retried) throw new FastLaneError('unauthorized', {status: 401}); return createWhatsAppDraft(caseIdOrPayload, payload, true); }
+    let data = null; try { data = await response.json(); } catch { /* keep null */ }
+    if (!response.ok) throw new FastLaneError(known(data?.error), {status: response.status});
+    return data;
+  }
+  return {warm, hello, turn, cancel, history, operations, billingStatus, models, saveModelPolicy, createGoal, goalStatus, reviewGoal, listGoals, tuPalabra, tuPalabraRead, tuPalabraDecide, runCouncilMilestone, listDrafts, createGmailDraft, createWhatsAppDraft, lastCacheMeta: () => lastCacheMeta ? {...lastCacheMeta} : null, forget};
 }
