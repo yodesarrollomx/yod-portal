@@ -231,10 +231,18 @@ test('2. live-voice.mjs: envía selección M18-01 en /voice/session, soporta Web
   const screenTrack = {kind: 'video', readyState: 'live', stops: 0, onended: null, getSettings: () => ({width: 1024, height: 640}), stop() { this.stops++; this.readyState = 'ended'; }};
   const screenStream = {getVideoTracks: () => [screenTrack], getAudioTracks: () => [], getTracks: () => [screenTrack]};
   let screenTimer = null;
+  class MinimalAudioCtx {
+    constructor(opts = {}) { this.sampleRate = opts.sampleRate || 16000; this.state = 'running'; this.destination = {}; }
+    createMediaStreamSource() { return {connect() {}, disconnect() {}}; }
+    createScriptProcessor() { return {onaudioprocess: null, connect() {}, disconnect() {}}; }
+    async resume() { this.state = 'running'; }
+    async close() { this.closed = true; }
+  }
 
   const voice = createLiveVoice({
     audio: {srcObject: null, pause() {}, play: async () => {}},
     Peer: FakePeer,
+    AudioCtx: MinimalAudioCtx,
     media: {
       getUserMedia: async () => audioStream,
       getDisplayMedia: async () => { screenTrack.readyState = 'live'; return screenStream; }
@@ -253,6 +261,10 @@ test('2. live-voice.mjs: envía selección M18-01 en /voice/session, soporta Web
       endpoint: 'https://synthetic-engine.onrender.com', expires_at: Date.now() + 600_000
     }),
     fetchImpl: async (url, options) => {
+      if (url.includes('/voice/gemini-stream')) {
+        calls.push({url, method: options?.method || 'GET', body: null});
+        return {ok: true, status: 200, body: new ReadableStream({start() {}})};
+      }
       const parsedBody = options?.body ? JSON.parse(options.body) : null;
       calls.push({url, body: parsedBody});
       if (url.endsWith('/voice/session')) return {ok: true, json: async () => nextSessionResponse()};
@@ -564,4 +576,188 @@ test('4. R09-02 + Medio 2 Portal: audio bidireccional Gemini Live WS y conteo sc
   await voice.stop();
   assert.equal(voice.snapshot().phase, 'idle');
   assert.ok(createdContexts.every(c => c.closed === true), 'All AudioContexts closed on stop()');
+});
+
+// ============================================================================
+// 5. R09-R3-01: Cola FIFO acotada sin pérdida (10 bloques consecutivos de 160 muestras
+//    con latencia variable -> 100% muestras en orden exacto) y rechazo SSE 503 / corte
+//    inesperado (jamás entra ni permanece en 'listening' y libera micrófono)
+// ============================================================================
+test('5. R09-R3-01: audio continuo Gemini Live conserva 10/10 bloques (0% pérdida) con latencia variable y degrada si SSE devuelve 503 o cae', async () => {
+  // 5a) 10 consecutive blocks of 160 samples under variable POST latency -> 100% preserved in exact order
+  {
+    let scriptProcessor = null;
+    const sentBuffers = [];
+    const latencies = [25, 8, 18, 5, 12];
+    let postIdx = 0;
+    const pendingPostPromises = [];
+
+    class QueueAudioCtx {
+      constructor(opts = {}) { this.sampleRate = opts.sampleRate || 16000; this.state = 'running'; this.destination = {}; this.closed = false; }
+      createMediaStreamSource() { return {connect() {}, disconnect() {}}; }
+      createScriptProcessor() {
+        scriptProcessor = {onaudioprocess: null, connect() {}, disconnect() {}};
+        return scriptProcessor;
+      }
+      async resume() { this.state = 'running'; }
+      async close() { this.closed = true; }
+    }
+
+    const audioTrack = {kind: 'audio', enabled: true, stops: 0, stop() { this.stops++; }};
+    const audioStream = {getTracks: () => [audioTrack], getAudioTracks: () => [audioTrack]};
+    let sseCtrl = null;
+
+    const voice = createLiveVoice({
+      audio: {srcObject: null, muted: false, pause() {}, play: async () => {}},
+      AudioCtx: QueueAudioCtx,
+      media: {getUserMedia: async () => audioStream},
+      getVoiceModelSelection: () => ({voice_live: 'google:gemini-live-1', screen_frames_supported: true}),
+      schedule: () => 1,
+      cancel: () => {},
+      mint: async ({case_id}) => ({
+        ok: true, case_id, token: 'D'.repeat(30) + '.' + 'd'.repeat(64),
+        endpoint: 'https://synthetic-engine.onrender.com', expires_at: Date.now() + 600_000
+      }),
+      fetchImpl: async (url, options) => {
+        if (url.includes('/voice/gemini-stream')) {
+          return {ok: true, status: 200, body: new ReadableStream({start(c) { sseCtrl = c; }})};
+        }
+        const parsed = options?.body ? JSON.parse(options.body) : null;
+        if (url.endsWith('/voice/session')) {
+          return {
+            ok: true,
+            json: async () => ({
+              ok: true,
+              mode: 'basic',
+              session: {id: 'gemini-live:fifo-1'},
+              transport: {type: 'websocket', protocol: 'gemini-live-v1beta', relay: true},
+              model: {canonical_id: 'google:gemini-live-1', provider: 'google', model: 'gemini-live-1'},
+              screen_share_supported: true
+            })
+          };
+        }
+        if (url.endsWith('/voice/gemini-audio')) {
+          const delay = latencies[postIdx % latencies.length];
+          postIdx++;
+          const p = new Promise(resolve => setTimeout(resolve, delay)).then(() => {
+            const raw = Buffer.from(parsed.data, 'base64');
+            sentBuffers.push(raw);
+            return {ok: true, json: async () => ({ok: true, forwarded: true, bytes: raw.byteLength})};
+          });
+          pendingPostPromises.push(p);
+          return p;
+        }
+        if (url.endsWith('/voice/close')) {
+          return {ok: true, json: async () => ({ok: true, active: false, finalized: true, fragments: 0, blocks: 0, saved: 0, pending: 0, incomplete: false})};
+        }
+        return {ok: true, json: async () => ({ok: true, active: true, started: true, context_ready: true, expires_at: Date.now() + 600_000, fragments: 0, blocks: 0, saved: 0, pending: 0})};
+      }
+    });
+
+    assert.equal(await voice.start('caso-fifo'), true);
+    assert.equal(voice.snapshot().phase, 'listening');
+    assert.ok(scriptProcessor && typeof scriptProcessor.onaudioprocess === 'function');
+
+    // Emit 10 consecutive blocks of 160 samples with distinct recognizable Int16 values per block & sample
+    // Emit blocks 0..5 back-to-back while POST #1 is in flight, pause 30ms, then emit blocks 6..9 back-to-back
+    const expectedInt16 = new Int16Array(10 * 160);
+    const emitBlock = blockIdx => {
+      const f32 = new Float32Array(160);
+      for (let i = 0; i < 160; i++) {
+        // Unique monotonically recognizable sample value in [-0.9, 0.9]
+        const intVal = (blockIdx + 1) * 1000 + i; // 1000..10159 (< 32767)
+        const sample = intVal / 0x7fff;
+        f32[i] = sample;
+        expectedInt16[blockIdx * 160 + i] = Math.round(sample * 0x7fff);
+      }
+      scriptProcessor.onaudioprocess({inputBuffer: {getChannelData: () => f32}});
+    };
+
+    for (let b = 0; b < 6; b++) emitBlock(b);
+    await new Promise(r => setTimeout(r, 35));
+    for (let b = 6; b < 10; b++) emitBlock(b);
+
+    // Wait for all queued batches to finish draining
+    const deadline = Date.now() + 2000;
+    while (sentBuffers.reduce((acc, buf) => acc + buf.byteLength, 0) < 10 * 160 * 2 && Date.now() < deadline) {
+      await new Promise(r => setTimeout(r, 10));
+    }
+    await Promise.all(pendingPostPromises);
+
+    const combined = Buffer.concat(sentBuffers);
+    assert.equal(combined.byteLength, 10 * 160 * 2, '100% de los 10 bloques × 160 muestras (3200 bytes) deben enviarse (0% pérdida)');
+    const receivedInt16 = new Int16Array(combined.buffer, combined.byteOffset, combined.byteLength / 2);
+    assert.deepEqual(Array.from(receivedInt16), Array.from(expectedInt16), 'Todas las 1600 muestras deben llegar en orden cronológico exacto');
+
+    // Unexpected mid-call SSE closure MUST leave 'listening', stop microphone and transition to 'error'
+    sseCtrl.close();
+    const dropDeadline = Date.now() + 1000;
+    while (voice.snapshot().phase !== 'error' && Date.now() < dropDeadline) {
+      await new Promise(r => setTimeout(r, 10));
+    }
+    assert.notEqual(voice.snapshot().phase, 'listening', 'Corte inesperado de SSE no puede quedar en listening');
+    assert.equal(voice.snapshot().phase, 'error');
+    assert.equal(audioTrack.stops, 1, 'Micrófono liberado tras corte inesperado de SSE');
+  }
+
+  // 5b) GET /voice/gemini-stream responding 503 -> NEVER enters 'listening', closes session & releases microphone
+  {
+    const phases = [];
+    const closeCalls = [];
+    const createdCtxs = [];
+    class FailSseAudioCtx {
+      constructor(opts = {}) { this.sampleRate = opts.sampleRate || 16000; this.state = 'running'; this.destination = {}; this.closed = false; createdCtxs.push(this); }
+      createMediaStreamSource() { return {connect() {}, disconnect() {}}; }
+      createScriptProcessor() { return {onaudioprocess: null, connect() {}, disconnect() {}}; }
+      async resume() { this.state = 'running'; }
+      async close() { this.closed = true; }
+    }
+    const audioTrack = {kind: 'audio', enabled: true, stops: 0, stop() { this.stops++; }};
+    const audioStream = {getTracks: () => [audioTrack], getAudioTracks: () => [audioTrack]};
+
+    const voice = createLiveVoice({
+      audio: {srcObject: null, muted: false, pause() {}, play: async () => {}},
+      AudioCtx: FailSseAudioCtx,
+      media: {getUserMedia: async () => audioStream},
+      onChange: s => phases.push(s.phase),
+      getVoiceModelSelection: () => ({voice_live: 'google:gemini-live-1', screen_frames_supported: true}),
+      schedule: () => 1,
+      cancel: () => {},
+      mint: async ({case_id}) => ({
+        ok: true, case_id, token: 'E'.repeat(30) + '.' + 'e'.repeat(64),
+        endpoint: 'https://synthetic-engine.onrender.com', expires_at: Date.now() + 600_000
+      }),
+      fetchImpl: async (url, options) => {
+        if (url.includes('/voice/gemini-stream')) {
+          return {ok: false, status: 503, body: null};
+        }
+        if (url.endsWith('/voice/session')) {
+          return {
+            ok: true,
+            json: async () => ({
+              ok: true,
+              mode: 'basic',
+              session: {id: 'gemini-live:sse-503'},
+              transport: {type: 'websocket', protocol: 'gemini-live-v1beta', relay: true},
+              model: {canonical_id: 'google:gemini-live-1', provider: 'google', model: 'gemini-live-1'},
+              screen_share_supported: true
+            })
+          };
+        }
+        if (url.endsWith('/voice/close')) {
+          closeCalls.push(JSON.parse(options.body));
+          return {ok: true, json: async () => ({ok: true, active: false, finalized: true, fragments: 0, blocks: 0, saved: 0, pending: 0, incomplete: false})};
+        }
+        return {ok: true, json: async () => ({ok: true, active: true, started: true, context_ready: true, expires_at: Date.now() + 600_000, fragments: 0, blocks: 0, saved: 0, pending: 0})};
+      }
+    });
+
+    const ok = await voice.start('caso-sse-503');
+    assert.equal(ok, false, 'start() debe devolver false cuando /voice/gemini-stream responde 503');
+    assert.equal(phases.includes('listening'), false, 'La sesión JAMÁS debe entrar en phase listening si SSE devuelve 503');
+    assert.equal(voice.snapshot().phase, 'error', 'La sesión debe quedar degradada explícitamente en error');
+    assert.equal(audioTrack.stops, 1, 'El micrófono debe detenerse y liberarse al fallar el retorno SSE');
+    assert.equal(closeCalls.length, 1, 'La sesión remota debe cerrarse explícitamente al fallar el retorno SSE');
+    assert.ok(createdCtxs.every(c => c.closed === true), 'AudioContext de captura debe cerrarse al fallar SSE');
+  }
 });
