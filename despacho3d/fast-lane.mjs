@@ -5,16 +5,17 @@ const TOKEN = /^[A-Za-z0-9_-]{20,1024}\.[a-f0-9]{64}$/;
 const ENDPOINT = /^https:\/\/[a-z0-9-]{1,63}\.onrender\.com$/;
 const REQUEST_ID = /^[A-Za-z0-9_.:-]{1,200}$/;
 export class FastLaneError extends Error {
-  constructor(code, {started = false} = {}) { super(code); this.name = 'FastLaneError'; this.code = code; this.started = started; }
+  constructor(code, {started = false, status = null} = {}) { super(code); this.name = 'FastLaneError'; this.code = code; this.started = started; if (status !== null) this.status = status; }
 }
 const KNOWN = new Set(['unauthorized', 'unavailable', 'busy', 'rate_limited', 'model_failed', 'auth_unavailable', 'provider_busy',
   'model_unavailable', 'context_unavailable', 'invalid_request', 'cancelled', 'fast_lane_unavailable',
   'request_id_payload_mismatch', 'request_id_reused', 'request_cancelled', 'already_committed', 'already_completed', 'invalid_cursor', 'storage_unavailable',
   'quota_exceeded', 'background_quota_paused', 'director_reserve_forbidden', 'director_reserve_exhausted', 'billing_ledger_unavailable',
   'financial_authority_unavailable', 'financial_read_stale', 'goals_not_ready', 'action_pending', 'goal_busy', 'not_found',
-  'voice_credential_cannot_modify_policy', 'human_ui_required', 'director_required', 'privacy_tier_blocked',
+  'voice_credential_cannot_modify_policy', 'human_ui_required', 'director_required', 'director_only_forbidden', 'webauthn_ppp_required', 'privacy_tier_blocked',
   'unknown_model_tariff', 'invalid_model_override', 'invalid_preset', 'invalid_effort', 'invalid_policy',
-  'invalid_budget_policy', 'lane_not_supported', 'model_policy_unavailable', 'case_mismatch']);
+  'invalid_budget_policy', 'lane_not_supported', 'model_policy_unavailable', 'case_mismatch',
+  'archive_required', 'stale_revision', 'invalid_state', 'new_delivery_required']);
 const known = code => (KNOWN.has(code) ? code : 'unavailable');
 
 export function extractCacheMeta(data = null, headers = null) {
@@ -330,5 +331,71 @@ export function createFastLaneClient({mint, fetchImpl = (...args) => globalThis.
     if (!response.ok) throw new FastLaneError(known(data?.error));
     return data;
   }
-  return {warm, hello, turn, cancel, history, operations, billingStatus, models, saveModelPolicy, createGoal, goalStatus, reviewGoal, listGoals, lastCacheMeta: () => lastCacheMeta ? {...lastCacheMeta} : null, forget};
+  async function tuPalabra({case_id, scope = 'case', kind = 'all', status = 'all'} = {}, retried = false) {
+    const current = await ensure(case_id);
+    const params = new URLSearchParams();
+    if (scope && scope !== 'case') params.set('scope', String(scope));
+    if (kind && kind !== 'all') params.set('kind', String(kind));
+    if (status && status !== 'all') params.set('status', String(status));
+    const qs = params.toString();
+    let response;
+    try {
+      response = await fetchImpl(current.endpoint + '/tu-palabra' + (qs ? '?' + qs : ''), {
+        method: 'GET', cache: 'no-store', credentials: 'omit',
+        headers: {Authorization: 'Bearer ' + current.token}
+      });
+    } catch { throw new FastLaneError('unavailable'); }
+    if (response.status === 401) { forget(); if (retried) throw new FastLaneError('unauthorized', {status: 401}); return tuPalabra({case_id, scope, kind, status}, true); }
+    let data = null; try { data = await response.json(); } catch { /* keep null */ }
+    if (!response.ok) throw new FastLaneError(known(data?.error || (response.status === 403 ? 'director_only_forbidden' : 'unavailable')), {status: response.status});
+    return data;
+  }
+  async function tuPalabraRead({case_id, scope = 'case', kind = 'all', status = 'all'} = {}, retried = false) {
+    const current = await ensure(case_id);
+    let response;
+    try {
+      response = await fetchImpl(current.endpoint + '/tu-palabra/read', {
+        method: 'POST', cache: 'no-store', credentials: 'omit',
+        headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + current.token},
+        body: JSON.stringify({scope, kind, status})
+      });
+    } catch { throw new FastLaneError('unavailable'); }
+    if (response.status === 401) { forget(); if (retried) throw new FastLaneError('unauthorized', {status: 401}); return tuPalabraRead({case_id, scope, kind, status}, true); }
+    let data = null; try { data = await response.json(); } catch { /* keep null */ }
+    if (!response.ok) throw new FastLaneError(known(data?.error || (response.status === 403 ? 'director_only_forbidden' : 'unavailable')), {status: response.status});
+    return data;
+  }
+  async function tuPalabraDecide({case_id, request_id, item_id, decision, note = ''} = {}, retried = false) {
+    if (!REQUEST_ID.test(request_id || '') || typeof item_id !== 'string' || !item_id) throw new FastLaneError('invalid_request');
+    const current = await ensure(case_id);
+    let response;
+    try {
+      response = await fetchImpl(current.endpoint + '/tu-palabra/decide', {
+        method: 'POST', cache: 'no-store', credentials: 'omit',
+        headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + current.token},
+        body: JSON.stringify({request_id, item_id, decision, ...(note ? {note} : {})})
+      });
+    } catch { throw new FastLaneError('unavailable'); }
+    if (response.status === 401) { forget(); if (retried) throw new FastLaneError('unauthorized', {status: 401}); return tuPalabraDecide({case_id, request_id, item_id, decision, note}, true); }
+    let data = null; try { data = await response.json(); } catch { /* keep null */ }
+    if (!response.ok) throw new FastLaneError(known(data?.error || (response.status === 403 ? 'director_only_forbidden' : 'unavailable')), {status: response.status});
+    return data;
+  }
+  async function runCouncilMilestone({case_id, request_id, session_id = null, delivery = null} = {}, retried = false) {
+    if (request_id != null && !REQUEST_ID.test(request_id)) throw new FastLaneError('invalid_request');
+    const current = await ensure(case_id);
+    let response;
+    try {
+      response = await fetchImpl(current.endpoint + '/council/run-milestone', {
+        method: 'POST', cache: 'no-store', credentials: 'omit',
+        headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + current.token},
+        body: JSON.stringify({...(request_id ? {request_id} : {}), ...(session_id ? {session_id} : {}), ...(delivery ? {delivery} : {})})
+      });
+    } catch { throw new FastLaneError('unavailable'); }
+    if (response.status === 401) { forget(); if (retried) throw new FastLaneError('unauthorized', {status: 401}); return runCouncilMilestone({case_id, request_id, session_id, delivery}, true); }
+    let data = null; try { data = await response.json(); } catch { /* keep null */ }
+    if (!response.ok) throw new FastLaneError(known(data?.error || (response.status === 403 ? 'director_only_forbidden' : 'unavailable')), {status: response.status});
+    return data;
+  }
+  return {warm, hello, turn, cancel, history, operations, billingStatus, models, saveModelPolicy, createGoal, goalStatus, reviewGoal, listGoals, tuPalabra, tuPalabraRead, tuPalabraDecide, runCouncilMilestone, lastCacheMeta: () => lastCacheMeta ? {...lastCacheMeta} : null, forget};
 }
