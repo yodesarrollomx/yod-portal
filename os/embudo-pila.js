@@ -1021,7 +1021,7 @@
     return /clave|credencial|no reconoc|sin_sesion|no autorizado/i.test(String(msg || ''));
   }
 
-  function fetchSalaResource(recurso) {
+  function fetchSalaResource(recurso, fresh) {
     var epoch = state.fetchEpoch;
     var gas = authState.salaGas;
     var keys = getCandidateKeys();
@@ -1030,6 +1030,7 @@
     function tryIndex(i) {
       var k = keys[i];
       var url = gas + '?recurso=' + encodeURIComponent(recurso) + '&clave=' + encodeURIComponent(k) + '&cb=' + Date.now();
+      if (fresh && recurso === 'dia') url += '&fresco=1';
       return fetchJsonTimeout(url, SALA_TIMEOUT_MS).then(function (j) {
         if (!j || j.error || j.ok === false || j.incierto) throw new Error((j && j.error) || 'respuesta_vacia');
         if (epoch !== state.fetchEpoch) throw new Error('sesion_cambiada');
@@ -1100,7 +1101,7 @@
     if (edgeBase && edgeAllowed && authState.token) {
       if (previousDay(payload)) return Promise.resolve({error:'dia_cambiado'});
       var ctlE = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      var tE = ctlE ? setTimeout(function () { ctlE.abort(); }, 15000) : null;
+      var tE = ctlE ? setTimeout(function () { ctlE.abort(); }, SALA_TIMEOUT_MS) : null;
       return fetch(edgeBase + '/accion', {
         method: 'POST',
         headers: {
@@ -1431,21 +1432,49 @@
     return !!packet && (!item.sello || sello === item.sello) && Array.isArray(read.publicadas) &&
       read.publicadas.indexOf(item.nombre) !== -1;
   }
+  // Una respuesta tardía no autoriza un segundo POST. Sólo conservamos
+  // fecha y marcas, nunca las notas ni la llave. Las reservas anteriores
+  // a esta versión se comprueban por estado, sin atribuirles una intención.
+  function decisionHold(payload, key) {
+    var marks = payload.propuestas[key].laminas;
+    if (marks.indexOf('pendiente') !== -1) return 'decidir';
+    return 'decidir|' + payload.fecha + '|' + marks.join(',');
+  }
+  function checkDecision(read, item, action) {
+    if (!Array.isArray(read.propuestas) || read.fecha !== todayIso() || read.fecha !== state.fechaSala) return false;
+    var map = read.decisiones && read.decisiones.propuestas;
+    var entry = map && map[item.id];
+    if (!entry || entry.heredada) return false;
+    var piece = read.propuestas.find(function (p) { return p && p.id === item.id; });
+    // armarDia_ quita del relevo las piezas cerradas de días previos.
+    // En ese caso cotejar el Libro con la tarjeta que se decidió.
+    if (!piece) {
+      if (!Array.isArray(entry.laminas) || entry.laminas.length !== item.laminas.length) return false;
+      piece = item.isEje ? {tipo:'eje', opciones:item.laminas} : {laminas:item.laminas};
+    }
+    var count = item.isEje ? proposalCandidates(piece).length : (piece.laminas || []).length;
+    var marks = extractMarks(entry);
+    if (count !== item.laminas.length || marks.length !== count || !isProposalDone(piece, entry)) return false;
+    return action === 'decidir' || action === 'decidir|' + read.fecha + '|' + marks.join(',');
+  }
   function reconcileItem(item) {
     if (!item || state.pending || !authState.token || !authState.profileReady || !authState.canOpenMarketing) return;
     var key = item.id, action = blocked(key), link = awaitingLink(item);
-    var job = state.pending = { key:key, sent:true };
+    var job = state.pending = { key:key, sent:true, checking:item.kind === 'approve' };
     var epoch = state.fetchEpoch;
     function current() { return job === state.pending && epoch === state.fetchEpoch; }
-    showToast('Releyendo Sala…', false);
-    fetchSalaResource(item.kind === 'approve' ? 'dia' : 'expedientes').then(function (read) {
+    safeReRender();
+    showToast('Comprobando en Sala sin repetir el envío…', false);
+    return fetchSalaResource(item.kind === 'approve' ? 'dia' : 'expedientes', true).then(function (read) {
       if (!current()) return;
       if (item.kind === 'approve') {
-        var piece = Array.isArray(read.propuestas) && read.propuestas.find(function (p) { return p && p.id === item.id; });
-        var map = read.decisiones && read.decisiones.propuestas;
-        if (!piece || read.fecha !== todayIso() || read.fecha !== state.fechaSala || !map ||
-            !isProposalDone(piece, map[item.id])) throw new Error('sin_decision');
-        state.porAprobar = extractPendingProposals(read, state.mediaMap);
+        if (!checkDecision(read, item, action)) throw new Error('sin_decision');
+        var pending = extractPendingProposals(read, state.mediaMap);
+        lecturaDia(read);
+        if (!sala.dia.titulos[key]) sala.dia.titulos[key] = textoSala(item.titulo || key);
+        estadoDeFuente('dia', true);
+        state.usingBackup = false;
+        state.porAprobar = pending;
       } else {
         if (link) {
           if (!publicationConfirmed(read, item)) throw new Error('sin_recibo');
@@ -1468,6 +1497,7 @@
     }).catch(function () {
       if (!current()) return;
       state.pending = null;
+      safeReRender();
       showToast(link ? 'Enlace por conciliar. Falta el recibo de PUBLICADAS.' : 'Falta confirmar. El envío sigue reservado.', false);
     });
   }
@@ -1521,6 +1551,7 @@
         return showToast('Cambió el día en Hermosillo. Actualiza la Mesa. No se envió.', false);
       }
       var action = planBefore ? 'expediente|' + payload.expediente.cuando : payload.accion;
+      if (payload.accion === 'decidir') action = decisionHold(payload, key);
       if (!hold(key, action)) {
         state.pending = null;
         return showToast('No se pudo reservar la acción. No se envió.', false);
@@ -1569,6 +1600,10 @@
       }).catch(function () {
         if (!current()) return;
         state.pending = null;
+        if (payload.accion === 'decidir' && action !== 'decidir' && active &&
+            active.id === key && active.kind === 'approve' && blocked(key) === action) {
+          return reconcileItem(active);
+        }
         var link = payload.accion === 'produccion';
         if (link && state.inlinePublishName === payload.pieza) state.inlinePublishName = null;
         safeReRender();
@@ -2062,8 +2097,10 @@
 
         (notas ? '<p class="ep-sala-nota">'+esc(notas)+'</p>':'') +
         (fuera?seccion:
+        (state.pending && state.pending.checking ?
+          '<div role="status">Comprobando la decisión en Sala. No se repetirá el envío.</div>' : '') +
         (activeItem && (blocked(activeItem.id) || awaitingLink(activeItem)) && !state.pending ?
-          '<div role="alert">' + (awaitingLink(activeItem) ? 'Enlace por conciliar. Falta el recibo de PUBLICADAS. ' : 'Falta confirmar esta acción en Sala. ') +
+          '<div role="alert">' + (awaitingLink(activeItem) ? 'Enlace por conciliar. Falta el recibo de PUBLICADAS. ' : 'Sala aún no confirma la acción. Comprueba el registro sin volver a enviarla. ') +
           '<button class="ep-btn" id="epReconciled" type="button">Comprobar de nuevo en Sala</button></div>' : '') +
 
         '<div class="ep-workspace">' +

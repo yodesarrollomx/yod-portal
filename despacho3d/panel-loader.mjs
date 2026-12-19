@@ -14,7 +14,7 @@ export const PANEL_REGISTRY = Object.freeze({
   }),
   'voice-runtime': Object.freeze({
     module: './panels/voice-runtime.mjs?v=m1705',
-    styles: Object.freeze(['live-voice.css?v=m1705', 'agent-workspace.css?v=m1705', 'puesto-agente.css?v=m1705']),
+    styles: Object.freeze(['live-voice.css?v=m1705', 'agent-workspace.css?v=m1705', 'puesto-agente.css?v=m1705', 'manus-panel.css?v=1']),
     title: 'Voz y puesto del autón'
   }),
   ppp: Object.freeze({

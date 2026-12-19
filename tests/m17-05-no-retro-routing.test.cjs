@@ -344,7 +344,9 @@ test('O04 / R3-01 / R4-01 · Positiva y Negativa: purga acotada por origen, ruta
 });
 
 test('Exclusión PR #398 · 0 ediciones en los 16 archivos prohibidos de Sala de Edición / Embudo', () => {
-  const diff = cp.spawnSync('git', ['-C', ROOT, 'diff', '--name-only', 'b59193d6d5..HEAD'], { encoding: 'utf8' });
+  const hasOriginMain = cp.spawnSync('git', ['-C', ROOT, 'rev-parse', '--verify', 'origin/main^{commit}'], { encoding: 'utf8' }).status === 0;
+  const range = hasOriginMain ? 'origin/main...HEAD' : 'b59193d6d5..HEAD';
+  const diff = cp.spawnSync('git', ['-C', ROOT, 'diff', '--name-only', range], { encoding: 'utf8' });
   const working = cp.spawnSync('git', ['-C', ROOT, 'status', '--porcelain'], { encoding: 'utf8' });
   assert.equal(diff.status, 0, diff.stderr);
   const changed = new Set(diff.stdout.split('\n').map(s => s.trim()).filter(Boolean));

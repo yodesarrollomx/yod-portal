@@ -1,7 +1,7 @@
 (function(root){
   'use strict';
   // Escena estática del mismo portal: no recibe sesión, rutas ni datos del OS.
-  var FRAME_PATH='../despacho3d/index.html?v=20261217-sala-enlinea1';
+  var FRAME_PATH='../despacho3d/index.html?v=20261218-sala-acuse2';
 
   function stripOfficeParam(query){
     if(!query)return '';
@@ -159,7 +159,6 @@
       return {removedCaches:removedCaches,removedEntries:removedEntries,unregisteredWorkers:unregisteredWorkers};
     });
   }
-
   function create(options){
     var win=options.window,doc=options.document,host=doc.getElementById('seccionDespacho'),
         canvas=doc.getElementById('despachoCanvas'),status=doc.getElementById('despachoEstado'),

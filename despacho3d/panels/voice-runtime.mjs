@@ -2,6 +2,7 @@
 // Descarga únicamente bajo demanda; comparte el frameTransport único de office-state,
 // propaga cierres internos del diálogo al controlador de Voz y sincroniza recuperación O08 en avatar-card.mjs.
 import { mountLiveVoice } from '../live-voice-core.mjs?v=m1705';
+import { mountManus } from '../manus-panel.mjs?v=2';
 
 function createAvatarCardFactory() {
   let loadedMod = null;
@@ -164,6 +165,7 @@ export function mountVoiceRuntime({ win = window, state = null, bindOpenButton =
   const avatarCardFactory = createAvatarCardFactory();
   const runtime = mountLiveVoice({
     mountAvatarCard: avatarCardFactory,
+    mountManus,
     transport: sharedTransport,
     bindOpenButton,
     registerGlobal,

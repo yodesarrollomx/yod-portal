@@ -1,6 +1,6 @@
 # Procesos y decisiones
 
-> Generado desde modelo.json. No editar a mano. Revisión 2026-12-19.m17-05.1 · 2026-12-19.
+> Generado desde modelo.json. No editar a mano. Revisión 2026-12-19.m17-07.1 · 2026-12-19.
 
 ## PROC-VENTA-PPP · Captación y venta de Plan de Potencial
 

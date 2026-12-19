@@ -1,7 +1,7 @@
 {
-  "model_revision": "2026-12-19.m17-05.1",
+  "model_revision": "2026-12-19.m17-07.1",
   "proposal_id": "CHG-M17-05-OFICINA-3D-LIGERA-20261219",
-  "summary": "Ola 4 (M17-05): Retiro definitivo de Oficina Retro (despacho-retro/ y RETRO_FRAME_PATH), normalización sin bucles de ?office=retro, destino canónico SYS-DESPACHO en os/#/despacho, purga defensiva de cachés Retro, y descomposición modular real del monolito despacho3d/agents.js (640 KB) en 6 módulos núcleo + 13 paneles diferidos con singletons, aislamiento de errores, dispose determinista y >75% reducción de JS inicial. Cero ediciones a archivos prohibidos de PR #398.",
+  "summary": "M17 Olas 1–4 + cierre H-01 integrados con origin/main (PRs #399–#402): retiro definitivo de Oficina Retro (despacho-retro/ y RETRO_FRAME_PATH), normalización sin bucles de ?office=retro, destino canónico SYS-DESPACHO en os/#/despacho, purga defensiva de cachés Retro, descomposición modular de despacho3d/agents.js en 6 módulos núcleo + paneles diferidos, separación criptográfica de canales fast-session ('voice' vs 'human_ui' en puente, transporte, pool, Voz, UI Humana y Manus) y preservación íntegra de Sala/Embudo y Manus UI con 0 cambios sobre los 16 archivos de PR #398.",
   "components": [
     "EXT-DRIVE",
     "GAS-PORTERO",
@@ -20,12 +20,10 @@
     "SYS-YOD-OS"
   ],
   "tests": [
-    "node verify-os.cjs && node verify-portal.cjs && node verify-accesos.cjs",
+    "node verify-os.cjs && node verify-portal.cjs && node verify-accesos.cjs && node verify-obra-app.cjs",
     "node scripts/versiones.cjs --check && node scripts/arquitectura.cjs --check",
-    "node scripts/verificar-impacto.cjs --repo yodesarrollomx/yod-portal --base b59193d6d5 --head HEAD",
-    "nice -n 19 ionice -c3 node --test --test-concurrency=1 tests/m17-05-no-retro-routing.test.cjs tests/m17-05-modular-office.test.cjs",
-    "nice -n 19 ionice -c3 node --test --test-concurrency=1 e2e-m17-05-oficina-3d-ligera.test.mjs",
-    "Regresión E2E cross-repo e2e-m17-03-voz-topes.test.mjs (18/18) + e2e-m17-04-cache-rpc-cuotas.test.mjs (10/10)"
+    "node scripts/verificar-impacto.cjs --repo yodesarrollomx/yod-portal --base 883741922e --head HEAD",
+    "nice -n 19 ionice -c3 node --test --test-concurrency=1 tests/m17-01-candado-voz-ppp.test.cjs tests/m17-03-conversation-pagination-cases.test.cjs tests/m17-05-no-retro-routing.test.cjs tests/m17-05-modular-office.test.cjs tests/m17-06-channel-separation.test.cjs tests/despacho-office-preparation.test.cjs tests/despacho-conversation.test.cjs tests/despacho-transport.test.cjs tests/despacho-fast-lane.test.cjs tests/despacho-section.test.cjs tests/despacho-puesto2.test.cjs tests/manus-client.test.cjs tests/manus-panel.test.cjs tests/embudo-pila.test.cjs tests/embudo-estado.test.cjs tests/embudo-sala.test.cjs"
   ],
-  "rollback": "Revertir el commit de M17-05 en la rama work/m17-05-oficina-3d-ligera; no hay migraciones de datos, ni cambios en Drive, Sheets, Metas ni PR #398."
+  "rollback": "Revertir el PR de integración M17 en yodesarrollomx/yod-portal; se conservan intactos los datos de Sala/Embudo, Drive, Sheets, Metas y el historial previo en origin/main."
 }

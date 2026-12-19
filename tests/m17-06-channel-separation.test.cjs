@@ -555,6 +555,26 @@ test('H-01 · Cableado real en despacho3d/: Voz (office-preparation/live-voice-c
   const liveVoiceCore = fs.readFileSync(path.join(ROOT, 'despacho3d/live-voice-core.mjs'), 'utf8');
   assert.match(liveVoiceCore, /forgetCredential:\s*id\s*=>\s*officeFastSessions\.forget\(id,\s*'voice'\)/);
   assert.match(liveVoiceCore, /officeFastSessions\.ensure\(value\.case_id,\s*p\s*=>\s*transport\.mintFastSession\(p\),\s*\{priority:\s*true,\s*channel:\s*'voice'\}\)/);
+  assert.match(liveVoiceCore, /mountManus\?\.\(\{[^}]*mint:\s*p\s*=>\s*transport\.mintFastSession\(\{\.\.\.p,\s*channel:\s*'human_ui'\}\)/);
+
+  const manusClientSrc = fs.readFileSync(path.join(ROOT, 'despacho3d/manus-client.mjs'), 'utf8');
+  assert.match(manusClientSrc, /mint\(\{case_id:\s*caseId,\s*channel:\s*'human_ui'\}\)/);
+  assert.match(manusClientSrc, /validateFastSession\(raw,\s*caseId,\s*now\(\),\s*'human_ui'\)/);
+
+  // Runtime check: createManusClient requests channel:'human_ui' and rejects real 'voice' credentials
+  const {createManusClient} = await import('../despacho3d/manus-client.mjs');
+  const manusPayloads = [];
+  const manusVoiceClient = createManusClient({
+    now: () => clock,
+    mint: async p => {
+      manusPayloads.push(p);
+      const voiceToken = makeRealToken({v: 1, case_id: p.case_id, channel: 'voice', scopes: ['voice'], human_approve: false, director_reserve: false});
+      return {ok: true, case_id: p.case_id, channel: 'voice', token: voiceToken, endpoint: 'https://yod-cloud-room.onrender.com', expires_at: clock + 600000};
+    },
+    fetchImpl: async () => { throw Error('should_not_fetch_with_voice_token'); }
+  });
+  await assert.rejects(manusVoiceClient.request('case-manus-h01', {action: 'status'}), {code: 'unavailable'});
+  assert.deepEqual(manusPayloads, [{case_id: 'case-manus-h01', channel: 'human_ui'}]);
 
   const officePrep = fs.readFileSync(path.join(ROOT, 'despacho3d/office-preparation.mjs'), 'utf8');
   assert.match(officePrep, /sessions\.ensure\(c\.case_id,\s*mint,\s*\{priority:\s*selectedOnly,\s*channel:\s*'voice'\}\)/);

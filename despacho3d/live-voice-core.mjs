@@ -14,7 +14,7 @@ import {createVoiceActionExecutor,coalesceGoalReads} from './voice-actions.mjs?v
 import {groupTranscriptFragments} from './live-transcript.mjs?v=m1705';
 
 // The presentation supplies its portrait renderer; voice and business protocols stay shared.
-export function mountLiveVoice({mountAvatarCard, transport: injectedTransport = null, bindOpenButton = true, registerGlobal = true, onDialogClose = null} = {}) {
+export function mountLiveVoice({mountAvatarCard, mountManus, transport: injectedTransport = null, bindOpenButton = true, registerGlobal = true, onDialogClose = null} = {}) {
 const open = document.getElementById('voice-open');
 if (open) {
   const ac = new AbortController();
@@ -71,6 +71,11 @@ if (open) {
   const node = id => dialog.querySelector('#' + id);
   const portraitHost=document.createElement('div');portraitHost.className='station-profile-portrait';sidebar.insertBefore(portraitHost,node('voice-title'));const portrait=mountAvatarCard({container:portraitHost,compact:true});
   const fragments = []; let selection = null, discussionDraftCase = null, generation = 0, dismissing = false, transcriptCase = null, freshTranscript = false, previousFocus = null, voiceCaseId = null, accessPaused = false;
+  const manus=mountManus?.({sidebar,anchor:voiceCard,mint:p=>transport.mintFastSession({...p,channel:'human_ui'}),
+    selection:()=>dialog.open&&!compactVoice&&!accessPaused&&selection&&!pilot(selection)?selection:null,
+    current:()=>window.YodResidentAgents?.getSelection?.(),resident:()=>window.YodResidentAgents,
+    reopen:id=>dialog.open&&!compactVoice&&!dismissing&&!selection&&accessPaused&&!active(voice.snapshot())&&
+      openForCase(id,workspace.getTab(),{startVoice:false})});
   let interaction=null,voiceInteractionEpoch=window.crypto.randomUUID();
   const classicInteractions=document.createElement('section');classicInteractions.className='station-interactions';classicInteractions.setAttribute('aria-label','Acciones en esta pantalla');classicInteractions.hidden=true;chatPanel.append(classicInteractions);
   const agentName=()=>selection?stationIdentity(selection).name:'Autón';
@@ -85,7 +90,7 @@ if (open) {
     }catch{}
   }
   function visibility(value){
-    setParentTeamHidden(value);
+    manus?.sync(value);setParentTeamHidden(value);
     window.dispatchEvent(new CustomEvent('yod-agents-visibility',{detail:value}));
   }
   const setText = (id,text) => {if(node(id).textContent!==text)node(id).textContent=text;};
@@ -320,7 +325,7 @@ if (open) {
       if(!compactVoice){workspace.open(fresh,tab);if(pilot(fresh)&&tab!=='ppp')puesto?.showView(tab);void portrait.open(fresh);}else workspace.setActive(false);
       if(!fresh.goals?.ready)node('voice-work').textContent='El seguimiento de objetivos aún no está conectado para este proyecto.';
       if(dialog.querySelector('.station-chat').open&&!chat.selection)void chat.open(AUTONES_MULTIPLES?selection.case_id:null);
-      setText('voice-title',agentName());
+      setText('voice-title',agentName());manus?.sync();
       renderVoiceState(voice.snapshot());
       node('voice-start').disabled = !fresh.can_enqueue||voice.stateForCase(fresh.case_id).creation_uncertain;
       if(!voice.stateForCase(fresh.case_id).creation_uncertain)node('voice-status').textContent = fresh.can_enqueue ?
@@ -406,6 +411,7 @@ if (open) {
     if(selection?.goals?.ready&&!goalReader.busy)void goalReader.read();
   }, sig);
   node('station-reconnect').addEventListener('click',async()=>{
+    manus?.cancelReturn();
     node('station-reconnect').disabled=true;
     try{
       const resident=window.YodResidentAgents;await resident?.refresh?.();
@@ -426,12 +432,12 @@ if (open) {
   function bindResident() {
     const resident=window.YodResidentAgents;
     if(!resident||resident===boundResident)return;
-    unbind?.();boundResident=resident;
+    manus?.cancelReturn();unbind?.();boundResident=resident;
     unbind=resident.subscribe(state=>{
       const s=resident.getSelection();
       const access=residentAccessDecision(state,selection);
       if(access==='recovering'){
-        accessPaused=true;workspace.setActive(false);renderChat(chat);
+        accessPaused=true;manus?.sync();workspace.setActive(false);renderChat(chat);
         setText('station-access','Recuperando acceso al proyecto. El puesto permanece abierto; las operaciones nuevas están en pausa.');
         node('station-access').hidden=false;node('voice-start').disabled=true;renderVoiceState(voice.snapshot());
         return;
@@ -450,7 +456,7 @@ if (open) {
         node('station-access').hidden=false;node('station-reconnect').hidden=false;
         void voice.stop();
       }
-      void prepareEntry();
+      manus?.sync();void prepareEntry();
     });
   }
   let disposed=false;
@@ -461,6 +467,7 @@ if (open) {
     ac.abort();
     if(chatTimer!==null){clearInterval(chatTimer);chatTimer=null;}
     if(preparationTimer!==null){clearInterval(preparationTimer);preparationTimer=null;}
+    manus?.dispose?.();
     entrance.clear();
     unbind?.();unbind=null;boundResident=null;
     stopWatching?.();stopWatching=null;

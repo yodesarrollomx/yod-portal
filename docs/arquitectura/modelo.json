@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "revision": "2026-12-19.m17-05.1",
+  "revision": "2026-12-19.m17-07.1",
   "checked_at": "2026-12-19",
   "priorities": [
     "vender_mas",
@@ -17347,6 +17347,155 @@
       ]
     },
     {
+      "id": "CHG-DESPACHO-MANUS-20261217",
+      "components": [
+        "SYS-YOD-OS",
+        "SYS-DESPACHO",
+        "SYS-DESPACHO-3D",
+        "GAS-PORTERO",
+        "SVC-AUTON-CLOUD",
+        "STORE-AUTON-ESTADO",
+        "SYS-SALA",
+        "SYS-INVERSION",
+        "SYS-AMALAYA",
+        "SYS-EMD"
+      ],
+      "proposal": "Desde el puesto clásico habilitado, mostrar encargos públicos de lectura en una computadora remota. Un formulario propio confirma el gasto antes de iniciar. La vista presenta actividad, créditos, respuesta, detención y acceso al visor privado de Manus. No modifica el flujo de voz, la matriz de permisos ni los demás tableros.",
+      "status": "propuesto",
+      "approval": "Dirección solicitó continuar el piloto privado con visibilidad del consumo por tarea.",
+      "tests": [
+        "node scripts/arquitectura.cjs --check",
+        "node scripts/verificar-impacto.cjs --repo yodesarrollomx/yod-portal",
+        "node scripts/versiones.cjs --check",
+        "node --test tests/*.cjs",
+        "node verify-os.cjs",
+        "node verify-portal.cjs",
+        "node verify-accesos.cjs",
+        "node verify-obra-app.cjs",
+        "Pruebas sintéticas de sesión, aislamiento, confirmación, estados inciertos y control del gasto."
+      ],
+      "deployment": "PR del portal y verificación independiente del servicio privado antes de habilitar la integración. Una respuesta incompleta de una escritura requiere conciliación.",
+      "invariants": [
+        "POST /fast/manus con autorización efímera del caso. El servidor comprueba el propietario antes de procesar cada solicitud.",
+        "Enviar sólo texto escrito para lectura pública. Sin adjuntos, credenciales del proveedor, historiales ni sesiones locales.",
+        "Cancelar consultas y purgar la vista al cerrar el puesto o perder autoridad. Sólo consultar actividad mientras esté visible."
+      ],
+      "rollback": "Revertir el PR del portal para retirar la interfaz. No reenviar encargos en curso ni alterar los registros de tareas de la nube."
+    },
+    {
+      "id": "CHG-DESPACHO-MANUS-RETORNO-20261217",
+      "components": [
+        "SYS-YOD-OS",
+        "SYS-DESPACHO",
+        "SYS-DESPACHO-3D",
+        "GAS-PORTERO",
+        "SVC-AUTON-CLOUD",
+        "STORE-AUTON-ESTADO",
+        "SYS-SALA",
+        "SYS-INVERSION",
+        "SYS-AMALAYA",
+        "SYS-EMD"
+      ],
+      "proposal": "Recuperar la vista de lectura de Manus al volver del visor privado después de una caducidad en segundo plano. Solo en el mismo puesto, con autorización nueva del catálogo y del residente de la misma sesión. Se conserva la limpieza de datos al caducar.",
+      "status": "propuesto",
+      "approval": "Dirección pidió corregir los errores encontrados al probar la integración por API.",
+      "tests": [
+        "node scripts/arquitectura.cjs --check",
+        "node scripts/verificar-impacto.cjs --repo yodesarrollomx/yod-portal",
+        "node scripts/versiones.cjs --check",
+        "node --test tests/*.cjs",
+        "node verify-os.cjs",
+        "node verify-portal.cjs",
+        "node verify-accesos.cjs",
+        "node verify-obra-app.cjs",
+        "Pruebas sintéticas de regreso, caducidad, purga, cambio de caso, revocación y ausencia de escrituras."
+      ],
+      "deployment": "PR del portal y validación del retorno desde el visor privado con una sesión autorizada.",
+      "invariants": [
+        "El OS retira el iframe al cambiar de sesión. El retorno pertenece solo a la instancia viva de esa ficha.",
+        "Sin ampliar vigencias ni guardar credenciales o contenido. Comprobar de nuevo el catálogo y el puesto antes de abrir la vista.",
+        "Al volver solo se consulta estado. No restaurar borradores, confirmaciones ni voz."
+      ],
+      "rollback": "Revertir este PR para volver a la reconexión manual. Se conservan permisos, duración de la autorización y registros de la nube."
+    },
+    {
+      "id": "CHG-SALA-ACUSE-20261218",
+      "components": [
+        "SYS-YOD-OS",
+        "SYS-SALA",
+        "SYS-MARKETING",
+        "GAS-SALA",
+        "SYS-MERCADO",
+        "SYS-OBRA",
+        "SYS-OBRA-CLIENTE",
+        "SYS-TRACK",
+        "SYS-CONTROL",
+        "GAS-PORTERO",
+        "SYS-DESPACHO",
+        "GAS-CATALOGO",
+        "SYS-POTENCIALES"
+      ],
+      "proposal": "Recuperar una decisión editorial si se pierde el acuse. Consultar el día sin caché y actualizar juntos el Libro y la mesa si coinciden fecha, pieza y marcas.",
+      "status": "propuesto",
+      "approval": "Dirección solicitó reparar el bloqueo al aprobar en la Sala.",
+      "tests": [
+        "node scripts/arquitectura.cjs --check",
+        "node scripts/verificar-impacto.cjs --repo yodesarrollomx/yod-portal",
+        "node scripts/versiones.cjs --check",
+        "node --test tests/*.cjs",
+        "node verify-os.cjs",
+        "node verify-portal.cjs",
+        "node verify-accesos.cjs",
+        "node verify-obra-app.cjs",
+        "Sala simulada con acuse perdido, lectura fresca, marcas parciales, rechazo, otra fecha y sesión cancelada. Una sola escritura."
+      ],
+      "deployment": "PR del portal. Validar el Embudo en Pages sin generar decisiones de prueba.",
+      "invariants": [
+        "Una sola escritura. La comprobación solo lee con la sesión vigente.",
+        "No confundir decisiones editoriales con entregas de producción ni publicaciones."
+      ],
+      "rollback": "Revertir el PR del portal y su versión. Los datos de Sala se conservan."
+    },
+    {
+      "id": "CHG-SALA-ACUSE-RELEVO-20261218",
+      "components": [
+        "SYS-YOD-OS",
+        "SYS-SALA",
+        "SYS-MARKETING",
+        "GAS-SALA",
+        "SYS-MERCADO",
+        "SYS-OBRA",
+        "SYS-OBRA-CLIENTE",
+        "SYS-TRACK",
+        "SYS-CONTROL",
+        "GAS-PORTERO",
+        "SYS-DESPACHO",
+        "GAS-CATALOGO",
+        "SYS-POTENCIALES"
+      ],
+      "proposal": "Comprobar en el Libro la decisión del día aunque Sala ya haya sacado del relevo un carrusel de otra fecha. Exigir coincidencia de identificador y marcas completas.",
+      "status": "propuesto",
+      "approval": "Dirección solicitó reparar el bloqueo al aprobar en la Sala.",
+      "tests": [
+        "node scripts/arquitectura.cjs --check",
+        "node scripts/verificar-impacto.cjs --repo yodesarrollomx/yod-portal",
+        "node scripts/versiones.cjs --check",
+        "node --test tests/*.cjs",
+        "node verify-os.cjs",
+        "node verify-portal.cjs",
+        "node verify-accesos.cjs",
+        "node verify-obra-app.cjs",
+        "Sala simulada con acuse perdido, lectura fresca, marcas parciales, rechazo, otra fecha y sesión cancelada. Una sola escritura.",
+        "Relevo cerrado con tarjeta ausente. Probar coincidencia exacta, marcas incompletas, heredadas, sobrantes y sin registro."
+      ],
+      "deployment": "PR del portal. Validar el Embudo en Pages sin generar decisiones de prueba.",
+      "invariants": [
+        "La ausencia de una tarjeta nunca basta para confirmar. Sin reenvíos ni cambios en el servidor.",
+        "Una decisión heredada o de otra fecha no acredita la nueva aprobación."
+      ],
+      "rollback": "Revertir el PR del portal y su versión. Los datos de Sala se conservan."
+    },
+    {
       "id": "CHG-M17-05-OFICINA-3D-LIGERA-20261219",
       "components": [
         "EXT-DRIVE",
@@ -17365,22 +17514,22 @@
         "SYS-TRACK",
         "SYS-YOD-OS"
       ],
-      "proposal": "Ola 4 (M17-05): Retiro definitivo de Oficina Retro (despacho-retro/ y RETRO_FRAME_PATH), normalización idempotente sin bucles de ?office=retro, destino canónico SYS-DESPACHO en os/#/despacho con allowlist de transición, purga defensiva de cachés Retro, y descomposición modular real del monolito despacho3d/agents.js (640 KB) en 6 módulos núcleo (office-shell, office-state, panel-loader, scene-controller, voice-controller, agent-workspace) + 13 paneles diferidos bajo despacho3d/panels/ con aislamiento de errores, dispose determinista y >75% reducción de JS inicial sin tocar PR #398.",
-      "approval": "Aprobado conforme al Acta de Decisiones M17 (2026-12-17) y Pliego Preventivo R-09 Olas 2-4 (O01-O10).",
+      "proposal": "M17 Olas 1–4 + cierre H-01 (integración Portal): retiro definitivo de Oficina Retro (despacho-retro/ y RETRO_FRAME_PATH), normalización idempotente sin bucles de ?office=retro, destino canónico SYS-DESPACHO en os/#/despacho, purga defensiva de cachés Retro, descomposición modular de despacho3d/agents.js en 6 módulos núcleo + paneles diferidos, separación criptográfica de canales fast-session ('voice' vs 'human_ui' en puente, transporte, pool, Voz, UI Humana y Manus) y preservación íntegra de PRs #399–#402 de origin/main.",
+      "approval": "Aprobado por Dirección (PM17-01 y PM17-02, Acta M17 2026-12-17 y Dictamen R-09 R2).",
       "status": "verificado",
       "tests": [
-        "node verify-os.cjs && node verify-portal.cjs && node verify-accesos.cjs",
+        "node verify-os.cjs && node verify-portal.cjs && node verify-accesos.cjs && node verify-obra-app.cjs",
         "node scripts/versiones.cjs --check && node scripts/arquitectura.cjs --check",
-        "node --test --test-concurrency=1 tests/m17-05-no-retro-routing.test.cjs tests/m17-05-modular-office.test.cjs",
-        "node scripts/verificar-impacto.cjs --repo yodesarrollomx/yod-portal --base b59193d6d5 --head HEAD",
-        "Suite E2E cross-repo + Chrome headless real en 390x844, 440x956 y 1366x768"
+        "node scripts/verificar-impacto.cjs --repo yodesarrollomx/yod-portal --base 883741922e --head HEAD",
+        "nice -n 19 ionice -c3 node --test --test-concurrency=1 tests/m17-01-candado-voz-ppp.test.cjs tests/m17-03-conversation-pagination-cases.test.cjs tests/m17-05-no-retro-routing.test.cjs tests/m17-05-modular-office.test.cjs tests/m17-06-channel-separation.test.cjs tests/manus-client.test.cjs tests/manus-panel.test.cjs tests/embudo-pila.test.cjs tests/embudo-estado.test.cjs tests/embudo-sala.test.cjs"
       ],
-      "deployment": "Rama aislada work/m17-05-oficina-3d-ligera sobre base Ola 3 fe1ef35; sin push ni merge automático; 0 archivos prohibidos de PR #398 modificados.",
+      "deployment": "Rama de integración m17/publicacion-portal reconciliada con origin/main (883741922e); sin push automático; 0 cambios sobre los 16 archivos de PR #398.",
       "invariants": [
         "O01-O04: Cero archivos, imports, botones o rutas de despacho-retro; ?office=retro normaliza a Oficina 3D única con replaceState idempotente sin bucles; cachés Retro purgadas defensivamente.",
-        "O05-O08: Solo los 6 módulos núcleo cargan al arranque; 0 descargas duplicadas por ?v=; singletons estrictos de escena 3D, Voz y FrameTransport; estado y borradores preservados 100% en 100 ciclos de pestañas; fallo de chunk diferido aislado con Reintentar.",
-        "O09-O10: dispose() determinista libera 100% geometrías, materiales, texturas, listeners, timers y renderer; reducción JS inicial >75% (raw y gzip); p95 cambio de pestaña <200 ms; 0 px overflow horizontal en 390x844, 440x956 y 1366x768.",
-        "Contratos congelados Olas 1-3 (INT-05 21/21 campos, WebAuthn L2, context_version, request_id único, fin RPC inverso) y exclusión total PR #398 preservados."
+        "O05-O08: Solo los 6 módulos núcleo cargan al arranque; 0 descargas duplicadas por ?v=; singletons estrictos de escena 3D, Voz y FrameTransport; estado y borradores preservados 100% en 100 ciclos de pestañas; fallo de chunk diferido aislado con Reintentar; panel Manus integrado sin cargar en el arranque.",
+        "O09-O10: dispose() determinista libera 100% geometrías, materiales, texturas, listeners, timers y renderer; reducción JS inicial >75% (raw y gzip); p95 cambio de pestaña <200 ms.",
+        "H-01: Credenciales fast-session estrictamente separadas entre 'voice' y 'human_ui' en ambos órdenes, solicitudes simultáneas (carriles fast_voice y fast_human) y renovaciones; Voz sin aprobación humana ni reserva de Dirección; Manus usa 'human_ui'.",
+        "Contratos congelados Olas 1-3 (INT-05, WebAuthn L2, context_version, request_id único, fin RPC inverso) y PRs #399-#402 preservados al 100%."
       ]
     }
   ],
@@ -23087,6 +23236,24 @@
     },
     {
       "repo": "yodesarrollomx/yod-portal",
+      "prefix": "tests/manus-client.test.cjs",
+      "components": [
+        "SYS-YOD-OS",
+        "SYS-DESPACHO",
+        "SYS-DESPACHO-3D"
+      ]
+    },
+    {
+      "repo": "yodesarrollomx/yod-portal",
+      "prefix": "tests/manus-panel.test.cjs",
+      "components": [
+        "SYS-YOD-OS",
+        "SYS-DESPACHO",
+        "SYS-DESPACHO-3D"
+      ]
+    },
+    {
+      "repo": "yodesarrollomx/yod-portal",
       "prefix": "despacho3d/panels/",
       "components": [
         "SYS-YOD-OS",
@@ -23178,6 +23345,15 @@
     {
       "repo": "yodesarrollomx/yod-portal",
       "prefix": "tests/m17-05-modular-office.test.cjs",
+      "components": [
+        "SYS-YOD-OS",
+        "SYS-DESPACHO",
+        "SYS-DESPACHO-3D"
+      ]
+    },
+    {
+      "repo": "yodesarrollomx/yod-portal",
+      "prefix": "tests/m17-06-channel-separation.test.cjs",
       "components": [
         "SYS-YOD-OS",
         "SYS-DESPACHO",

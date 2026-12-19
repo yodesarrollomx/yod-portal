@@ -141,15 +141,17 @@ function visibilityRuntime(win,extra={}){
   assert.ok(start>=0,name+' exists');const end=source.indexOf('\n  }\n',start);assert.ok(end>start);
   return source.slice(start,end+5);
  }).join('\n');
- return new vm.Script(functions+'\n({visibility,dismiss})').runInNewContext({window:win,CustomEvent:win.CustomEvent,parentTeam:null,...extra});
+ return new vm.Script(functions+'\n({visibility,dismiss})').runInNewContext({window:win,CustomEvent:win.CustomEvent,parentTeam:null,manus:null,...extra});
 }
 
 test('full stations hide the parent Equipo launcher and restore its prior state after compacting',()=>{
  const {win}=createDOM(),parent=createDOM(),pill=parent.doc.createElement('div');pill.id='despachoEquipo';parent.doc.body.append(pill);
  win.location.origin='https://example.test';win.parent={location:{origin:win.location.origin},document:parent.doc};
- const runtime=visibilityRuntime(win);
+ let updates=0;
+ const runtime=visibilityRuntime(win,{manus:{sync:()=>updates++}});
  runtime.visibility(true);assert.equal(pill.hidden,true,'the parent launcher cannot intercept the station back button');
  runtime.visibility(true);runtime.visibility(false);assert.equal(pill.hidden,false,'repeated presentation does not replace the original state');
+ assert.equal(updates,3,'the optional private panel rechecks its station on each transition');
  pill.hidden=true;runtime.visibility(true);runtime.visibility(false);assert.equal(pill.hidden,true,'a launcher hidden by its owner stays hidden');
 });
 
@@ -184,6 +186,7 @@ test('freshly resolved pilot access also suppresses automatic voice before openi
  const node=id=>{if(!fields.has(id))fields.set(id,{hidden:false,disabled:false,textContent:''});return fields.get(id);};
  const environment={interaction:null,selection:null,pilot:value=>value?.case_id===selected.case_id,voice:{snapshot:()=>({phase:'idle'}),stateForCase:()=>({creation_uncertain:false})},active:()=>false,voiceCaseId:null,dialog,window:{YodResidentAgents:{getSelection:()=>++reads===1?null:selected}},document:{activeElement:null},previousFocus:null,accessPaused:false,node,generation:0,transcriptCase:selected.case_id,compactVoice:true,puesto:{setSelection:()=>selectedUI++},workspace:{open:()=>workspaceOpens++},portrait:{open(){}},setText(){},agentName:()=>selected.avatar.name,renderVoiceState(){},requestBegin:()=>requests++};
  environment.present=value=>{modes.push(value);environment.compactVoice=value;dialog.open=true;};
+ environment.manus=null;
  const open=bootFunction('openForCase',environment);
  assert.equal(await open(undefined,'ppp',{startVoice:true,encounter:true,compactOnly:true}),true);
  assert.equal(requests,0);assert.equal(workspaceOpens,1);assert.equal(selectedUI,1);assert.deepEqual(modes,[true,false],'fresh validation replaces compact encounter with the full pilot station');
