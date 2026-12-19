@@ -209,11 +209,11 @@ if (open) {
       }
       if(!stationMessageContext(own,id))return false;
       const sentText=inVoice?text:chat.pending?.message||text;
-      const turnOpts=inVoice?null:modelSelector.getTurnOptions();
-      const sent=await(inVoice?voice.sendText(text):chat.send(text,turnOpts));
+      const turnOpts=inVoice||typeof modelSelector==='undefined'?null:modelSelector.getTurnOptions();
+      const sent=await(inVoice?voice.sendText(text):(turnOpts?chat.send(text,turnOpts):chat.send(text)));
       if(sent&&stationMessageContext(own,id)){
         if(inVoice)typedTurns.push({caseId:id,text});
-        else{modelSelector.consumeTurnOverride();void modelSelector.refresh(id);}
+        else if(typeof modelSelector!=='undefined'){modelSelector.consumeTurnOverride();void modelSelector.refresh(id);}
         if(node('station-message').value===sentText)node('station-message').value='';renderChat(chat);
       }
       return !!sent;
