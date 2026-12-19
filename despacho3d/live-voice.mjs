@@ -1224,11 +1224,44 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
           const failMsg = !captureRunningNow
             ? 'No se pudo confirmar la captura de audio del micrófono. Puedes volver a intentar.'
             : 'No se pudo abrir el canal de retorno de audio de Gemini Live. Puedes volver a intentar.';
-          const failEpoch = epoch;
-          await stop(failMsg);
-          if (!leaving && epoch === failEpoch + 1) {
-            forgetCloseReceipt();
-            publish({phase: 'error', notice: failMsg});
+          // R09-R5-01: Release local microphone & AudioContext immediately within the joint startup budget,
+          // decoupled from slow or stalled remote /voice/close delivery, while firing exactly ONE tracked remote close.
+          const closeId = id, closeCred = current, closeCaseId = activeCaseId;
+          controller?.abort(); controller = null;
+          epoch++;
+          const failedEpoch = epoch;
+          release();
+          credential = null; sessionId = null; contextReady = false; started = false; transportType = 'webrtc';
+          closing = null; retryingContext = false;
+          forgetCloseReceipt();
+          publish({
+            phase: 'error', muted: false, playback_blocked: false, output_paused: false, interruption_pending: false,
+            context_retry_pending: false, context_complete: false, context_version: 0, context_fragments_total: 0,
+            context_fragments_acked: 0, tools_ready: false, tools_enabled: false, documents_ready: false, tasks_ready: false,
+            screen_share_active: false, screen_share_frames_sent: 0, screen_share_error: null,
+            credential_pending: false, session_ending: false, notice: failMsg
+          });
+          if (closeId && closeCred) {
+            const closeCtrl = new AbortController();
+            const closeTimer = setTimeout(() => closeCtrl.abort(), closeTimeout);
+            closeTimer.unref?.();
+            void post('/voice/close', {session_id: closeId}, closeCred, closeCtrl.signal).then(res => {
+              if (epoch !== failedEpoch || leaving || closing || state.phase !== 'error') return;
+              if (res && typeof res.fragments === 'number') report(res);
+              publish({finalized: res?.finalized === true});
+              if (res?.pending && Number.isFinite(closeCred.expires_at)) {
+                closeReceipt = {id: closeId, credential: closeCred, caseId: closeCaseId, epoch: failedEpoch, busy: false, until: Math.min(closeCred.expires_at, now() + 300000)};
+                receiptTimer = schedule(() => {void refreshCloseReceipt();}, 10000);
+              }
+            }).catch(() => {
+              if (epoch !== failedEpoch || leaving || closing || state.phase !== 'error') return;
+              if (Number.isFinite(closeCred.expires_at)) {
+                closeReceipt = {id: closeId, credential: closeCred, caseId: closeCaseId, epoch: failedEpoch, busy: false, until: Math.min(closeCred.expires_at, now() + 300000)};
+                receiptTimer = schedule(() => {void refreshCloseReceipt();}, 10000);
+              }
+            }).finally(() => {
+              clearTimeout(closeTimer);
+            });
           }
           return false;
         }

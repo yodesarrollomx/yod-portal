@@ -1369,3 +1369,173 @@ test('7. R09-R4-01-A/B/C/D: reintento exacto 1:1, re-suspensión pre/mid-call, a
     await voice.stop();
   }
 });
+
+// ============================================================================
+// 8. R09-R5-01: Arranque fallido con cierre remoto demorado (800 ms, 3,000 ms y
+//    pendiente ignorando AbortSignal) libera micrófono y AudioContext dentro del plazo,
+//    envía exactamente 1 cierre remoto y una respuesta tardía no altera sesiones posteriores
+// ============================================================================
+test('8. R09-R5-01: arranque fallido con /voice/close lento (800ms, 3000ms o colgado) libera captura en plazo y no altera sesión posterior', async () => {
+  for (const closeMode of ['delay_800', 'delay_3000', 'hang_ignore_abort']) {
+    let ctxInst = null;
+    const closeCalls = [];
+    const phases = [];
+    let releaseSlowClose = null;
+
+    class SlowClosePendingCtx {
+      constructor() { this.sampleRate = 16000; this.state = 'suspended'; this.destination = {}; this.closes = 0; ctxInst = this; }
+      createMediaStreamSource() { return {connect() {}, disconnect() {}}; }
+      createScriptProcessor() { return {onaudioprocess: null, connect() {}, disconnect() {}}; }
+      resume() { return new Promise(() => {}); }
+      async close() { this.closes++; this.state = 'closed'; }
+    }
+    const audioTrack = {kind: 'audio', enabled: true, stops: 0, stop() { this.stops++; }};
+    const voice = createLiveVoice({
+      audio: {srcObject: null, muted: false, pause() {}, play: async () => {}},
+      AudioCtx: SlowClosePendingCtx,
+      captureReadyTimeout: 80,
+      closeTimeout: 20000,
+      media: {getUserMedia: async () => ({getTracks: () => [audioTrack], getAudioTracks: () => [audioTrack]})},
+      onChange: s => phases.push(s.phase),
+      getVoiceModelSelection: () => ({voice_live: 'google:gemini-live-1', screen_frames_supported: true}),
+      schedule: () => 1,
+      cancel: () => {},
+      mint: async ({case_id}) => ({ok: true, case_id, token: '9'.repeat(30) + '.' + '9'.repeat(64), endpoint: 'https://synthetic-engine.onrender.com', expires_at: Date.now() + 600_000}),
+      fetchImpl: async (url, options) => {
+        if (url.includes('/voice/gemini-stream')) return new Promise(() => {});
+        if (url.endsWith('/voice/session')) {
+          return {
+            ok: true, status: 200,
+            json: async () => ({
+              ok: true, mode: 'basic', session: {id: 'gemini-live:r5-slow-' + closeMode},
+              transport: {type: 'websocket', protocol: 'gemini-live-v1beta', relay: true},
+              model: {canonical_id: 'google:gemini-live-1', provider: 'google', model: 'gemini-live-1'},
+              screen_share_supported: true
+            })
+          };
+        }
+        if (url.endsWith('/voice/close')) {
+          closeCalls.push(JSON.parse(options.body));
+          if (closeMode === 'hang_ignore_abort') return new Promise(() => {});
+          const ms = closeMode === 'delay_800' ? 800 : 3000;
+          await new Promise(resolve => {
+            const t = setTimeout(resolve, ms);
+            t.unref?.();
+            releaseSlowClose = () => { clearTimeout(t); resolve(); };
+          });
+          return {ok: true, status: 200, json: async () => ({ok: true, active: false, finalized: true, fragments: 0, blocks: 0, saved: 0, pending: 0, incomplete: false})};
+        }
+        return {ok: true, status: 200, json: async () => ({ok: true, active: true, started: true, context_ready: true, expires_at: Date.now() + 600_000, fragments: 0, blocks: 0, saved: 0, pending: 0})};
+      }
+    });
+
+    const t0 = Date.now();
+    const res = await Promise.race([
+      voice.start('caso-r5-' + closeMode),
+      new Promise(r => setTimeout(() => r('timeout'), 400))
+    ]);
+    const elapsed = Date.now() - t0;
+    assert.equal(res, false, `${closeMode}: start() debe resolver false dentro del plazo (${elapsed}ms)`);
+    assert.ok(elapsed < 350, `${closeMode}: start() no debe esperar al cierre remoto (${elapsed}ms)`);
+    assert.equal(phases.includes('listening'), false);
+    assert.equal(voice.snapshot().phase, 'error');
+    assert.equal(ctxInst.state, 'closed');
+    assert.equal(ctxInst.closes, 1);
+    assert.equal(audioTrack.stops, 1);
+    assert.equal(closeCalls.length, 1);
+    releaseSlowClose?.();
+  }
+
+  // Late /voice/close from failed attempt #1 MUST NOT affect subsequent session #2 or duplicate cleanup!
+  {
+    let attempt = 0;
+    let resolveLateClose = null;
+    const closeIds = [];
+    const tracks = [];
+    const ctxs = [];
+    class TwoAttemptCtx {
+      constructor() {
+        this.attempt = attempt;
+        this.sampleRate = 16000;
+        this.state = attempt === 1 ? 'suspended' : 'running';
+        this.destination = {};
+        this.closes = 0;
+        ctxs.push(this);
+      }
+      createMediaStreamSource() { return {connect() {}, disconnect() {}}; }
+      createScriptProcessor() { return {onaudioprocess: null, connect() {}, disconnect() {}}; }
+      resume() { return this.attempt === 1 ? new Promise(() => {}) : Promise.resolve(); }
+      async close() { this.closes++; this.state = 'closed'; }
+    }
+    const voice = createLiveVoice({
+      audio: {srcObject: null, muted: false, pause() {}, play: async () => {}},
+      AudioCtx: TwoAttemptCtx,
+      captureReadyTimeout: 60,
+      media: {
+        getUserMedia: async () => {
+          attempt++;
+          const tr = {kind: 'audio', enabled: true, stops: 0, stop() { this.stops++; }};
+          tracks.push(tr);
+          return {getTracks: () => [tr], getAudioTracks: () => [tr]};
+        }
+      },
+      getVoiceModelSelection: () => ({voice_live: 'google:gemini-live-1', screen_frames_supported: true}),
+      schedule: () => 1,
+      cancel: () => {},
+      mint: async ({case_id}) => ({ok: true, case_id, token: '8'.repeat(30) + '.' + '8'.repeat(64), endpoint: 'https://synthetic-engine.onrender.com', expires_at: Date.now() + 600_000}),
+      fetchImpl: async (url, options) => {
+        if (url.includes('/voice/gemini-stream')) {
+          if (attempt === 1) return new Promise(() => {});
+          return {ok: true, status: 200, body: new ReadableStream({start() {}})};
+        }
+        if (url.endsWith('/voice/session')) {
+          return {
+            ok: true, status: 200,
+            json: async () => ({
+              ok: true, mode: 'basic', session: {id: 'gemini-live:r5-seq-' + attempt},
+              transport: {type: 'websocket', protocol: 'gemini-live-v1beta', relay: true},
+              model: {canonical_id: 'google:gemini-live-1', provider: 'google', model: 'gemini-live-1'},
+              screen_share_supported: true
+            })
+          };
+        }
+        if (url.endsWith('/voice/close')) {
+          const body = JSON.parse(options.body);
+          closeIds.push(body.session_id);
+          if (body.session_id === 'gemini-live:r5-seq-1') {
+            await new Promise(r => { resolveLateClose = r; });
+          }
+          return {ok: true, status: 200, json: async () => ({ok: true, active: false, finalized: true, fragments: 0, blocks: 0, saved: 0, pending: 0, incomplete: false})};
+        }
+        return {ok: true, status: 200, json: async () => ({ok: true, active: true, started: true, context_ready: true, expires_at: Date.now() + 600_000, fragments: 0, blocks: 0, saved: 0, pending: 0})};
+      }
+    });
+
+    assert.equal(await voice.start('caso-seq'), false);
+    assert.equal(voice.snapshot().phase, 'error');
+    assert.equal(tracks[0].stops, 1);
+    assert.equal(ctxs[0].closes, 1);
+    assert.deepEqual(closeIds, ['gemini-live:r5-seq-1']);
+
+    // Start healthy session #2 BEFORE session #1's slow /voice/close resolves
+    assert.equal(await voice.start('caso-seq'), true);
+    assert.equal(voice.snapshot().phase, 'listening');
+    assert.equal(ctxs[1].state, 'running');
+
+    // Now deliver session #1's late /voice/close confirmation
+    resolveLateClose();
+    await new Promise(r => setTimeout(r, 30));
+
+    // Session #2 MUST remain untouched in 'listening' with 0 duplicate stops/closes!
+    assert.equal(voice.snapshot().phase, 'listening');
+    assert.equal(voice.snapshot().finalized, false);
+    assert.equal(ctxs[0].closes, 1);
+    assert.equal(tracks[0].stops, 1);
+    assert.equal(tracks[1].stops, 0);
+    assert.deepEqual(closeIds, ['gemini-live:r5-seq-1']);
+
+    await voice.stop();
+    assert.equal(tracks[1].stops, 1);
+    assert.deepEqual(closeIds, ['gemini-live:r5-seq-1', 'gemini-live:r5-seq-2']);
+  }
+});
