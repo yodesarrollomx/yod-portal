@@ -2975,3 +2975,9 @@ header #agents-open{min-height:44px;background:#263d40;color:#faf7f0;border:1px 
 #cubefarm-agents .chat-input{flex-shrink:0}
 
 @media(max-width:360px){#cubefarm-agents .dossier-panel .phone-tab{padding:6px 2px;font-size:10px;letter-spacing:0}}
+@media(max-width:700px){
+ #cubefarm-agents .dossier-overlay,#cubefarm-agents .dossier-panel,#cubefarm-agents .panel-body,#cubefarm-agents .phone,#cubefarm-agents .phone-tabs,#cubefarm-agents .chat-input{max-width:100%;min-width:0;box-sizing:border-box}
+ #cubefarm-agents .dossier-panel{overflow-x:hidden}
+ #cubefarm-agents .phone-tabs{overflow-x:auto}
+ #cubefarm-agents .chat-input textarea,#cubefarm-agents .chat-input input{min-width:0;max-width:100%;box-sizing:border-box}
+}

@@ -1,5 +1,5 @@
-import {validateSelection} from './conversation.mjs?v=records2';
-import {AUTHORITY_LEASE_MS,authorityIsCurrent,isTransientAuthorityError} from './authority-lease.mjs?v=unified283';
+import {validateSelection} from './selection-contract.mjs?v=m1705';
+import {AUTHORITY_LEASE_MS,authorityIsCurrent,isTransientAuthorityError} from './authority-lease.mjs?v=m1705';
 export const DEFAULT_MAX_AUTHORIZED_CASES=64;
 export const HARD_MAX_AUTHORIZED_CASES=256;
 // Private catalog in memory. Selection may reuse a recently validated entry;

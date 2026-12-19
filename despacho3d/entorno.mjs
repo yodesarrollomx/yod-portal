@@ -2,11 +2,11 @@
 // Catálogo, permisos y visitas de sesión; juntas lee entregas. El registro durable tiene interruptor propio.
 // No envía mensajes ni crea documentos. Todo espacio está en "solo observar".
 // El repositorio es público: aquí no hay nombres de casos, clientes ni contactos.
-import {ENTORNO_ACTIVO,ENTORNO_JUNTAS,ENTORNO_VISITAS_PERSISTENTES,ENTORNO_PERMISOS_SERVIDOR} from './entorno-config.mjs?v=5';
-import {leerMetas,pendientesDeMetas} from './circulo-pendientes.mjs?v=records2';
-import {Visitas} from './visitas.mjs?v=2';
-import {createFrameTransport} from './conversation.mjs?v=records2';
-import {Permisos} from './permisos.mjs?v=1';
+import {ENTORNO_ACTIVO,ENTORNO_JUNTAS,ENTORNO_VISITAS_PERSISTENTES,ENTORNO_PERMISOS_SERVIDOR} from './entorno-config.mjs?v=m1705';
+import {leerMetas,pendientesDeMetas} from './circulo-pendientes.mjs?v=m1705';
+import {Visitas} from './visitas.mjs?v=m1705';
+import {createFrameTransport} from './conversation.mjs?v=m1705';
+import {Permisos} from './permisos.mjs?v=m1705';
 
 export const PERMISOS={
  observar:'Solo observar',

@@ -1,13 +1,13 @@
-import {mountResidentDock} from './resident-dock.mjs?v=records2';
-import {createOfficePreparation} from './office-preparation.mjs?v=unified283';
-import {mountAgentMenu} from './agent-menu.mjs?v=132';
-import {createResidentOpening} from './resident-opening.mjs?v=132';
-import {AUTONES_MULTIPLES} from './office-config.mjs?v=records2';
-import {createAuthorizedCases} from './authorized-cases.mjs?v=records2';
-import {createFrameTransport} from './conversation.mjs?v=records2';
-import {createResidentAgents} from './resident-agents.mjs?v=records2';
-import {AUTHORITY_REFRESH_MS,authorityRefreshDue} from './authority-lease.mjs?v=unified283';
-import {createCaseSelectionHandoff} from './case-selection-handoff.mjs?v=126';
+import {mountResidentDock} from './resident-dock.mjs?v=m1705';
+import {createOfficePreparation} from './office-preparation.mjs?v=m1705';
+import {mountAgentMenu} from './agent-menu.mjs?v=m1705';
+import {createResidentOpening} from './resident-opening.mjs?v=m1705';
+import {AUTONES_MULTIPLES} from './office-config.mjs?v=m1705';
+import {createAuthorizedCases} from './authorized-cases.mjs?v=m1705';
+import {createFrameTransport} from './conversation.mjs?v=m1705';
+import {createResidentAgents} from './resident-agents.mjs?v=m1705';
+import {AUTHORITY_REFRESH_MS,authorityRefreshDue} from './authority-lease.mjs?v=m1705';
+import {createCaseSelectionHandoff} from './case-selection-handoff.mjs?v=m1705';
 const host=document.getElementById('resident-agent');
 if(host){
  const transport=createFrameTransport(window);

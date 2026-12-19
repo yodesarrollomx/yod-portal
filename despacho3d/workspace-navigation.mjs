@@ -1,6 +1,6 @@
 // Read-only navigation. This adapter never emits input/change, calls a business
 // endpoint, switches scenarios or supplies authority to the embedded board.
-import {nativeVolumeCapability} from './project-station.mjs?v=native-volumes3';
+import {nativeVolumeCapability} from './project-station.mjs?v=m1705';
 const sections=new Set(['dArq','dVentas','dCostos','dMacro','dDota','dVolumenes']);
 const blockingCodes=new Set(['revision_changed','scenario_changed','case_changed','reading_unconfirmed','editing_in_progress','pending_write','unauthorized','session_changed']);
 const identifier=value=>typeof value==='string'&&/^[A-Za-z0-9_.:-]{1,256}$/.test(value);

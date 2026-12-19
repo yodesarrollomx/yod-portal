@@ -128,7 +128,7 @@
   var CORPORATE = 'https://yodesarrollo.mx/'; // sitio público; la marca del shell ya NO cuelga de aquí (lleva al OS)
   function esPropioShell(u){return /^https:\/\/(yodesarrollomx\.github\.io|tableros\.yodesarrollo\.mx|alexpueblag\.github\.io|aurumarquitectos\.github\.io)\//.test(String(u||''));}
   var DEST = {
-    'SYS-DESPACHO': 'https://yodesarrollomx.github.io/yod-despacho/',
+    'SYS-DESPACHO': 'https://yodesarrollomx.github.io/yod-portal/os/#/despacho',
     'SYS-POTENCIALES': 'https://yodesarrollomx.github.io/potenciales-yod/',
     'SYS-MERCADO': 'https://yodesarrollomx.github.io/yod-portal/mercado/hermosillo-2020-2030/',
     'SYS-PPP2': 'https://yodesarrollomx.github.io/potenciales-yod/ppp2.html',

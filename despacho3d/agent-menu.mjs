@@ -1,5 +1,5 @@
-import {isPuesto2,presentationLocation} from './puesto-agente.mjs?v=puesto2fix1';
-import {stationIdentity} from './project-station.mjs';
+import {isPuesto2,presentationLocation} from './puesto-agente.mjs?v=m1705';
+import {stationIdentity} from './project-station.mjs?v=m1705';
 export const MENU_SECTORS=[['ppp','PPP'],['conversaciones','Hablar'],['pendientes','Trabajo'],['notas','Expediente']];
 export const STATUS={queued:'En cola',running:'Trabajando',ready_for_review:'Para tu revisión',awaiting_data:'Faltan datos',stopped:'Detenido',completed:'Revisado'};
 export function projectMenu(conversation,goals){return {documents:conversation?.documents||[],history:conversation?.events||[],messages:conversation?.messages||[],goals:goals?.goals||[],ppp:(conversation?.documents||[]).filter(d=>/\bppp\b|plan de potencial/i.test(d.title+' '+d.role))};}

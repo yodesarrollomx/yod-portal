@@ -1,11 +1,7 @@
-import {validateAutonStatus} from './auton-status.mjs?v=1';
-import {registeredBoard} from './project-station.mjs';
-// Local transport contract. The authenticated server chooses the private case.
-// No endpoint, credential, plaintext message, or full history lives in browser storage;
-// only a minimal opaque actor-bound unconfirmed slow-send receipt is kept until reconciled (R3-03/R4-03).
-import {validateDriveSelection} from './drive-selection.mjs';
-import {validateAvatarProfile} from './avatar-profile.mjs?v=126';
-import {createFastLaneClient} from './fast-lane.mjs';
+import {validateSelection,safeDocumentUrl} from './selection-contract.mjs?v=m1705';
+export {validateSelection,safeDocumentUrl};
+import {createFastLaneClient} from './fast-lane.mjs?v=m1705';
+export {createFrameTransport} from './frame-transport.mjs?v=m1705';
 
 export const MAX_PAGE_MODEL_BYTES=1048576;
 export const MAX_ASSEMBLED_HISTORY_ITEMS=50000;
@@ -67,27 +63,6 @@ const diagnosticCodes=new Set(['unauthorized','session_changed','timeout','unava
 const transientCodes=new Set(['timeout','unavailable','transport_busy','lock_busy','session_pending']);
 const diagnosticCode=e=>diagnosticCodes.has(e?.message)?e.message:'unavailable';
 function checked(v){if(v?.ok===false)throw Error(diagnosticCodes.has(v.error)?v.error:'unavailable');return v;}
-export function validateSelection(v){
- if(!v||v.ok!==true||!text(v.case_id)||!text(v.name,120)||typeof v.can_enqueue!=='boolean'||typeof v.agent_ready!=='boolean')throw Error('invalid_selection');
- const selection={...validateDriveSelection(v),case_id:v.case_id,can_enqueue:v.can_enqueue,agent_ready:v.agent_ready};
- const goals=v.goals?.schema===1&&typeof v.goals.ready==='boolean'&&typeof v.goals.worker_ready==='boolean'?{schema:1,ready:v.goals.ready,worker_ready:v.goals.worker_ready}:null;
- const ppp=v.ppp?.case_id===v.case_id&&registeredBoard(v.ppp.url,v.case_id,v.ppp.board_case_id||v.case_id)?{case_id:v.case_id,url:v.ppp.url,board_case_id:v.ppp.board_case_id||v.case_id,...(text(v.ppp.scenario_id)?{scenario_id:v.ppp.scenario_id}:{})}:null;
- const avatar=validateAvatarProfile(v.avatar,selection);
- if(v.record_only===true){
-  if(v.can_enqueue||v.agent_ready||!avatar||goals?.ready||goals?.worker_ready)throw Error('invalid_selection');
-  const status=validateAutonStatus(v.auton_status,v.case_id);
-  if(['working','presenting'].includes(status.activity))throw Error('invalid_selection');
-  avatar.record_only=true;avatar.auton_status={ok:true,...status};
- }else if(v.auton_status!==undefined&&avatar){
-  const status=validateAutonStatus(v.auton_status,v.case_id);
-  if(['working','presenting'].includes(status.activity))throw Error('invalid_selection');
-  avatar.auton_status={ok:true,...status};
- }
- return {...selection,avatar,goals,ppp,...(v.record_only===true?{record_only:true}:{})};
-}
-export function safeDocumentUrl(value){
- try{return validateDriveSelection({name:'Documento',url:value}).url;}catch{return null;}
-}
 function sourceRows(value){
  if(value===undefined)return [];
  if(!Array.isArray(value)||value.length>100)throw Error('invalid_snapshot');
@@ -953,20 +928,4 @@ export class Conversation {
   finally{if(this.activeRequestId===currentReqId)this.activeRequestId=null;if(epoch===this.epoch){this.busy=false;this.emit();}}
   if(confirmed)await this.refresh();return confirmed&&epoch===this.epoch;
  }
-}
-
-export function createFrameTransport(win,timeout=55000){
- let alive=true;const waiting=new Map();
- const receive=e=>{
-  if(e.origin!==win.location.origin||e.source!==win.parent||e.data?.type!=='yod:case:result'||e.data.version!==1)return;
-  const item=waiting.get(e.data.id);if(!item)return;waiting.delete(e.data.id);clearTimeout(item.timer);
-  if(e.data.error)item.reject(Error(diagnosticCodes.has(e.data.error)?e.data.error:'unavailable'));else item.resolve(e.data.result);
- };
- win.addEventListener('message',receive);
- const request=(method,payload)=>new Promise((resolve,reject)=>{
-  if(!alive||win.parent===win){reject(Error('outside_os'));return;}
-  const id=win.crypto.randomUUID();const timer=setTimeout(()=>{waiting.delete(id);reject(Error('timeout'));},timeout);
-  waiting.set(id,{resolve,reject,timer});win.parent.postMessage({type:'yod:case:request',version:1,id,method,payload},win.location.origin);
- });
- return {listAuthorized:p=>request('listAuthorized',p),readOfficePermissions:p=>request('readOfficePermissions',p),readOfficePending:p=>request('readOfficePending',p),readVisits:p=>request('readVisits',p),recordVisit:p=>request('recordVisit',p),mintFastSession:p=>request('mintFastSession',p),resolveCurrent:p=>request('resolveCurrent',p),read:p=>request('read',p),enqueue:p=>request('enqueue',p),readGoals:p=>request('readGoals',p),createGoal:p=>request('createGoal',p),reviewGoal:p=>request('reviewGoal',p),dispose(){alive=false;win.removeEventListener('message',receive);for(const item of waiting.values()){clearTimeout(item.timer);item.reject(Error('closed'));}waiting.clear();}};
 }

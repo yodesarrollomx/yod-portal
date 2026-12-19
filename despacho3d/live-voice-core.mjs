@@ -1,17 +1,17 @@
-import {isPuesto2,mountPuestoAgente,presentationLocation} from './puesto-agente.mjs?v=ruisenor1';
-import {createAgentInteraction,parseDirectUserCommand,nativeVolumeWrite,workspacePresentationVisible,renderInteractionCards} from './agent-interaction.mjs?v=multivolumen3';
-import {officeFastSessions} from './office-preparation.mjs?v=unified283';
-import {AUTONES_MULTIPLES} from './office-config.mjs?v=records2';
-import {createEntryPreparation} from './voice-preparation.mjs?v=2';
-import {residentAccessDecision} from './resident-agents.mjs?v=records2';
-import {createFrameTransport, validateSelection, Conversation} from './conversation.mjs?v=ppp-connect1';
-import {stationIdentity} from './project-station.mjs?v=native-volumes3';
-import {createLiveVoice} from './live-voice.mjs?v=close-receipt1';
-import {voiceView} from './voice-view.mjs?v=141';
-import {createWorkspace} from './agent-workspace-core.mjs?v=retro1';
-import {DurableGoals,watchGoals,goalRoadmap,goalDisplay} from './goals.mjs?v=ppp-connect1';
-import {createVoiceActionExecutor,coalesceGoalReads} from './voice-actions.mjs?v=records2';
-import {groupTranscriptFragments} from './live-transcript.mjs';
+import {isPuesto2,mountPuestoAgente,presentationLocation} from './puesto-agente.mjs?v=m1705';
+import {createAgentInteraction,parseDirectUserCommand,nativeVolumeWrite,workspacePresentationVisible,renderInteractionCards} from './agent-interaction.mjs?v=m1705';
+import {officeFastSessions} from './office-preparation.mjs?v=m1705';
+import {AUTONES_MULTIPLES} from './office-config.mjs?v=m1705';
+import {createEntryPreparation} from './voice-preparation.mjs?v=m1705';
+import {residentAccessDecision} from './resident-agents.mjs?v=m1705';
+import {createFrameTransport, validateSelection, Conversation} from './conversation.mjs?v=m1705';
+import {stationIdentity} from './project-station.mjs?v=m1705';
+import {createLiveVoice} from './live-voice.mjs?v=m1705';
+import {voiceView} from './voice-view.mjs?v=m1705';
+import {createWorkspace} from './agent-workspace-core.mjs?v=m1705';
+import {DurableGoals,watchGoals,goalRoadmap,goalDisplay} from './goals.mjs?v=m1705';
+import {createVoiceActionExecutor,coalesceGoalReads} from './voice-actions.mjs?v=m1705';
+import {groupTranscriptFragments} from './live-transcript.mjs?v=m1705';
 
 // The presentation supplies its portrait renderer; voice and business protocols stay shared.
 export function mountLiveVoice({mountAvatarCard}) {

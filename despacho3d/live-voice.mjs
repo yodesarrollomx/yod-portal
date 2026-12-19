@@ -1,7 +1,7 @@
-import {createLocalInputMonitor} from './voice-input-monitor.mjs?v=1';
-import {createVoicePreparation} from './voice-preparation.mjs?v=2';
-import {validateFastSession} from './fast-lane.mjs';
-import {transcriptFragment} from './live-transcript.mjs';
+import {createLocalInputMonitor} from './voice-input-monitor.mjs?v=m1705';
+import {createVoicePreparation} from './voice-preparation.mjs?v=m1705';
+import {validateFastSession} from './fast-lane.mjs?v=m1705';
+import {transcriptFragment} from './live-transcript.mjs?v=m1705';
 
 const NOTICES = {
   unauthorized: 'La sesión cambió. Vuelve a abrir el despacho.',

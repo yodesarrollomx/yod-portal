@@ -1,5 +1,5 @@
-import {createFrameTransport} from './conversation.mjs?v=records2';
-import {createLibraryClient} from './biblioteca.mjs?v=records2';
+import {createFrameTransport} from './conversation.mjs?v=m1705';
+import {createLibraryClient} from './biblioteca.mjs?v=m1705';
 const open=document.querySelector('[data-resident-library]');
 if(open){
  const transport=createFrameTransport(window),client=createLibraryClient({mint:p=>transport.mintFastSession(p)});

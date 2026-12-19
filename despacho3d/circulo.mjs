@@ -1,9 +1,9 @@
 // Círculo de seis sectores del caso, en primera persona.
 // Solo lectura: no hace peticiones de red ni escribe en Sheets. Sale a la vista únicamente
 // si el interruptor está encendido (o ?circulo=1) y el servidor autorizó el perfil del caso.
-import {CIRCULO_ACTIVO,CIRCULO_PENDIENTES_REALES} from './circulo-config.mjs';
-import {CATEGORIAS,datosDeEjemplo,validarDatos} from './circulo-datos.mjs';
-import {datosReales,leerMetas} from './circulo-pendientes.mjs?v=records2';
+import {CIRCULO_ACTIVO,CIRCULO_PENDIENTES_REALES} from './circulo-config.mjs?v=m1705';
+import {CATEGORIAS,datosDeEjemplo,validarDatos} from './circulo-datos.mjs?v=m1705';
+import {datosReales,leerMetas} from './circulo-pendientes.mjs?v=m1705';
 
 export const SECTORES=[
  {id:'pendientes',etiqueta:'Pendientes',voz:'Esto es lo que me falta resolver y con quién está.'},

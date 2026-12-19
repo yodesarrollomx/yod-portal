@@ -1,7 +1,7 @@
-import {validateDelivery} from '../reuniones/delivery.mjs';
-import {normalizeMeeting} from '../reuniones/archive-contract.mjs';
-import {normalizeReview} from '../reuniones/results-contract.mjs';
-import {mountResultsView} from '../reuniones/results-view.mjs';
+import {validateDelivery} from '../reuniones/delivery.mjs?v=m1705';
+import {normalizeMeeting} from '../reuniones/archive-contract.mjs?v=m1705';
+import {normalizeReview} from '../reuniones/results-contract.mjs?v=m1705';
+import {mountResultsView} from '../reuniones/results-view.mjs?v=m1705';
 export function mountMeetingArchive({container,request,getCase,doc=document}) {
  const el=(tag,text)=>{const n=doc.createElement(tag);if(text!==undefined)n.textContent=text;return n;};
  const root=el('section'),notice=el('p','El archivo se consulta con tu acceso al expediente.'),list=el('div'),review=el('div');notice.setAttribute('role','status');notice.setAttribute('aria-live','polite');

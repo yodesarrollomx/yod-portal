@@ -1,0 +1,559 @@
+'use strict';
+// M17-05 · Bloque B (O05–O10): Descomposición modular real de agents.js (640 KB),
+// carga diferida por panel, singletons estrictos, conservación de estado en 100 ciclos,
+// aislamiento de fallos con Reintentar, dispose determinista y presupuesto JS >=50%.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const zlib = require('node:zlib');
+const { pathToFileURL } = require('node:url');
+
+const ROOT = path.resolve(__dirname, '..');
+const DESPACHO = path.join(ROOT, 'despacho3d');
+const imp = rel => import(pathToFileURL(path.join(ROOT, rel)).href);
+
+// Certified Ola 3 baseline (commit fe1ef3522e21440aa8851e1e8f2ac04afabac2b6)
+const BASELINE_STATIC_RAW = 1537389;
+const BASELINE_STATIC_GZIP = 475842;
+const BASELINE_BOOT_RAW = 1675077;
+const BASELINE_BOOT_GZIP = 530112;
+
+function walkInitialGraph(includeEagerBoot = false) {
+  const html = fs.readFileSync(path.join(DESPACHO, 'index.html'), 'utf8');
+  const mapM = html.match(/<script\s+type="importmap"[^>]*>([\s\S]*?)<\/script>/i);
+  const importMap = mapM ? (JSON.parse(mapM[1]).imports || {}) : {};
+  const scripts = [...html.matchAll(/<script\b([^>]*)>/gi)].map(m => {
+    const srcM = m[1].match(/\bsrc=['"]([^'"]+)['"]/i);
+    return { src: srcM ? srcM[1] : null, attrs: m[1] };
+  });
+
+  const visited = new Map();
+  const byRel = new Map();
+  const queue = [];
+
+  function resolveSpec(spec, fromFile) {
+    if (importMap[spec]) spec = importMap[spec];
+    if (!spec || /^(?:https?:|data:)/.test(spec) || (!spec.startsWith('.') && !spec.startsWith('/'))) return null;
+    const [clean, query = ''] = spec.split('?');
+    const abs = spec.startsWith('/') ? path.resolve(ROOT, '.' + clean) : path.resolve(fromFile === 'HTML' ? DESPACHO : path.dirname(fromFile), clean);
+    const rel = path.relative(ROOT, abs);
+    return { abs, rel, query, urlKey: rel + (query ? '?' + query : '') };
+  }
+
+  for (const s of scripts) {
+    if (!s.src) continue;
+    const res = resolveSpec(s.src.startsWith('.') || s.src.startsWith('/') ? s.src : './' + s.src, 'HTML');
+    if (res) queue.push(res);
+  }
+
+  while (queue.length) {
+    const item = queue.shift();
+    if (visited.has(item.urlKey) || !fs.existsSync(item.abs) || !fs.statSync(item.abs).isFile()) continue;
+    const buf = fs.readFileSync(item.abs);
+    const isVendor = item.rel.includes('/vendor/');
+    visited.set(item.urlKey, { ...item, raw: buf.length, gzip: zlib.gzipSync(buf).length, isVendor });
+    if (!byRel.has(item.rel)) byRel.set(item.rel, new Set());
+    byRel.get(item.rel).add(item.urlKey);
+
+    if (!isVendor) {
+      const code = buf.toString('utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:\\])\/\/[^\n]*/g, '$1');
+      const staticRe = /(?:import|export)\s+(?:[^'"]*?\s+from\s+)?['"]([^'"]+)['"]|import\s*['"]([^'"]+)['"]/g;
+      let m;
+      while ((m = staticRe.exec(code)) !== null) {
+        const next = resolveSpec(m[1] || m[2], item.abs);
+        if (next && !visited.has(next.urlKey)) queue.push(next);
+      }
+      if (includeEagerBoot && item.rel.endsWith('scene-controller.mjs')) {
+        const dynRe = /import\s*\(\s*['"]([^'"]+)['"]\s*\)/g;
+        while ((m = dynRe.exec(code)) !== null) {
+          if (m[1].includes('office-accessible') || m[1].includes('/panels/')) continue;
+          const next = resolveSpec(m[1], item.abs);
+          if (next && !visited.has(next.urlKey)) queue.push(next);
+        }
+      }
+    }
+  }
+
+  let appRaw = 0, appGzip = 0, appUrls = 0;
+  const duplicates = [];
+  for (const entry of visited.values()) {
+    if (entry.isVendor) continue;
+    appRaw += entry.raw;
+    appGzip += entry.gzip;
+    appUrls++;
+  }
+  for (const [rel, urls] of byRel.entries()) {
+    if (rel.includes('/vendor/')) continue;
+    if (urls.size > 1) duplicates.push({ file: rel, urls: [...urls] });
+  }
+  return { scripts, visited, appRaw, appGzip, appUrls, duplicates, rels: new Set([...byRel.keys()]) };
+}
+
+function makeFakeDoc() {
+  let doc;
+  class El {
+    constructor(tag) {
+      this.tagName = tag.toUpperCase();
+      this.children = [];
+      this.dataset = {};
+      this.attrs = new Map();
+      this.listeners = new Map();
+      this.className = '';
+      this.textContent = '';
+      this.hidden = false;
+      this.value = '';
+      this.ownerDocument = null;
+      this.classList = {
+        set: new Set(),
+        toggle(c, on) { if (on === undefined) { this.set.has(c) ? this.set.delete(c) : this.set.add(c); } else if (on) this.set.add(c); else this.set.delete(c); },
+        contains(c) { return this.set.has(c); }
+      };
+    }
+    setAttribute(k, v) { this.attrs.set(k, String(v)); }
+    getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
+    append(...nodes) { for (const n of nodes) { if (n && typeof n === 'object') { n.parentNode = this; this.children.push(n); } } }
+    appendChild(n) { this.append(n); return n; }
+    replaceChildren(...nodes) { this.children = []; this.append(...nodes); }
+    remove() { if (this.parentNode) this.parentNode.children = this.parentNode.children.filter(x => x !== this); }
+    addEventListener(type, fn) { if (!this.listeners.has(type)) this.listeners.set(type, []); this.listeners.get(type).push(fn); }
+    click() { for (const fn of this.listeners.get('click') || []) fn({ preventDefault() {} }); }
+    findAll(pred, out = []) {
+      if (pred(this)) out.push(this);
+      for (const c of this.children) c.findAll(pred, out);
+      return out;
+    }
+  }
+  doc = {
+    head: null,
+    body: null,
+    createElement: tag => { const el = new El(tag); el.ownerDocument = doc; return el; },
+    querySelectorAll: () => []
+  };
+  doc.head = doc.createElement('head');
+  doc.body = doc.createElement('body');
+  return { doc, El };
+}
+
+test('O05 + O10 · Positiva y Negativa: 6 módulos núcleo, 0 paneles pesados en arranque, 0 duplicados ?v=, >=50% reducción', () => {
+  // Verify 6 required core modules & deferred panels exist.
+  for (const core of [
+    'despacho3d/office-shell.mjs',
+    'despacho3d/office-state.mjs',
+    'despacho3d/panel-loader.mjs',
+    'despacho3d/scene-controller.mjs',
+    'despacho3d/voice-controller.mjs',
+    'despacho3d/agent-workspace.mjs'
+  ]) {
+    assert.ok(fs.existsSync(path.join(ROOT, core)), 'Falta módulo núcleo: ' + core);
+  }
+  for (const panel of [
+    'agents-modal.mjs', 'terminal-panel.mjs', 'voice-runtime.mjs', 'ppp-panel.mjs',
+    'knowledge-panel.mjs', 'council-panel.mjs', 'goals-panel.mjs', 'work-panel.mjs',
+    'documents-panel.mjs', 'avatar-panel.mjs', 'entorno-panel.mjs', 'biblioteca-panel.mjs',
+    'circulo-panel.mjs'
+  ]) {
+    assert.ok(fs.existsSync(path.join(DESPACHO, 'panels', panel)), 'Falta panel diferido: ' + panel);
+  }
+
+  // Monolithic 640 KB agents.js is retired (< 2 KB lightweight shim).
+  assert.ok(fs.statSync(path.join(DESPACHO, 'agents.js')).size < 2048, 'agents.js monolito de 640 KB debe estar retirado');
+
+  const staticGraph = walkInitialGraph(false);
+  const bootGraph = walkInitialGraph(true);
+
+  // Single module script entry, zero inline executable scripts (only importmap).
+  const moduleScripts = staticGraph.scripts.filter(s => /type=['"]module['"]/i.test(s.attrs));
+  assert.equal(moduleScripts.length, 1, 'Exactamente 1 <script type="module"> de entrada');
+  assert.equal(moduleScripts[0].src, 'office-shell.mjs?v=m1705');
+  const inlineScripts = staticGraph.scripts.filter(s => !s.src && !/type=['"]importmap['"]/i.test(s.attrs));
+  assert.equal(inlineScripts.length, 0, 'Cero <script> inline sueltos (setTimeout 18000 gestionado en office-shell)');
+
+  // Zero ?v= duplicate downloads across entire startup graph.
+  assert.deepEqual(staticGraph.duplicates, [], '0 duplicados ?v= en grafo estático');
+  assert.deepEqual(bootGraph.duplicates, [], '0 duplicados ?v= en grafo de arranque');
+
+  // Negative O05: NONE of the deferred heavy modules may appear in initial startup graph!
+  const forbiddenAtBoot = [
+    'despacho3d/agents.js',
+    'despacho3d/panels/agents-modal.mjs',
+    'despacho3d/panels/terminal-panel.mjs',
+    'despacho3d/panels/voice-runtime.mjs',
+    'despacho3d/panels/ppp-panel.mjs',
+    'despacho3d/panels/knowledge-panel.mjs',
+    'despacho3d/panels/council-panel.mjs',
+    'despacho3d/panels/goals-panel.mjs',
+    'despacho3d/panels/work-panel.mjs',
+    'despacho3d/panels/documents-panel.mjs',
+    'despacho3d/panels/avatar-panel.mjs',
+    'despacho3d/panels/entorno-panel.mjs',
+    'despacho3d/panels/biblioteca-panel.mjs',
+    'despacho3d/panels/circulo-panel.mjs',
+    'despacho3d/live-voice-core.mjs',
+    'despacho3d/live-voice.mjs',
+    'despacho3d/agent-workspace-core.mjs',
+    'despacho3d/knowledge-board.mjs',
+    'despacho3d/council-view.mjs',
+    'despacho3d/goals.mjs',
+    'despacho3d/document-tray.mjs',
+    'despacho3d/entorno.mjs',
+    'despacho3d/biblioteca.mjs',
+    'despacho3d/circulo.mjs',
+    'despacho3d/conversation.mjs',
+    'despacho3d/hairline-access.bundle.mjs',
+    'despacho3d/office-accessible.mjs'
+  ];
+  for (const mod of forbiddenAtBoot) {
+    assert.equal(bootGraph.rels.has(mod), false, `O05 violado: ${mod} cargado en arranque inicial`);
+  }
+
+  // O10: >= 50% reduction in raw and gzip initial JS vs certified Ola 3 baseline.
+  const staticRawPct = ((BASELINE_STATIC_RAW - staticGraph.appRaw) / BASELINE_STATIC_RAW) * 100;
+  const staticGzipPct = ((BASELINE_STATIC_GZIP - staticGraph.appGzip) / BASELINE_STATIC_GZIP) * 100;
+  const bootRawPct = ((BASELINE_BOOT_RAW - bootGraph.appRaw) / BASELINE_BOOT_RAW) * 100;
+  const bootGzipPct = ((BASELINE_BOOT_GZIP - bootGraph.appGzip) / BASELINE_BOOT_GZIP) * 100;
+
+  assert.ok(staticRawPct >= 50, `Reducción estática raw debe ser >=50%, obtenido ${staticRawPct.toFixed(2)}%`);
+  assert.ok(staticGzipPct >= 50, `Reducción estática gzip debe ser >=50%, obtenido ${staticGzipPct.toFixed(2)}%`);
+  assert.ok(bootRawPct >= 50, `Reducción boot raw debe ser >=50%, obtenido ${bootRawPct.toFixed(2)}%`);
+  assert.ok(bootGzipPct >= 50, `Reducción boot gzip debe ser >=50%, obtenido ${bootGzipPct.toFixed(2)}%`);
+});
+
+test('O05 · Singleflight y caché en panel-loader: 5 cargas simultáneas = 1 import(); 100 re-visitas = 0 imports extra', async () => {
+  const { createPanelLoader } = await imp('despacho3d/panel-loader.mjs');
+  const { doc } = makeFakeDoc();
+  let importCount = 0;
+  const loader = createPanelLoader({
+    doc,
+    styleLoader: async () => {},
+    importer: async (_spec, panelId) => {
+      importCount++;
+      await new Promise(r => setTimeout(r, 5));
+      return { panelId, mount: () => ({ update() {}, dispose() {} }) };
+    }
+  });
+
+  // Negative/Concurrency: 5 simultaneous loads of the same panel trigger exactly 1 dynamic import.
+  const concurrent = await Promise.all(Array.from({ length: 5 }, () => loader.load('council')));
+  assert.equal(importCount, 1);
+  assert.ok(concurrent.every(m => m === concurrent[0]));
+  assert.equal(loader.isLoaded('council'), true);
+  assert.equal(loader.isLoaded('terminal'), false, 'Panel no pedido permanece sin descargar');
+
+  for (let i = 0; i < 100; i++) {
+    await loader.load('council');
+  }
+  assert.equal(importCount, 1, '100 re-visitas servidas 100% desde caché');
+  assert.equal(loader.getMetrics().cacheHits, 100);
+  loader.dispose();
+});
+
+test('O06 · Positiva y Negativa: singletons estrictos de Escena 3D, Voz y FrameTransport bajo concurrencia', async () => {
+  const { createOfficeState } = await imp('despacho3d/office-state.mjs');
+  const { createSceneController } = await imp('despacho3d/scene-controller.mjs');
+  const { createVoiceController } = await imp('despacho3d/voice-controller.mjs');
+
+  let transportCreated = 0;
+  const fakeWin = {
+    location: { origin: 'https://yod-portal.pages.dev' },
+    crypto: { randomUUID: () => `uuid-${Math.random().toString(16).slice(2)}` },
+    addEventListener() {}, removeEventListener() {}, dispatchEvent() {}
+  };
+  const state = createOfficeState({
+    win: fakeWin,
+    transportFactory: () => { transportCreated++; return { dispose() {} }; }
+  });
+  const tList = Array.from({ length: 20 }, () => state.getTransport());
+  assert.equal(transportCreated, 1, 'Exactamente 1 transporte compartido');
+  assert.ok(tList.every(t => t === tList[0]));
+
+  // Scene singleton under concurrent mount() calls.
+  let sceneStarts = 0;
+  const sceneCtrl = createSceneController({
+    win: fakeWin,
+    doc: null,
+    state,
+    startSceneImpl: async () => {
+      sceneStarts++;
+      await new Promise(r => setTimeout(r, 5));
+      return { scene: { traverse() {} }, renderer: { dispose() {} }, orbit: { dispose() {} } };
+    }
+  });
+  const [s1, s2, s3] = await Promise.all([sceneCtrl.mount(), sceneCtrl.mount(), sceneCtrl.mount()]);
+  const s4 = await sceneCtrl.mount();
+  assert.equal(sceneStarts, 1, '0 escenas duplicadas bajo montajes simultáneos');
+  assert.equal(sceneCtrl.getInstanceCount(), 1);
+  assert.ok(s1 === s2 && s2 === s3 && s3 === s4);
+
+  // Voice singleton under 10 concurrent double-clicks on "Hablar".
+  let voiceCreated = 0;
+  const voiceCtrl = createVoiceController({ win: fakeWin, doc: null, state });
+  const factory = async ({ session_id, case_id }) => {
+    voiceCreated++;
+    await new Promise(r => setTimeout(r, 5));
+    return { session_id, case_id, close() {} };
+  };
+  const sessions = await Promise.all(
+    Array.from({ length: 10 }, () => voiceCtrl.startSession({ caseId: 'caso-01', sessionFactory: factory }))
+  );
+  assert.equal(voiceCreated, 1, '0 sesiones de Voz duplicadas bajo 10 clics simultáneos');
+  assert.equal(voiceCtrl.getState().sessionsCreated, 1);
+  assert.equal(voiceCtrl.getState().duplicateAttemptsBlocked, 9);
+  assert.ok(sessions.every(s => s.session_id === sessions[0].session_id));
+
+  voiceCtrl.dispose();
+  sceneCtrl.dispose();
+  state.dispose();
+});
+
+test('O07 + O10 · 100 ciclos de cambio de pestañas: p95 < 200 ms, 0 Voz duplicada, 0 pérdida de borrador y limpieza al cambiar sesión', async () => {
+  const { createOfficeState } = await imp('despacho3d/office-state.mjs');
+  const { createPanelLoader } = await imp('despacho3d/panel-loader.mjs');
+  const { createVoiceController } = await imp('despacho3d/voice-controller.mjs');
+  const { createLightWorkspace } = await imp('despacho3d/agent-workspace.mjs');
+
+  const { doc } = makeFakeDoc();
+  const fakeWin = {
+    location: { origin: 'https://yod-portal.pages.dev' },
+    crypto: { randomUUID: () => `v-${Date.now()}-${Math.random()}` },
+    addEventListener() {}, removeEventListener() {}, dispatchEvent() {}
+  };
+  const state = createOfficeState({ win: fakeWin, transportFactory: () => ({ dispose() {} }) });
+  const loader = createPanelLoader({
+    doc,
+    styleLoader: async () => {},
+    importer: async (_spec, panelId) => ({
+      mount: (host, ctx) => {
+        const p = doc.createElement('p');
+        p.textContent = `${panelId}:${ctx.state.getActiveCaseId()}`;
+        host.replaceChildren(p);
+        return { update() {}, dispose() {} };
+      }
+    })
+  });
+  const voice = createVoiceController({ win: fakeWin, doc: null, state });
+  const ws = createLightWorkspace({ container: doc.body, state, panelLoader: loader, voiceController: voice, doc });
+
+  // Populate rich state BEFORE 100 tab switches.
+  state.setSelection({ case_id: 'caso-01', name: 'Proyecto Alfa' });
+  state.setSelectedEntity({ type: 'avatar', id: 'auton-alfa' });
+  state.setCameraPose({ mode: 'walk', selected: 'potential', position: [7.2, 1.6, -5.4], rotation: [0, 1.2, 0], zoom: 1.5 });
+  state.updateConversation('caso-01', { revision: 'rev-7', context_version: 7, messages: [{ id: 'm1', role: 'user', body: 'Hola' }] });
+  state.trackPendingOp({ request_id: 'req-m1705-001', case_id: 'caso-01', kind: 'chat_send', message: 'Pendiente real' });
+  state.setDraft('caso-01', 'chat', 'Borrador crítico del expediente 01 sin enviar');
+  state.setDraft('caso-01', 'knowledge', 'Nota técnica versión B');
+
+  let voiceSessions = 0;
+  await voice.startSession({
+    caseId: 'caso-01',
+    sessionFactory: async ({ session_id }) => { voiceSessions++; return { session_id, close() {} }; }
+  });
+  const initialVoiceId = voice.getState().activeSessionId;
+
+  const tabs = ['ppp', 'activity', 'tasks', 'knowledge', 'meeting', 'sources', 'avatar'];
+  // Warm up once (first-time lazy load of each panel).
+  for (const t of tabs) await ws.selectTab(t);
+
+  // Measure 100 consecutive tab switches on already-loaded panels (O10).
+  const durations = [];
+  for (let i = 0; i < 100; i++) {
+    const target = tabs[i % tabs.length];
+    const t0 = performance.now();
+    const res = await ws.selectTab(target);
+    const dt = performance.now() - t0;
+    assert.equal(res.ok, true);
+    durations.push(dt);
+  }
+  durations.sort((a, b) => a - b);
+  const p95 = durations[Math.floor(durations.length * 0.95)];
+
+  assert.ok(p95 < 200, `p95 cambio de pestaña cargada debe ser < 200 ms, obtenido ${p95.toFixed(2)} ms`);
+  assert.equal(voiceSessions, 1, '0 sesiones de Voz duplicadas tras 100 ciclos');
+  assert.equal(voice.getState().activeSessionId, initialVoiceId);
+  assert.equal(voice.getState().phase, 'active');
+
+  // O07: 100% state preservation after 100 consecutive switches.
+  assert.equal(state.getActiveCaseId(), 'caso-01');
+  assert.equal(state.getDraft('caso-01', 'chat'), 'Borrador crítico del expediente 01 sin enviar');
+  assert.equal(state.getDraft('caso-01', 'knowledge'), 'Nota técnica versión B');
+  assert.deepEqual(state.getSelectedEntity(), { type: 'avatar', id: 'auton-alfa' });
+  assert.deepEqual(state.getCameraPose().position, [7.2, 1.6, -5.4]);
+  assert.equal(state.getConversation('caso-01').context_version, 7);
+  assert.equal(state.getPendingOps('caso-01').length, 1);
+  assert.equal(state.getPendingOps('caso-01')[0].request_id, 'req-m1705-001');
+
+  // Negative: session change / revocation MUST purge drafts & pending ops cleanly.
+  state.resetForSessionChange();
+  assert.equal(state.getDraft('caso-01', 'chat'), '');
+  assert.equal(state.getPendingOps().length, 0);
+  assert.equal(state.getActiveCaseId(), null);
+
+  ws.dispose();
+  voice.dispose();
+  loader.dispose();
+  state.dispose();
+});
+
+test('O08 · Positiva y Negativa: fallo en chunk diferido aislado a su panel + Reintentar recupera sin afectar 3D, Voz ni otras pestañas', async () => {
+  const { createOfficeState } = await imp('despacho3d/office-state.mjs');
+  const { createPanelLoader } = await imp('despacho3d/panel-loader.mjs');
+  const { createSceneController } = await imp('despacho3d/scene-controller.mjs');
+  const { createVoiceController } = await imp('despacho3d/voice-controller.mjs');
+  const { createLightWorkspace } = await imp('despacho3d/agent-workspace.mjs');
+
+  const { doc } = makeFakeDoc();
+  const fakeWin = {
+    location: { origin: 'https://yod-portal.pages.dev' },
+    crypto: { randomUUID: () => 'voice-o08-1' },
+    addEventListener() {}, removeEventListener() {}, dispatchEvent() {}
+  };
+  const state = createOfficeState({ win: fakeWin, transportFactory: () => ({ dispose() {} }) });
+  state.setSelection({ case_id: 'caso-08', name: 'Caso O08' });
+
+  let councilShouldFail = true;
+  let councilAttempts = 0;
+  const loader = createPanelLoader({
+    doc,
+    styleLoader: async () => {},
+    importer: async (_spec, panelId) => {
+      if (panelId === 'council') {
+        councilAttempts++;
+        if (councilShouldFail) throw new Error('network_chunk_503');
+      }
+      return {
+        mount: host => {
+          const ok = doc.createElement('div');
+          ok.setAttribute('data-mounted-panel', panelId);
+          ok.textContent = `Panel ${panelId} listo`;
+          host.replaceChildren(ok);
+          return { update() {}, dispose() {} };
+        }
+      };
+    }
+  });
+
+  const sceneCtrl = createSceneController({
+    win: fakeWin, doc: null, state,
+    startSceneImpl: async () => ({ scene: { traverse() {} }, renderer: { dispose() {} }, orbit: { dispose() {} } })
+  });
+  await sceneCtrl.mount();
+  const voice = createVoiceController({ win: fakeWin, doc: null, state });
+  await voice.startSession({ caseId: 'caso-08', sessionFactory: async ({ session_id }) => ({ session_id, close() {} }) });
+
+  const ws = createLightWorkspace({ container: doc.body, state, panelLoader: loader, voiceController: voice, doc });
+
+  // Open PPP first -> succeeds.
+  const pppRes = await ws.selectTab('ppp');
+  assert.equal(pppRes.ok, true);
+
+  // Inject failure on Council (meeting tab) -> isolated error boundary ONLY in council host!
+  const failRes = await ws.selectTab('meeting');
+  assert.equal(failRes.ok, false);
+  assert.equal(councilAttempts, 1);
+  const meetingHost = ws.getHost('meeting');
+  const alerts = meetingHost.findAll(n => n.getAttribute('role') === 'alert');
+  const retryBtns = meetingHost.findAll(n => n.getAttribute('data-panel-retry') === 'council');
+  assert.equal(alerts.length, 1, 'Aviso accesible role="alert" dentro del panel fallido');
+  assert.equal(retryBtns.length, 1, 'Botón Reintentar dentro del panel fallido');
+
+  // Verify isolation: 3D scene, active Voice, and other tabs remain 100% operational!
+  assert.equal(sceneCtrl.isMounted(), true, 'Escena 3D sigue montada e intacta');
+  assert.equal(voice.getState().phase, 'active', 'Sesión de Voz sigue activa');
+  const workRes = await ws.selectTab('activity');
+  assert.equal(workRes.ok, true, 'Otras pestañas operan normalmente');
+  assert.equal(ws.getHost('ppp').findAll(n => n.getAttribute('role') === 'alert').length, 0);
+
+  // Restore network and click Retry -> Council loads cleanly!
+  councilShouldFail = false;
+  retryBtns[0].click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(councilAttempts, 2);
+  assert.equal(meetingHost.findAll(n => n.getAttribute('role') === 'alert').length, 0);
+  assert.equal(meetingHost.findAll(n => n.getAttribute('data-mounted-panel') === 'council').length, 1);
+
+  ws.dispose();
+  voice.dispose();
+  sceneCtrl.dispose();
+  loader.dispose();
+  state.dispose();
+});
+
+test('O09 · Positiva y Negativa: dispose() determinista libera 100% geometrías, materiales, texturas, listeners, timers y renderer; idempotente', async () => {
+  const { createSceneController } = await imp('despacho3d/scene-controller.mjs');
+
+  let disposedGeos = 0, disposedMats = 0, disposedTex = 0, disposedOrbit = 0, disposedObs = 0, disposedDisposables = 0;
+  let rendererDisposed = false, canvasRemoved = false;
+
+  const makeTex = () => ({ dispose() { disposedTex++; } });
+  const sharedTex = makeTex();
+  const envTex = makeTex();
+  const mats = [
+    { map: makeTex(), normalMap: makeTex(), roughnessMap: sharedTex, dispose() { disposedMats++; } },
+    { map: sharedTex, emissiveMap: makeTex(), dispose() { disposedMats++; } }
+  ];
+  const meshes = [
+    { geometry: { dispose() { disposedGeos++; } }, material: mats[0] },
+    { geometry: { dispose() { disposedGeos++; } }, material: [mats[0], mats[1]] },
+    { geometry: { dispose() { disposedGeos++; } }, material: mats[1] }
+  ];
+  const fakeScene = {
+    environment: envTex,
+    traverse(fn) { meshes.forEach(fn); }
+  };
+  const fakeRenderer = {
+    domElement: { remove() { canvasRemoved = true; } },
+    dispose() { rendererDisposed = true; }
+  };
+
+  const listeners = new Set();
+  const fakeTarget = {
+    addEventListener(type, fn, opts) {
+      const rec = { type, fn };
+      listeners.add(rec);
+      opts?.signal?.addEventListener?.('abort', () => listeners.delete(rec), { once: true });
+    },
+    removeEventListener(type, fn) {
+      for (const r of listeners) if (r.type === type && r.fn === fn) listeners.delete(r);
+    }
+  };
+
+  const ctrl = createSceneController({
+    win: fakeTarget,
+    doc: null,
+    startSceneImpl: async ctx => {
+      ctx.on(fakeTarget, 'keydown', () => {});
+      ctx.on(fakeTarget, 'resize', () => {});
+      ctx.on(fakeTarget, 'pointermove', () => {});
+      ctx.registerTimer(() => {}, 60000);
+      ctx.registerInterval(() => {}, 60000);
+      ctx.registerObserver({ disconnect() { disposedObs++; } });
+      ctx.registerDisposable({ dispose() { disposedDisposables++; } });
+      return { scene: fakeScene, renderer: fakeRenderer, orbit: { dispose() { disposedOrbit++; } } };
+    }
+  });
+
+  await ctrl.mount();
+  assert.equal(ctrl.getActiveListenerCount(), 3);
+  assert.equal(ctrl.getActiveTimerCount(), 2);
+  assert.equal(listeners.size, 3);
+
+  const report = ctrl.dispose();
+  assert.equal(report.disposed, true);
+  assert.equal(ctrl.getActiveListenerCount(), 0, '0 listeners vivos');
+  assert.equal(listeners.size, 0, 'AbortController desregistró todos los listeners');
+  assert.equal(ctrl.getActiveTimerCount(), 0, '0 timers vivos');
+  assert.equal(disposedGeos, 3, '100% geometrías liberadas');
+  assert.equal(disposedMats, 2, '100% materiales liberados sin duplicar');
+  assert.equal(disposedTex, 5, '100% texturas (incl. sharedTex y environment) liberadas sin duplicar');
+  assert.equal(disposedOrbit, 1);
+  assert.equal(disposedObs, 1);
+  assert.equal(disposedDisposables, 1);
+  assert.equal(rendererDisposed, true);
+  assert.equal(canvasRemoved, true);
+
+  // Negative: second dispose() is idempotent and mount() after dispose rejects cleanly.
+  const second = ctrl.dispose();
+  assert.equal(second.idempotent, true);
+  assert.equal(disposedGeos, 3, 'No doble-dispose de geometrías');
+  await assert.rejects(() => ctrl.mount(), /scene_controller_disposed/);
+});

@@ -1,4 +1,4 @@
-import {createTeamSession, time} from './equipo-model.mjs?v=1';
+import {createTeamSession, time} from './equipo-model.mjs?v=m1705';
 const KEY='yod-equipo-aceptacion-v1';
 async function fingerprint(text){return Array.from(new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256',new TextEncoder().encode(text))),x=>x.toString(16).padStart(2,'0')).join('');}
 export function createAcceptance({transport,isAuthorized,identityEpoch,storage,storageScope,requestId,digest=fingerprint}){

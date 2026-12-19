@@ -1,6 +1,6 @@
 # Fichas de los componentes
 
-> Generado desde modelo.json. No editar a mano. Revisión 2026-12-16.sala-auto.1 · 2026-12-16.
+> Generado desde modelo.json. No editar a mano. Revisión 2026-12-19.m17-05.1 · 2026-12-19.
 
 ## SYS-DESPACHO · El Despacho
 

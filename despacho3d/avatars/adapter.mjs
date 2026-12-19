@@ -1,5 +1,5 @@
-import {createAvatar,animateAvatar,disposeAvatar} from './avatar.mjs?v=126';
-import {createIdentityIndex} from './identity.mjs';
+import {createAvatar,animateAvatar,disposeAvatar} from './avatar.mjs?v=m1705';
+import {createIdentityIndex} from './identity.mjs?v=m1705';
 
 /** Visual layer only. Receive profiles AFTER server authorization; never use a selected ID as access control. */
 export function createAvatarLayer({scene,onSelect=()=>{}}={}){

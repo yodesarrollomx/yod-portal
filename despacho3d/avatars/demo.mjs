@@ -1,5 +1,5 @@
 import * as T from 'three';
-import {FORMS,createAvatar,animateAvatar,disposeAvatar} from './avatar.mjs';
+import {FORMS,createAvatar,animateAvatar,disposeAvatar} from './avatar.mjs?v=m1705';
 const renderer=new T.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});renderer.setSize(300,350);renderer.toneMapping=T.ACESFilmicToneMapping;
 const camera=new T.PerspectiveCamera(32,300/350,.1,25);camera.position.set(0,1.35,5.1);camera.lookAt(0,1.18,0);let n=0;
 for(const [form,title] of Object.entries(FORMS)){

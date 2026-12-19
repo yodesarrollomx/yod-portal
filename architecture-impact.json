@@ -1,14 +1,17 @@
 {
-  "model_revision": "2026-12-16.sala-auto.1",
-  "proposal_id": "CHG-EMBUDO-AUTO-20261216",
-  "summary": "Integrar la revisión de Sala por versión, el calendario, Embudo, Cómo va y Libro en el Portal vigente. Barra de estado por fuente con alertas accesibles, control de vigencia y relectura manual. Mantiene el circuito de sesión y los contratos ya modelados de Sala, Edge y salud de accesos.",
+  "model_revision": "2026-12-19.m17-05.1",
+  "proposal_id": "CHG-M17-05-OFICINA-3D-LIGERA-20261219",
+  "summary": "Ola 4 (M17-05): Retiro definitivo de Oficina Retro (despacho-retro/ y RETRO_FRAME_PATH), normalización sin bucles de ?office=retro, destino canónico SYS-DESPACHO en os/#/despacho, purga defensiva de cachés Retro, y descomposición modular real del monolito despacho3d/agents.js (640 KB) en 6 módulos núcleo + 13 paneles diferidos con singletons, aislamiento de errores, dispose determinista y >75% reducción de JS inicial. Cero ediciones a archivos prohibidos de PR #398.",
   "components": [
-    "GAS-CATALOGO",
+    "EXT-DRIVE",
     "GAS-PORTERO",
+    "SVC-AUTON-CLOUD",
+    "SYS-AMALAYA",
     "SYS-CONTROL",
     "SYS-DESPACHO",
-    "SYS-MARKETING",
-    "SYS-MERCADO",
+    "SYS-DESPACHO-3D",
+    "SYS-EMD",
+    "SYS-INVERSION",
     "SYS-OBRA",
     "SYS-OBRA-CLIENTE",
     "SYS-POTENCIALES",
@@ -17,14 +20,12 @@
     "SYS-YOD-OS"
   ],
   "tests": [
-    "node scripts/arquitectura.cjs --check",
-    "node scripts/verificar-impacto.cjs --repo yodesarrollomx/yod-portal",
-    "node scripts/versiones.cjs --check",
-    "node --test tests/os-embudo-puerta.test.cjs tests/embudo-pila.test.cjs tests/os-navigation.test.cjs",
     "node verify-os.cjs && node verify-portal.cjs && node verify-accesos.cjs",
-    "node --test tests/*.cjs",
-    "node verify-obra-app.cjs",
-    "Pruebas de navegador con sesión, desconexión, datos vencidos y lectura recuperada."
+    "node scripts/versiones.cjs --check && node scripts/arquitectura.cjs --check",
+    "node scripts/verificar-impacto.cjs --repo yodesarrollomx/yod-portal --base b59193d6d5 --head HEAD",
+    "nice -n 19 ionice -c3 node --test --test-concurrency=1 tests/m17-05-no-retro-routing.test.cjs tests/m17-05-modular-office.test.cjs",
+    "nice -n 19 ionice -c3 node --test --test-concurrency=1 e2e-m17-05-oficina-3d-ligera.test.mjs",
+    "Regresión E2E cross-repo e2e-m17-03-voz-topes.test.mjs (18/18) + e2e-m17-04-cache-rpc-cuotas.test.mjs (10/10)"
   ],
-  "rollback": "Revertir el merge en Portal y regenerar la versión. No hay migración de datos, cambios de agenda ni de permisos."
+  "rollback": "Revertir el commit de M17-05 en la rama work/m17-05-oficina-3d-ligera; no hay migraciones de datos, ni cambios en Drive, Sheets, Metas ni PR #398."
 }

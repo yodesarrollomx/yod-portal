@@ -1,5 +1,5 @@
-import {createAvatarLayer} from './adapter.mjs?v=126';
-import {COUNCIL_ROLES} from '../council-model.mjs?v=1';
+import {createAvatarLayer} from './adapter.mjs?v=m1705';
+import {COUNCIL_ROLES} from '../council-model.mjs?v=m1705';
 const seats=[[-1.8,5.08,0],[-.3,5.08,0],[1.2,5.08,0],[-1.8,7.57,Math.PI],[-.3,7.57,Math.PI]];
 // Role avatars are visual representations of the council, not people or case identities.
 export function createCouncilAvatars({scene,onSelect=()=>{},onChange=()=>{}}){

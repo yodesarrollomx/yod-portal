@@ -486,8 +486,7 @@
         "os/shell.js",
         "os/despacho-chinches.js",
         "chinche/revisar.html",
-        "despacho3d/chinches3d.mjs",
-        "despacho-retro/retro-chinches.mjs"
+        "despacho3d/chinches3d.mjs"
       ],
       "targets": [
         {

@@ -1,4 +1,4 @@
-import {mountLiveVoice} from './live-voice-core.mjs?v=retro1';
-import {mountAvatarCard} from './avatar-card.mjs?v=126';
+import {mountLiveVoice} from './live-voice-core.mjs?v=m1705';
+import {mountAvatarCard} from './avatar-card.mjs?v=m1705';
 
 mountLiveVoice({mountAvatarCard});

@@ -1,6 +1,6 @@
 # Propuestas para decidir
 
-> Generado desde modelo.json. No editar a mano. Revisión 2026-12-16.sala-auto.1 · 2026-12-16.
+> Generado desde modelo.json. No editar a mano. Revisión 2026-12-19.m17-05.1 · 2026-12-19.
 
 Prioridad: vender más → margen y control → cobrar antes. Son hipótesis de mejora: no se activan por aparecer en este archivo. Responde por ID: «A sí», «B con estos cambios», «C no».
 
@@ -693,10 +693,10 @@ Prioridad: vender más → margen y control → cobrar antes. Son hipótesis de 
 
 - Tableros: SYS-YOD-OS, SYS-DESPACHO, SYS-DESPACHO-3D.
 - Problema: La oficina requiere una presentación retro independiente de Three/WebGL sin perder lugares, selección autorizada ni funciones existentes. El mapa accesible actual aún importa Three y no cumple esa independencia.
-- Beneficio esperado: Ofrecer una oficina legible con el mismo plano y acceso a los sistemas actuales, conservando la versión 3D como respaldo.
+- Beneficio esperado: Retirada definitivamente en M17-05 (Ola 4): consolidada en la Oficina 3D única ligera con carga diferida por panel y 0 código Retro.
 - Medición: 13/13 lugares canónicos conservados; cero dependencias Three/WebGL en el grafo retro; paridad documentada y validada con fixtures; cero cambios de backend.
 - Dependencias: Sin dependencias previas.
-- Esfuerzo: Por bloques: contrato, prototipo aislado, integración autorizada, aceptación y publicación separadas.. Decisión: **aprobada**.
+- Esfuerzo: Por bloques: contrato, prototipo aislado, integración autorizada, aceptación y publicación separadas.. Decisión: **rechazada**.
 
 ### Requisitos previos
 

@@ -180,8 +180,9 @@ test('solo lectura: sin red, sin Sheets, sin almacenamiento y sin identificadore
   assert.doesNotMatch(s,/script\.google|docs\.google|spreadsheets|@[a-z0-9-]+\.[a-z]{2,}|\+?\d{10,}/i,n);
  }
  const html=leerArchivo('index.html');
+ const loader=leerArchivo('panel-loader.mjs');
  assert.match(html,/id="entorno-open" hidden/);
- assert.match(html,/entorno-boot\.mjs/);
+ assert.match(loader,/panels\/entorno-panel\.mjs/);
 });
 
 test('con movimiento disponible, Enviar inicia la ruta y solo la llegada registra la visita',async()=>{

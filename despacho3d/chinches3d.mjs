@@ -1,6 +1,6 @@
-import {mountChincheUI} from './chinches-ui.mjs?v=126';
+import {mountChincheUI} from './chinches-ui.mjs?v=m1705';
 let instance=null;
-const BOARD_ORIGIN=location.origin;
+const BOARD_ORIGIN=typeof location!=='undefined'?location.origin:'';
 const ZONES=new Set(['editing','editorial','funnel','entry','reception','patio','potential','case','projects','delivery','decisions','lounge']);
 const MODEL_VERSION='despacho-v2';
 

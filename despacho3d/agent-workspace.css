@@ -326,3 +326,12 @@
 .workspace-live-work .work-core{border:1px solid #d6e1d6;border-left:4px solid #527861;border-radius:12px;padding:18px;margin:20px 0;background:#f7faf5}
 .workspace-live-work .work-core[data-phase="attention"],.workspace-live-work .work-core[data-phase="blocked"]{border-left-color:#9b6624;background:#fffaf1}
 .workspace-live-work .work-core p{font-size:14px;line-height:1.6;margin:8px 0}.workspace-live-work .work-core small{display:block;color:#596b60;margin-top:12px}
+/* M17-05 · Garantía 0 px overflow horizontal en 390px y 440px (O10). */
+.agent-workspace,.agent-workspace>nav,.voice-layout,.voice-workspace,.workspace-body{max-width:100%;min-width:0;box-sizing:border-box}
+.agent-workspace>.workspace-primary{max-width:100%;overflow-x:auto}
+@media(max-width:520px){
+ .agent-workspace>.workspace-primary{flex-wrap:wrap;gap:4px}
+ .agent-workspace>.workspace-primary>button{flex:1 1 auto;min-width:0;padding:8px 10px;font-size:12px;white-space:normal}
+ .voice-sidebar h1{margin:0 52px 3px 104px;font-size:18px}
+ .voice-sidebar #voice-case{margin:0 52px 0 104px;max-width:calc(100% - 156px)}
+}

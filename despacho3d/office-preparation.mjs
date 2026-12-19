@@ -1,4 +1,4 @@
-import {validateFastSession} from './fast-lane.mjs';
+import {validateFastSession} from './fast-lane.mjs?v=m1705';
 export const DEFAULT_FAST_POOL_MAX_CASES=32;
 // Temporary credentials only, scoped to this document's current authorized catalog.
 // V10 + R2-06B: Default capacity accommodates 32 concurrent cases; active reservations (pins)

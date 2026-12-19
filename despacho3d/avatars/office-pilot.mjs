@@ -1,5 +1,5 @@
-import {PROJECT_SEAT} from '../office-station.mjs?v=1';
-import {createAvatarLayer} from './adapter.mjs?v=126';
+import {PROJECT_SEAT} from '../office-station.mjs?v=m1705';
+import {createAvatarLayer} from './adapter.mjs?v=m1705';
 
 // This controller consumes the panel's authorized profile, never a public roster.
 // Placement is local to this room and cannot be supplied by a case record.

@@ -1,5 +1,5 @@
 // Fichas locales compartidas por el recorrido y el plano.
-import {panels} from './panels.js?v=7';
+import {panels} from './panels.js?v=m1705';
 panels.reception={tag:'Recepción · YoDesarrollo',title:'Un Despacho que puede crecer.',body:'<p>Una recepción de madera y piedra, la marca YoDesarrollo y una circulación clara hacia los estudios de trabajo.</p><p>El diseño amplía el espacio aprobado e incorpora las referencias de Aurum en las curvas, los materiales y la relación con el patio.</p><p class="note">Versión 02. Por ahora sólo se muestra la ficha de Caso; las tareas de MOAC aún no están conectadas.</p><a href="diseno.html">Ver las referencias de Aurum</a>'};
 panels.patio={tag:'Patio central',title:'El punto de encuentro.',body:'<p>Un olivo, piedra natural y vegetación baja organizan el centro del Despacho. Los pasillos a ambos lados permiten recorrer las áreas sin pasar entre los puestos de trabajo.</p><p>El patio sirve como referencia para orientarte en todo momento.</p>'};
 panels.potential={tag:'Estudio 01 · Potenciales',title:'Aquí comienza cada terreno.',body:'<p>Un área para entender el predio, verificar sus posibilidades y preparar el Plan de Potencial.</p><p>Toca al autón de tu proyecto o elige Abrir puesto. Su plan de potencial y la conversación se abren juntos.</p>'};

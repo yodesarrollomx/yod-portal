@@ -1,5 +1,5 @@
-import {coreHeadline} from './core-observation.mjs?v=core1';
-import {workHeadline,safeWorkURL} from './work-observer.mjs?v=core1';
+import {coreHeadline} from './core-observation.mjs?v=m1705';
+import {workHeadline,safeWorkURL} from './work-observer.mjs?v=m1705';
 // The next step describes a human decision, never an automatic execution.
 export function recoveryNextStep(state){
  if(state.phase!=='ready')return 'Actualiza la conexión antes de decidir. El último registro puede haber cambiado.';
