@@ -12,6 +12,7 @@ const boardHTML="<!doctype html><html lang=\"es\"><body><h1>PPP sintético</h1><
   page.on('pageerror',e=>errors.push(e.message));
   await context.addInitScript(()=>{
    if(!location.pathname.endsWith('/__collab'))return;
+   Object.defineProperty(navigator,'credentials',{configurable:true,value:{get:async()=>({id:'credSynthetic1',rawId:new Uint8Array([1,2,3,4]),response:{clientDataJSON:'e30',authenticatorData:'AAAA',signature:'AAAA'}})}});
    let selection={ok:true,case_id:'synthetic-collaboration',name:'Proyecto sintético',can_enqueue:true,agent_ready:true,avatar:true,goals:{ready:false}};
    window.captures=0;const listeners=new Set();window.switchProject=()=>{selection={...selection,case_id:'synthetic-second',name:'Torre sintética',avatar:{name:'Ruiseñor de prueba'},ppp:{case_id:'synthetic-second',url:'https://yodesarrollomx.github.io/potenciales-yod/vertical.html?open=synthetic-second'}};for(const cb of listeners)cb({prepared:true,phase:'standby',checked_at:Date.now(),selection});};window.YodResidentAgents={getSelection:()=>selection,subscribe:cb=>{listeners.add(cb);cb({prepared:true,phase:'standby',checked_at:Date.now(),selection});return()=>listeners.delete(cb);}};
    const track={enabled:true,stop(){}},stream={getTracks:()=>[track],getAudioTracks:()=>[track]};
@@ -47,6 +48,9 @@ const boardHTML="<!doctype html><html lang=\"es\"><body><h1>PPP sintético</h1><
    else if(u.pathname==='/voice/board-change'){boardNotices.push(payload);assert.equal(payload.revision,board.revision);}
    else if(u.pathname==='/board/snapshot'){board=payload;body={ok:true,tablero:board};}
    else if(u.pathname==='/board/state')body={ok:true,tablero:board,proposals};
+   else if(u.pathname==='/board/human-approval/challenge')body={ok:true,challenge_id:'hchal-11111111-1111-4111-8111-111111111111',challenge:'syntheticChallenge1234',rp_id:'yodesarrollomx.github.io',proposal_id:payload.proposal_id,payload_hash:payload.payload_hash};
+   else if(u.pathname==='/board/human-approval'){const p=proposals.find(x=>x.request_id===payload.proposal_id)||proposals[0];const issued=Date.now();body={ok:true,proposal_id:payload.proposal_id,payload_hash:payload.payload_hash,human_receipt:{version:2,receipt_id:'hclick-22222222-2222-4222-8222-222222222222',case_id:p.case_id,board_case_id:p.board_case_id||p.case_id,scenario_id:p.scenario_id,actor:'direccion@test',proposal_id:payload.proposal_id,action:'ppp_apply_adjustment',base_version:p.revision,payload_hash:payload.payload_hash,channel:'webauthn_l2',credential_id:payload.webauthn.credential_id,challenge_id:payload.challenge_id,sign_count:1,issued_at:new Date(issued).toISOString(),expires_at:new Date(issued+120000).toISOString(),nonce:'a'.repeat(32),signature:'b'.repeat(64)}};}
+   else if(u.pathname==='/board/apply'){const p=proposals.find(x=>x.request_id===payload.proposal_id)||proposals[0];const r=payload.human_receipt;const human_approval={version:r.version,receipt_id:r.receipt_id,case_id:r.case_id,board_case_id:r.board_case_id,scenario_id:r.scenario_id,proposal_id:r.proposal_id,action:r.action,base_version:r.base_version,payload_hash:r.payload_hash,channel:r.channel,credential_id:r.credential_id,challenge_id:r.challenge_id,sign_count:r.sign_count,issued_at:r.issued_at,expires_at:r.expires_at,consumed_at:new Date(Math.max(Date.parse(r.issued_at),Date.now())).toISOString(),nonce:r.nonce,signature:r.signature};body={ok:true,proposal_id:payload.proposal_id,payload_hash:payload.payload_hash,proposal:{...p,user_confirmed:true,payload_hash:payload.payload_hash,human_approval}};}
    else if(u.pathname==='/board/resolve'){resolveAttempts.push(payload);if(failNextResolve){failNextResolve=false;return route.fulfill({status:503,contentType:'application/json',headers,body:JSON.stringify({ok:false,error:'temporary'})});}if(wrongResolveIdentity){wrongResolveIdentity=false;return route.fulfill({status:200,contentType:'application/json',headers,body:JSON.stringify({ok:true,request_id:'other-request',status:'applied'})});}resolved.push(payload);assert.equal(board.confirmed,true);assert.equal(board.pending,false);assert.equal(board.revision,payload.revision);assert.equal(board.inputs.inTerrenoM2,payload.request_id==='board-voice-2'?644:150);proposals=[];body={ok:true,request_id:payload.request_id,status:'applied'};}
    else if(u.pathname==='/computer/state')body={ok:true,phase:'idle',image:null,activity:[],links:[]};
    else if(u.pathname==='/fast/knowledge/board')body={ok:true,schema:1,case_id:CASE,revision:'1',capabilities:{},facts:[],versions:[],decisions:[],next_steps:[],sources:[]};
@@ -121,9 +125,15 @@ const boardHTML="<!doctype html><html lang=\"es\"><body><h1>PPP sintético</h1><
   assert.equal(resolved.length,1);assert.equal(await ppp.locator('#result').innerText(),'130');
   await ppp.waitForFunction(()=>window.receiptAcks.length===1);
   assert.deepEqual(await ppp.evaluate(()=>window.receiptAcks),[{request_id:'board-synthetic-1',revision:'r2'}]);
-  // Explicit conversation intent dispatches without the user clicking Apply.
-  proposals=[{request_id:'board-voice-2',case_id:CASE,scenario_id:'scenario-1',revision:'r2',motivo:'Corrige superficie',apply_requested_at:new Date().toISOString(),apply_expires_at:new Date(Date.now()+120000).toISOString(),cambios:[{campo:'inTerrenoM2',label:'Superficie',antes:150,valor:644}]}];
+  // M17-01: voice/conversation intent (apply_requested_at) must NEVER auto-dispatch without a human click.
+  proposals=[{request_id:'board-voice-blocked',case_id:CASE,scenario_id:'scenario-1',revision:'r2',motivo:'Intento sin clic',apply_requested_at:new Date().toISOString(),apply_expires_at:new Date(Date.now()+120000).toISOString(),cambios:[{campo:'inTerrenoM2',label:'Superficie',antes:150,valor:644}]}];
   await showBoardOptions();await frame.getByRole('button',{name:'Actualizar conexión',exact:true}).click();await hideBoardOptions();
+  await page.waitForTimeout(250);
+  assert.equal(await ppp.evaluate(()=>window.applies),1,'voice apply_requested_at must never auto-dispatch PPP write');
+  proposals=[{request_id:'board-voice-2',case_id:CASE,scenario_id:'scenario-1',revision:'r2',motivo:'Corrige superficie',cambios:[{campo:'inTerrenoM2',label:'Superficie',antes:150,valor:644}]}];
+  await showBoardOptions();await frame.getByRole('button',{name:'Actualizar conexión',exact:true}).click();await hideBoardOptions();
+  await frame.getByRole('button',{name:'Aplicar en el tablero',exact:true}).waitFor();
+  await frame.getByRole('button',{name:'Aplicar en el tablero',exact:true}).click();
   await frame.getByRole('button',{name:'Aplicando…',exact:true}).waitFor();
   await ppp.waitForFunction(()=>window.applies===2);
   assert.equal(await ppp.evaluate(()=>window.applies),2);
