@@ -397,7 +397,7 @@ if (open) {
   }
   dialog.querySelector('.voice-close').addEventListener('click', () => {if(active(voice.snapshot())&&!pilot(selection)){present(true);stopWatching?.();stopWatching=null;}else void dismiss();});
   dialog.addEventListener('cancel', event => {event.preventDefault();if(!compactVoice&&active(voice.snapshot())&&!pilot(selection))present(true);else void dismiss();});
-  dialog.addEventListener('close', () => {if(!switchingDialog&&!disposed)onDialogClose?.();}, sig);
+  dialog.addEventListener('close', () => {if(!dialog.open&&!switchingDialog&&!disposed)onDialogClose?.();}, sig);
   // Visibility alone is not a hangup; mobile permission prompts and app switching can hide the page.
   document.addEventListener('visibilitychange', () => {if (!document.hidden) void voice.refresh();}, sig);
   window.addEventListener('yod-data-invalidated',()=>{

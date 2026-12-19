@@ -850,3 +850,100 @@ test('R3-03 (O08) · Paneles internos diferidos de agent-workspace-core y voice-
   assert.match(voiceRt, /data-panel-retry/);
   assert.match(voiceRt, /&retry=\$\{retryCount\}/);
 });
+
+test('R4-02 (O06) · Cierre nativo tardío de A al cambiar A->B jamás invalida B ya abierto; cierre humano de B sí limpia y reabre', async () => {
+  const liveVoiceCore = fs.readFileSync(path.join(ROOT, 'despacho3d/live-voice-core.mjs'), 'utf8');
+  assert.match(liveVoiceCore, /dialog\.addEventListener\('close',\s*\(\)\s*=>\s*\{if\(!dialog\.open&&!switchingDialog&&!disposed\)onDialogClose\?\.\(\);\},/, 'live-voice-core verifica !dialog.open antes de propagar onDialogClose');
+
+  const { createVoiceController } = await imp('despacho3d/voice-controller.mjs');
+  let dialogOpen = false;
+  let dialogCase = null;
+  let closeDialogCb = null;
+  const pendingCloseTimers = [];
+
+  const fakeWin = {
+    location: { origin: 'https://yod-portal.pages.dev' },
+    crypto: { randomUUID: () => `voice-r4-${Math.random().toString(16).slice(2, 8)}` },
+    addEventListener() {}, removeEventListener() {}, dispatchEvent() {}
+  };
+
+  const voice = createVoiceController({
+    win: fakeWin,
+    doc: null,
+    runtimeLoader: async () => ({
+      mountVoiceRuntime: ({ onDialogClose }) => {
+        closeDialogCb = onDialogClose;
+        return {
+          isOpen: () => dialogOpen,
+          isDialogOpen: () => dialogOpen,
+          async closeSession() {
+            const closedCase = dialogCase;
+            dialogOpen = false;
+            dialogCase = null;
+            // Simula el evento nativo 'close' del <dialog> que el navegador entrega en una macrotask posterior!
+            pendingCloseTimers.push(setTimeout(() => closeDialogCb?.({ caseId: closedCase }), 10));
+          },
+          async openForCase(caseId) {
+            dialogOpen = true;
+            dialogCase = caseId;
+            return true;
+          },
+          dispose() {
+            while (pendingCloseTimers.length) clearTimeout(pendingCloseTimers.pop());
+            dialogOpen = false;
+            dialogCase = null;
+          }
+        };
+      }
+    })
+  });
+
+  // 1) Abrir A (sessionsCreated === 1)
+  assert.equal(await voice.openForCase('caso-A', 'ppp', { startVoice: true }), true);
+  assert.equal(voice.getState().sessionsCreated, 1);
+
+  // 2) Cambiar A -> B (sessionsCreated === 2) y esperar la entrega del evento 'close' tardío de A
+  assert.equal(await voice.openForCase('caso-B', 'ppp', { startVoice: true }), true);
+  const bSessionId = voice.getState().activeSessionId;
+  assert.equal(voice.getState().sessionsCreated, 2);
+
+  await new Promise(r => setTimeout(r, 35));
+  // Aunque el evento 'close' de A ya se entregó (y también disparando sin info con dialogOpen=true), B sigue activo!
+  closeDialogCb?.();
+  assert.equal(dialogOpen, true);
+  assert.equal(voice.getState().activeSessions, 1, 'R4-02: B sigue activo tras evento close tardío de A');
+  assert.equal(voice.getState().activeCaseId, 'caso-B');
+  assert.equal(voice.getState().activeSessionId, bSessionId, 'R4-02: conserva el mismo session_id de B');
+
+  // Re-solicitar B reutiliza sesión sin incrementar sessionsCreated (sigue en 2)!
+  assert.equal(await voice.openForCase('caso-B', 'ppp', { startVoice: true }), true);
+  assert.equal(voice.getState().sessionsCreated, 2, 'R4-02: volver a pedir B conserva sessionsCreated === 2');
+  assert.equal(voice.getState().activeSessionId, bSessionId);
+
+  // 3) Cierre humano real de B sí limpia a idle y permite reabrir limpiamente
+  dialogOpen = false;
+  dialogCase = null;
+  closeDialogCb?.();
+  assert.equal(voice.getState().activeSessions, 0);
+  assert.equal(voice.getState().phase, 'idle');
+
+  assert.equal(await voice.openForCase('caso-B', 'ppp', { startVoice: true }), true);
+  assert.equal(dialogOpen, true);
+  assert.equal(voice.getState().activeSessions, 1);
+  assert.equal(voice.getState().sessionsCreated, 3);
+
+  voice.dispose();
+});
+
+test('R4-03 (O08/O10) · Retrato compacto móvil de Avatar + recuperación sincronizada entre retrato lateral y pestaña Avatar', () => {
+  const voiceRt = fs.readFileSync(path.join(ROOT, 'despacho3d/panels/voice-runtime.mjs'), 'utf8');
+  const wsCss = fs.readFileSync(path.join(ROOT, 'despacho3d/agent-workspace.css'), 'utf8');
+
+  assert.match(voiceRt, /panel-error-boundary-compact/, 'voice-runtime emite variante compacta para retrato lateral');
+  assert.match(voiceRt, /Reintentar carga de avatar/, 'botón compacto tiene aria-label accesible explícito');
+  assert.match(voiceRt, /createAvatarCardFactory/, 'fábrica compartida sincroniza recuperación entre retrato y pestaña Avatar');
+  assert.match(voiceRt, /notifyLoaded/, 'al cargar avatar-card.mjs notifica a todos los consumidores registrados');
+
+  assert.match(wsCss, /@media\(max-width:850px\)\{[^}]*\.station-profile-portrait\{[^}]*overflow:hidden/, 'retrato móvil recorta estrictamente su caja de 40x56px');
+  assert.match(wsCss, /\.station-profile-portrait\s+\.panel-error-boundary\.panel-error-boundary-compact\{[^}]*width:40px;max-width:40px;height:44px;max-height:44px/, 'alerta compacta móvil contenida en <= 40x44px');
+});

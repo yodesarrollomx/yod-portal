@@ -51,9 +51,15 @@ export function createVoiceController({
     };
   }
 
-  // R3-02: Sync internal runtime dialog dismissal back into voice-controller state.
-  function handleRuntimeDialogClosed() {
+  // R3-02 / R4-02: Sync internal runtime dialog dismissal back into voice-controller state,
+  // ignoring late native 'close' events from a previous case once the next case's dialog is already open.
+  function handleRuntimeDialogClosed(info = null) {
     if (disposed || closingForSwitch) return;
+    if (runtime && typeof runtime.isDialogOpen === 'function' && runtime.isDialogOpen()) return;
+    if (info && activeSession) {
+      if (info.sessionSeq != null && activeSession.session_seq != null && info.sessionSeq !== activeSession.session_seq) return;
+      if (info.caseId && activeSession.case_id && info.caseId !== activeSession.case_id) return;
+    }
     if (activeSession && activeSession.usesRuntimeDialog) {
       activeSession.status = 'closed';
       activeSession.close_reason = 'dialog_close';
@@ -210,6 +216,7 @@ export function createVoiceController({
         sessionsCreated++;
         activeSession = {
           session_id: sid,
+          session_seq: sessionsCreated,
           case_id: targetCaseId,
           status: 'active',
           started_at: Date.now(),

@@ -233,7 +233,7 @@ test('O03 · Positiva y Negativa: destino canónico SYS-DESPACHO + allowlist leg
   assert.match(read('os/shell.js'), /'SYS-DESPACHO': 'https:\/\/yodesarrollomx\.github\.io\/yod-portal\/os\/#\/despacho'/);
 });
 
-test('O04 / R3-01 · Positiva y Negativa: purga acotada por origen, ruta raíz y nombres exactos del Despacho Retro', async () => {
+test('O04 / R3-01 / R4-01 · Positiva y Negativa: purga acotada por origen, ruta raíz y nombres propios de YOD/Despacho Retro + idempotencia', async () => {
   const manifest = JSON.parse(read('os/manifest.webmanifest'));
   assert.equal(manifest.start_url, './');
   assert.doesNotMatch(JSON.stringify(manifest), /retro/i);
@@ -250,29 +250,51 @@ test('O04 / R3-01 · Positiva y Negativa: purga acotada por origen, ruta raíz y
     ['https://example.org/despacho-retro/index.html', true],
     ['https://yod-portal.pages.dev/os/app.js', true]
   ]);
+  const bareRetroEntries = new Map([
+    ['https://yod-portal.pages.dev/otra-app/retro/theme.css', true]
+  ]);
+  const retroCacheEntries = new Map([
+    ['https://yod-portal.pages.dev/otra-app/retro/data.json', true]
+  ]);
+  const retroClientesEntries = new Map([
+    ['https://yod-portal.pages.dev/clientes/retro-v1.json', true]
+  ]);
   const feedbackEntries = new Map([
     ['https://yod-portal.pages.dev/clientes/retroalimentacion.json', true]
   ]);
   const despachoFeedbackEntries = new Map([
     ['https://yod-portal.pages.dev/encuestas/satisfaccion.json', true]
   ]);
+  const mkCache = map => ({
+    keys: async () => [...map.keys()].map(url => ({ url })),
+    delete: async req => map.delete(req.url)
+  });
   const cacheStore = new Map([
     ['yod-retro-v1', { keys: async () => [], delete: async () => true }],
     ['yod-despacho-retro-v1', { keys: async () => [], delete: async () => true }],
-    ['retroalimentacion-clientes-v1', {
-      keys: async () => [...feedbackEntries.keys()].map(url => ({ url })),
-      delete: async req => feedbackEntries.delete(req.url)
-    }],
-    ['yod-despacho-retroalimentacion-v1', {
-      keys: async () => [...despachoFeedbackEntries.keys()].map(url => ({ url })),
-      delete: async req => despachoFeedbackEntries.delete(req.url)
-    }],
-    ['yod-portal-shared', {
-      keys: async () => [...sharedEntries.keys()].map(url => ({ url })),
-      delete: async req => sharedEntries.delete(req.url)
-    }]
+    ['retro', mkCache(bareRetroEntries)],
+    ['retro-cache', mkCache(retroCacheEntries)],
+    ['retro-v1-clientes', mkCache(retroClientesEntries)],
+    ['retroalimentacion-clientes-v1', mkCache(feedbackEntries)],
+    ['yod-despacho-retroalimentacion-v1', mkCache(despachoFeedbackEntries)],
+    ['yod-portal-shared', mkCache(sharedEntries)]
   ]);
   const unregistered = [];
+  const activeWorkers = [
+    { active: { scriptURL: 'https://yod-portal.pages.dev/despacho-retro/sw.js' }, scope: 'https://yod-portal.pages.dev/despacho-retro/', id: 'despacho-retro' },
+    { active: { scriptURL: 'https://yod-portal.pages.dev/yod-portal/despacho-retro/sw.js' }, scope: 'https://yod-portal.pages.dev/yod-portal/despacho-retro/', id: 'yod-portal-despacho-retro' },
+    { active: { scriptURL: 'https://yod-portal.pages.dev/otra-app/despacho-retro/sw.js' }, scope: 'https://yod-portal.pages.dev/otra-app/despacho-retro/', id: 'otra-app' },
+    { active: { scriptURL: 'https://example.org/despacho-retro/sw.js' }, scope: 'https://example.org/despacho-retro/', id: 'foreign-origin' },
+    { active: { scriptURL: 'https://yod-portal.pages.dev/os/sw.js' }, scope: 'https://yod-portal.pages.dev/os/', id: 'os' }
+  ];
+  let liveWorkers = activeWorkers.map(w => ({
+    ...w,
+    unregister: async () => {
+      unregistered.push(w.id);
+      liveWorkers = liveWorkers.filter(item => item.id !== w.id);
+      return true;
+    }
+  }));
   const win = {
     location: { origin: 'https://yod-portal.pages.dev', href: 'https://yod-portal.pages.dev/os/' },
     caches: {
@@ -282,13 +304,7 @@ test('O04 / R3-01 · Positiva y Negativa: purga acotada por origen, ruta raíz y
     },
     navigator: {
       serviceWorker: {
-        getRegistrations: async () => [
-          { active: { scriptURL: 'https://yod-portal.pages.dev/despacho-retro/sw.js' }, scope: 'https://yod-portal.pages.dev/despacho-retro/', unregister: async () => { unregistered.push('despacho-retro'); return true; } },
-          { active: { scriptURL: 'https://yod-portal.pages.dev/yod-portal/despacho-retro/sw.js' }, scope: 'https://yod-portal.pages.dev/yod-portal/despacho-retro/', unregister: async () => { unregistered.push('yod-portal-despacho-retro'); return true; } },
-          { active: { scriptURL: 'https://yod-portal.pages.dev/otra-app/despacho-retro/sw.js' }, scope: 'https://yod-portal.pages.dev/otra-app/despacho-retro/', unregister: async () => { unregistered.push('otra-app'); return true; } },
-          { active: { scriptURL: 'https://example.org/despacho-retro/sw.js' }, scope: 'https://example.org/despacho-retro/', unregister: async () => { unregistered.push('foreign-origin'); return true; } },
-          { active: { scriptURL: 'https://yod-portal.pages.dev/os/sw.js' }, scope: 'https://yod-portal.pages.dev/os/', unregister: async () => { unregistered.push('os'); return true; } }
-        ]
+        getRegistrations: async () => [...liveWorkers]
       }
     }
   };
@@ -300,8 +316,12 @@ test('O04 / R3-01 · Positiva y Negativa: purga acotada por origen, ruta raíz y
 
   assert.equal(cacheStore.has('yod-retro-v1'), false, 'yod-retro-v1 eliminada');
   assert.equal(cacheStore.has('yod-despacho-retro-v1'), false, 'yod-despacho-retro-v1 eliminada');
-  assert.equal(cacheStore.has('retroalimentacion-clientes-v1'), true, 'retroalimentacion-clientes-v1 conservada');
-  assert.equal(cacheStore.has('yod-despacho-retroalimentacion-v1'), true, 'yod-despacho-retroalimentacion-v1 conservada');
+  for (const neighbor of ['retro', 'retro-cache', 'retro-v1-clientes', 'retroalimentacion-clientes-v1', 'yod-despacho-retroalimentacion-v1']) {
+    assert.equal(cacheStore.has(neighbor), true, `R4-01: caché ajena "${neighbor}" conservada íntegra`);
+  }
+  assert.equal(bareRetroEntries.size, 1);
+  assert.equal(retroCacheEntries.size, 1);
+  assert.equal(retroClientesEntries.size, 1);
   assert.equal(feedbackEntries.size, 1);
   assert.equal(despachoFeedbackEntries.size, 1);
 
@@ -314,7 +334,13 @@ test('O04 / R3-01 · Positiva y Negativa: purga acotada por origen, ruta raíz y
   assert.equal(sharedEntries.has('https://example.org/os/?office=retro'), true, 'Otro origen https://example.org/os/?office=retro conservado');
   assert.equal(sharedEntries.has('https://example.org/despacho-retro/index.html'), true, 'Otro origen despacho-retro conservado');
   assert.equal(sharedEntries.has('https://yod-portal.pages.dev/os/app.js'), true);
-  assert.deepEqual(unregistered, ['despacho-retro', 'yod-portal-despacho-retro']);
+  assert.deepEqual(unregistered.sort(), ['despacho-retro', 'yod-portal-despacho-retro']);
+
+  // R4-01: Segunda ejecución consecutiva produce 0 eliminaciones (idempotente).
+  const report2 = await purgeLegacyRetroCaches(win);
+  assert.equal(report2.removedCaches, 0, 'R4-01: 2ª ejecución consecutiva elimina 0 cachés');
+  assert.equal(report2.removedEntries, 0, 'R4-01: 2ª ejecución consecutiva elimina 0 entradas');
+  assert.equal(report2.unregisteredWorkers, 0, 'R4-01: 2ª ejecución consecutiva desregistra 0 SW');
 });
 
 test('Exclusión PR #398 · 0 ediciones en los 16 archivos prohibidos de Sala de Edición / Embudo', () => {

@@ -50,8 +50,8 @@
     return {changed:changed,pathname:nextPath,search:nextSearch,hash:nextHash,href:nextHref||nextRelative};
   }
 
-  // O04 / R3-01: Limpieza defensiva estrictamente acotada al mismo origen, rutas raíz del Portal/Despacho
-  // y nombres explícitos del Despacho Retro. Jamás toca otro origen ni apps/cachés vecinas.
+  // O04 / R3-01 / R4-01: Limpieza defensiva estrictamente acotada al mismo origen, rutas raíz del Portal/Despacho
+  // y nombres históricos inequívocamente propios de YOD/Despacho Retro. Jamás toca otro origen ni apps/cachés vecinas.
   function resolveBaseOrigin(win){
     try{
       if(win&&win.location){
@@ -95,7 +95,7 @@
     return false;
   }
   function isLegacyRetroCacheName(name){
-    return /^(?:yod-)?(?:despacho-)?retro(?:[-_.:/](?:v?\d[\w.-]*|cache|static|app|legacy))*$/i.test(String(name||'').trim());
+    return /^(?:yod-retro|yod-despacho-retro|despacho-retro)(?:[-_.:/](?:v?\d+(?:\.\d+)*|cache|static|app|legacy))*$/i.test(String(name||'').trim());
   }
   function isLegacyRetroEntryUrl(rawUrl,win){
     var parts=parseScopedUrl(rawUrl,win);
