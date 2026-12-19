@@ -183,20 +183,46 @@ export function createWorkspace({mountAvatarCard,container,getSelection,transpor
  const el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
  const button=(label,click)=>{const b=el('button',label);b.type='button';b.addEventListener('click',click);return b;};
  const nativeRecovery=createNativeVolumeRecovery();
- let documentTray=null,documentTrayMod=null,documentTrayLoading=null,moacMod=null,moacLoading=null,lastMoacRaw=null,moacModel={phase:'loading',notice:'Consultando el MOAC del proyecto…'};
+ let documentTray=null,documentTrayMod=null,documentTrayLoading=null,documentTrayRetry=0,moacMod=null,moacLoading=null,moacRetry=0,lastMoacRaw=null,moacModel={phase:'loading',notice:'Consultando el MOAC del proyecto…'};
+ function clearLazyError(host,panelKey){
+  host?.querySelector?.('[data-lazy-error="'+panelKey+'"]')?.remove?.();
+ }
+ function renderLazyError(host,label,panelKey,onRetry){
+  if(!host||disposed)return;
+  clearLazyError(host,panelKey);
+  const box=el('div',undefined,'panel-error-boundary');
+  box.setAttribute('role','alert');
+  box.setAttribute('data-panel-error',panelKey);
+  box.setAttribute('data-lazy-error',panelKey);
+  const retryBtn=button('Reintentar',()=>{box.remove();onRetry();});
+  retryBtn.className='panel-retry-button';
+  retryBtn.setAttribute('data-panel-retry',panelKey);
+  box.append(
+   el('strong','No se pudo cargar '+label+'.'),
+   el('p','Tu expediente, borrador, conversación y la escena 3D siguen operando normalmente. Revisa tu conexión e intenta de nuevo.'),
+   retryBtn
+  );
+  host.prepend(box);
+ }
  function paintMoac(){
   if(tab!=='moac'&&!moacMod)return;
   if(moacMod){
+   clearLazyError(sections.moac,'moac');
    if(lastMoacRaw)moacModel=moacMod.nativeMoac(lastMoacRaw.raw,lastMoacRaw.id);
    moacMod.paintNativeMoac({container:sections.moac,model:moacModel,refresh:()=>void readSources(),doc});
    return;
   }
   if(!moacLoading){
    const own=generation;
-   moacLoading=import('./native-moac.mjs?v=m1705').then(mod=>{
+   clearLazyError(sections.moac,'moac');
+   const spec=moacRetry>0?'./native-moac.mjs?v=m1705&retry='+moacRetry:'./native-moac.mjs?v=m1705';
+   moacLoading=import(spec).then(mod=>{
     moacMod=mod;
     if(!disposed&&own===generation&&tab==='moac')paintMoac();
-   }).catch(()=>{}).finally(()=>{moacLoading=null;});
+   }).catch(()=>{
+    moacRetry++;
+    if(!disposed&&own===generation)renderLazyError(sections.moac,'MOAC del proyecto','moac',()=>{paintMoac();});
+   }).finally(()=>{moacLoading=null;});
   }
  }
  async function mountSourcesTray(){
@@ -204,11 +230,18 @@ export function createWorkspace({mountAvatarCard,container,getSelection,transpor
   const own=generation,docs=conversation.documents,caseName=selected.name;
   if(!documentTrayMod){
    if(!documentTrayLoading){
-    documentTrayLoading=import('./document-tray.mjs?v=m1705').then(mod=>{documentTrayMod=mod;return mod;}).catch(()=>null).finally(()=>{documentTrayLoading=null;});
+    clearLazyError(sections.sources,'sources');
+    const spec=documentTrayRetry>0?'./document-tray.mjs?v=m1705&retry='+documentTrayRetry:'./document-tray.mjs?v=m1705';
+    documentTrayLoading=import(spec).then(mod=>{documentTrayMod=mod;return mod;}).catch(()=>{
+     documentTrayRetry++;
+     if(!disposed&&own===generation)renderLazyError(sections.sources,'Expediente y fuentes','sources',()=>{void mountSourcesTray();});
+     return null;
+    }).finally(()=>{documentTrayLoading=null;});
    }
    await documentTrayLoading;
   }
   if(disposed||own!==generation||!documentTrayMod||!conversation)return;
+  clearLazyError(sections.sources,'sources');
   documentTray?.destroy();documentTray=documentTrayMod.mountDocumentTray({container:sections.sources,documents:docs,doc});
   const receipt=el('section');receipt.className='workspace-source-receipt';receipt.setAttribute('aria-label','Estado de las fuentes');
   receipt.append(el('h3','Expediente consultado'),el('p',docs.length+' fuente(s) registradas para '+caseName+'.'),el('p','Consulta: '+new Date().toLocaleString('es-MX',{timeZone:'America/Hermosillo'})+' · Hermosillo. Esta consulta confirma el índice, no la lectura de cada documento.'),button('Actualizar fuentes',()=>void readSources()));sections.sources.prepend(receipt);
@@ -240,44 +273,62 @@ export function createWorkspace({mountAvatarCard,container,getSelection,transpor
  const openRecorder=()=>{const caseId=selected?.case_id;if(!caseId||getSelection()?.case_id!==caseId)return;const url=new URL('../reuniones/',win.location.href);url.searchParams.set('case_id',caseId);win.open(url.href,'_blank','noopener,noreferrer');};
  sections.ppp.append(button('Grabar reunión del proyecto',openRecorder));
  sections.meeting.append(button('Grabar reunión del proyecto',openRecorder),button('Ver entregas vinculadas en MOAC',()=>setTab('moac')));
- // R2-02 (O05): Deferred heavy panels — 0 bytes downloaded until their tab is actually opened.
- function createLazyPanel(loadModule,createInstance){
-  let inst=null,loading=null;
-  function ensure(){
+ // R2-02 / R3-03 (O05, O08): Deferred heavy panels — 0 bytes at startup/prepareNearby,
+ // isolated role="alert" + Reintentar + &retry=N recovery on HTTP 503/network failure.
+ function createLazyPanel(modulePath,createInstance,{host,label,key,onError=null}){
+  let inst=null,loading=null,retryCount=0,lastAction=null;
+  function spec(){return retryCount>0?modulePath+'&retry='+retryCount:modulePath;}
+  function ensure(retryAction){
+   if(retryAction)lastAction=retryAction;
    if(disposed)return Promise.resolve(null);
-   if(inst)return Promise.resolve(inst);
+   if(inst){clearLazyError(host,key);return Promise.resolve(inst);}
    if(!loading){
-    loading=loadModule().then(mod=>{
+    clearLazyError(host,key);
+    const currentSpec=spec();
+    loading=import(currentSpec).then(mod=>{
      if(disposed)return null;
+     clearLazyError(host,key);
      inst=createInstance(mod);
      return inst;
-    }).catch(()=>null).finally(()=>{loading=null;});
+    }).catch(()=>{
+     retryCount++;
+     if(!disposed){
+      onError?.();
+      renderLazyError(host,label,key,()=>{
+       const fn=lastAction;
+       if(fn)void fn();
+       else void ensure();
+      });
+     }
+     return null;
+    }).finally(()=>{loading=null;});
    }
    return loading;
   }
-  return {ensure,get:()=>inst,dispose(){if(inst){try{inst.dispose?.();inst.clear?.();}catch{}inst=null;}}};
+  return {ensure,get:()=>inst,clearError:()=>clearLazyError(host,key),dispose(){lastAction=null;clearLazyError(host,key);if(inst){try{inst.dispose?.();inst.clear?.();}catch{}inst=null;}}};
  }
- const archiveSlot=createLazyPanel(()=>import('./meeting-archive.mjs?v=m1705'),m=>m.mountMeetingArchive({container:sections.meeting,request,getCase:()=>selected&&getSelection()?.case_id===selected.case_id?selected.case_id:null,doc}));
- const archive={open(id){const own=generation;return archiveSlot.ensure().then(i=>{if(!disposed&&own===generation)return i?.open?.(id);});},clear(){archiveSlot.get()?.clear?.();},dispose(){archiveSlot.dispose();}};
+ const archiveHost=el('div',undefined,'meeting-archive-host');sections.meeting.append(archiveHost);
+ const archiveSlot=createLazyPanel('./meeting-archive.mjs?v=m1705',m=>m.mountMeetingArchive({container:archiveHost,request,getCase:()=>selected&&getSelection()?.case_id===selected.case_id?selected.case_id:null,doc}),{host:archiveHost,label:'Archivo de reuniones',key:'meeting-archive'});
+ const archive={open(id){const own=generation;return archiveSlot.ensure(()=>archive.open(id)).then(i=>{if(!disposed&&own===generation)return i?.open?.(id);});},clear(){archiveSlot.clearError();archiveSlot.get()?.clear?.();},dispose(){archiveSlot.dispose();}};
  const avatarCard=mountAvatarCard({container:sections.avatar,doc,win,onNavigate:setTab});
  const councilHost=el('section',undefined,'council-panel');sections.meeting.prepend(councilHost);
- const councilSlot=createLazyPanel(()=>import('./council-view.mjs?v=m1705'),m=>m.mountCouncil({container:councilHost,request,getCase:()=>selected&&getSelection()?.case_id===selected.case_id?selected.case_id:null,canWrite:()=>!!selected?.can_enqueue&&getSelection()?.case_id===selected.case_id,doc,onState:state=>win.dispatchEvent(new CustomEvent('yod-council-state',{detail:state}))}));
- const council={open(id){const own=generation;return councilSlot.ensure().then(i=>{if(!disposed&&own===generation)return i?.open?.(id);});},refresh(){return councilSlot.get()?.refresh?.();},clear(){councilSlot.get()?.clear?.();},dispose(){councilSlot.dispose();}};
+ const councilSlot=createLazyPanel('./council-view.mjs?v=m1705',m=>m.mountCouncil({container:councilHost,request,getCase:()=>selected&&getSelection()?.case_id===selected.case_id?selected.case_id:null,canWrite:()=>!!selected?.can_enqueue&&getSelection()?.case_id===selected.case_id,doc,onState:state=>win.dispatchEvent(new CustomEvent('yod-council-state',{detail:state}))}),{host:councilHost,label:'Consejo y entregas',key:'council'});
+ const council={open(id){const own=generation;return councilSlot.ensure(()=>council.open(id)).then(i=>{if(!disposed&&own===generation)return i?.open?.(id);});},refresh(){return councilSlot.get()?.refresh?.();},clear(){councilSlot.clearError();councilSlot.get()?.clear?.();},dispose(){councilSlot.dispose();}};
  const presentationHost=el('div');sections.meeting.append(presentationHost);
- const meetingSlot=createLazyPanel(()=>import('./meeting-view.mjs?v=m1705'),m=>m.mountMeeting({container:presentationHost,getCase:()=>selected&&getSelection()?.case_id===selected.case_id?selected.case_id:null,doc,win,onPresent,
+ const meetingSlot=createLazyPanel('./meeting-view.mjs?v=m1705',m=>m.mountMeeting({container:presentationHost,getCase:()=>selected&&getSelection()?.case_id===selected.case_id?selected.case_id:null,doc,win,onPresent,
   onSlide:slide=>win.dispatchEvent(new CustomEvent('yod-meeting-slide',{detail:slide})),
   canReview:()=>!!selected?.can_enqueue&&getSelection()?.case_id===selected.case_id,
   onReview:async value=>{const own=generation;const goal=await reviewPresentedGoal(tasks,value,()=>own===generation&&selected?.case_id===value.case_id&&getSelection()?.case_id===value.case_id);if(goal)win.dispatchEvent(new CustomEvent('yod-goals-changed'));return goal;},
-  onNext:value=>{if(selected?.case_id!==value.case_id)return;setTab('tasks');newGoal.open=true;goalInputs.title.focus();}}));
- const meeting={open(g,id,name){const own=generation;return meetingSlot.ensure().then(i=>{if(!disposed&&own===generation)return i?.open?.(g,id,name);});},hide(){meetingSlot.get()?.hide?.();},clear(){meetingSlot.get()?.clear?.();},snapshot:()=>meetingSlot.get()?.snapshot?.()||null,dispose(){meetingSlot.dispose();}};
- const knowledgeSlot=createLazyPanel(()=>import('./knowledge-board.mjs?v=m1705'),m=>m.mountKnowledgeBoard({container:sections.knowledge,request,getCase:()=>selected&&getSelection()?.case_id===selected.case_id?selected.case_id:null,onUnauthorized:()=>clear(),doc,win}));
- const knowledge={open(id){const own=generation;return knowledgeSlot.ensure().then(i=>{if(!disposed&&own===generation)return i?.open?.(id);});},hide(){knowledgeSlot.get()?.hide?.();},reset(){knowledgeSlot.get()?.reset?.();},dispose(){knowledgeSlot.dispose();}};
+  onNext:value=>{if(selected?.case_id!==value.case_id)return;setTab('tasks');newGoal.open=true;goalInputs.title.focus();}}),{host:presentationHost,label:'Presentación de entregas',key:'meeting'});
+ const meeting={open(g,id,name){const own=generation;return meetingSlot.ensure(()=>meeting.open(g,id,name)).then(i=>{if(!disposed&&own===generation)return i?.open?.(g,id,name);});},hide(){meetingSlot.get()?.hide?.();},clear(){meetingSlot.clearError();meetingSlot.get()?.clear?.();},snapshot:()=>meetingSlot.get()?.snapshot?.()||null,dispose(){meetingSlot.dispose();}};
+ const knowledgeSlot=createLazyPanel('./knowledge-board.mjs?v=m1705',m=>m.mountKnowledgeBoard({container:sections.knowledge,request,getCase:()=>selected&&getSelection()?.case_id===selected.case_id?selected.case_id:null,onUnauthorized:()=>clear(),doc,win}),{host:sections.knowledge,label:'Notas y versiones',key:'knowledge'});
+ const knowledge={open(id){const own=generation;return knowledgeSlot.ensure(()=>knowledge.open(id)).then(i=>{if(!disposed&&own===generation)return i?.open?.(id);});},hide(){knowledgeSlot.get()?.hide?.();},reset(){knowledgeSlot.clearError();knowledgeSlot.get()?.reset?.();},dispose(){knowledgeSlot.dispose();}};
  const browser=sections.browser,form=el('form',undefined,'workspace-address'),address=el('input');address.type='url';address.placeholder='https://…';address.setAttribute('aria-label','Dirección del navegador');address.required=true;
  const go=el('button','Abrir');go.type='submit';form.append(address,go);
  const workBoard=el('section',undefined,'workspace-work-board');workBoard.setAttribute('aria-label','Bandeja de encargos');sections.activity.append(workBoard);
  const liveDetail=el('details',undefined,'workspace-live-detail'),liveHost=el('div');liveDetail.append(el('summary','Ver ejecución observada'),liveHost);sections.activity.append(liveDetail);
- const workViewSlot=createLazyPanel(()=>import('./work-view.mjs?v=m1705'),m=>m.mountWorkView({container:liveHost,getCase:()=>selected&&getSelection()?.case_id===selected.case_id?selected.case_id:null,win,doc,onTasks:()=>setTab('tasks')}));
- const workView={refresh(){const own=generation;return workViewSlot.ensure().then(i=>{if(!disposed&&own===generation)return i?.refresh?.();});},clear(){workViewSlot.get()?.clear?.();},dispose(){workViewSlot.dispose();}};
+ const workViewSlot=createLazyPanel('./work-view.mjs?v=m1705',m=>m.mountWorkView({container:liveHost,getCase:()=>selected&&getSelection()?.case_id===selected.case_id?selected.case_id:null,win,doc,onTasks:()=>setTab('tasks')}),{host:liveHost,label:'Trabajo y actividad',key:'work',onError:()=>{liveDetail.open=true;}});
+ const workView={refresh(){const own=generation;return workViewSlot.ensure(()=>workView.refresh()).then(i=>{if(!disposed&&own===generation)return i?.refresh?.();});},clear(){workViewSlot.clearError();workViewSlot.get()?.clear?.();},dispose(){workViewSlot.dispose();}};
  const location=el('p','Ninguna página abierta.','workspace-location'),image=el('img');image.alt='Última captura del navegador del autón';image.hidden=true;
  const caption=el('p','Pide al autón que abra una página o escribe su dirección.','workspace-caption'),controls=el('div',undefined,'workspace-controls');
  controls.append(button('Subir',()=>void command('navegador_desplazar',{direccion:'arriba'})),button('Bajar',()=>void command('navegador_desplazar',{direccion:'abajo'})),button('Actualizar vista',()=>void refresh()));

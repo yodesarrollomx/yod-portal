@@ -741,3 +741,112 @@ test('R2-04 (O07/O08) · Error boundary flotante con Reintentar + &retry=N y can
   voice.dispose();
   loader.dispose();
 });
+
+test('R3-02 (O06) · Voz: 2 aperturas simultáneas mismo caso (1 apertura), cambio A->B sin autocancelar, y cierre interno->reapertura real', async () => {
+  const { createVoiceController } = await imp('despacho3d/voice-controller.mjs');
+  let dialogOpen = false;
+  let dialogCase = null;
+  let openCalls = [];
+  let closeDialogCb = null;
+
+  const fakeWin = {
+    location: { origin: 'https://yod-portal.pages.dev' },
+    crypto: { randomUUID: () => `voice-r3-${openCalls.length + 1}` },
+    addEventListener() {}, removeEventListener() {}, dispatchEvent() {}
+  };
+
+  const voice = createVoiceController({
+    win: fakeWin,
+    doc: null,
+    runtimeLoader: async () => ({
+      mountVoiceRuntime: ({ onDialogClose }) => {
+        closeDialogCb = onDialogClose;
+        return {
+          isOpen: () => dialogOpen,
+          isDialogOpen: () => dialogOpen,
+          async closeSession() {
+            dialogOpen = false;
+            dialogCase = null;
+          },
+          async openForCase(caseId) {
+            await new Promise(r => setTimeout(r, 15));
+            if (caseId === 'caso-denegado') return false;
+            if (dialogOpen && dialogCase && dialogCase !== caseId) return false;
+            openCalls.push(caseId);
+            dialogOpen = true;
+            dialogCase = caseId;
+            return true;
+          },
+          dispose() { dialogOpen = false; dialogCase = null; }
+        };
+      }
+    })
+  });
+
+  // 1) Two concurrent opens for same case A -> BOTH succeed with exactly 1 effective open!
+  const [ok1, ok2] = await Promise.all([
+    voice.openForCase('caso-A', 'ppp', { startVoice: true }),
+    voice.openForCase('caso-A', 'ppp', { startVoice: true })
+  ]);
+  assert.equal(ok1, true, 'Primera apertura concurrente A exitosa');
+  assert.equal(ok2, true, 'Segunda apertura concurrente A comparte singleflight y es exitosa');
+  assert.deepEqual(openCalls, ['caso-A'], 'Exactamente 1 apertura efectiva');
+  assert.equal(voice.getState().sessionsCreated, 1);
+  assert.equal(voice.getState().activeSessions, 1);
+  assert.equal(voice.getState().activeCaseId, 'caso-A');
+  assert.equal(dialogOpen, true);
+
+  // 2) Case switch A -> B closes A without cancelling B's own generation and opens B exactly once!
+  const switchOk = await voice.openForCase('caso-B', 'ppp', { startVoice: true });
+  assert.equal(switchOk, true, 'Cambio A->B abre B limpiamente');
+  assert.deepEqual(openCalls, ['caso-A', 'caso-B'], 'B se abre exactamente 1 vez');
+  assert.equal(voice.getState().activeCaseId, 'caso-B');
+  assert.equal(voice.getState().activeSessions, 1);
+  assert.equal(voice.getState().phase, 'active');
+  assert.equal(dialogOpen, true);
+  assert.equal(dialogCase, 'caso-B');
+
+  // 3) Internal dialog close -> voiceController transitions to idle -> reopen B really reopens dialog!
+  dialogOpen = false;
+  dialogCase = null;
+  closeDialogCb();
+  assert.equal(voice.getState().phase, 'idle', 'Cierre interno del diálogo sincroniza controlador a idle');
+  assert.equal(voice.getState().activeSessions, 0);
+
+  const reopenOk = await voice.openForCase('caso-B', 'ppp', { startVoice: true });
+  assert.equal(reopenOk, true, 'Reapertura tras cierre interno exitosa');
+  assert.equal(dialogOpen, true, 'Diálogo vuelve a quedar realmente abierto');
+  assert.equal(dialogCase, 'caso-B');
+  assert.deepEqual(openCalls, ['caso-A', 'caso-B', 'caso-B']);
+
+  // 4) Rejected case -> false, 0 fake sessions, idle!
+  const beforeCreated = voice.getState().sessionsCreated;
+  const deniedOk = await voice.openForCase('caso-denegado', 'ppp', { startVoice: true });
+  assert.equal(deniedOk, false);
+  assert.equal(voice.getState().sessionsCreated, beforeCreated);
+  assert.equal(voice.getState().activeSessions, 0);
+  assert.equal(voice.getState().phase, 'idle');
+
+  voice.dispose();
+});
+
+test('R3-03 (O08) · Paneles internos diferidos de agent-workspace-core y voice-runtime tienen frontera role="alert" + Reintentar + &retry=N (0 catch silenciosos)', () => {
+  const wsCore = fs.readFileSync(path.join(ROOT, 'despacho3d/agent-workspace-core.mjs'), 'utf8');
+  const voiceRt = fs.readFileSync(path.join(ROOT, 'despacho3d/panels/voice-runtime.mjs'), 'utf8');
+
+  // Zero silent .catch(()=>null) or .catch(()=>{}) swallowing deferred module load failures!
+  assert.doesNotMatch(wsCore, /import\([^)]+\)\.then[\s\S]{0,160}\.catch\(\(\)=>(?:null|\{\})\)/, 'agent-workspace-core no debe tragar fallos de import() silenciosamente');
+  assert.doesNotMatch(voiceRt, /import\([^)]+\)\.then[\s\S]{0,160}\.catch\(\(\)\s*=>\s*null\)/, 'voice-runtime no debe tragar fallos de avatar-card.mjs silenciosamente');
+
+  // All 7 internal deferred workspace modules + avatar-card have explicit &retry= + role="alert" + data-panel-retry.
+  for (const mod of ['knowledge-board.mjs', 'council-view.mjs', 'meeting-view.mjs', 'meeting-archive.mjs', 'work-view.mjs', 'document-tray.mjs', 'native-moac.mjs']) {
+    assert.match(wsCore, new RegExp(mod.replace('.', '\\.')), `agent-workspace-core referencia diferida a ${mod}`);
+  }
+  assert.match(wsCore, /renderLazyError/);
+  assert.match(wsCore, /box\.setAttribute\('role','alert'\)/);
+  assert.match(wsCore, /data-panel-retry/);
+  assert.match(wsCore, /&retry=/);
+  assert.match(voiceRt, /setAttribute\('role', 'alert'\)/);
+  assert.match(voiceRt, /data-panel-retry/);
+  assert.match(voiceRt, /&retry=\$\{retryCount\}/);
+});

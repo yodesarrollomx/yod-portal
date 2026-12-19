@@ -1,6 +1,6 @@
-// M17-05 · Runtime diferido de Voz (O05/R2-02/R2-03/R2-05).
-// Descarga únicamente bajo demanda; comparte el frameTransport único de office-state
-// y carga avatar-card.mjs solo cuando el retrato/avatar realmente se abre (0 descarga en prepareNearby).
+// M17-05 · Runtime diferido de Voz (O05/O08/R2-02/R2-03/R2-05/R3-02/R3-03).
+// Descarga únicamente bajo demanda; comparte el frameTransport único de office-state,
+// propaga cierres internos del diálogo al controlador de Voz y aplica recuperación O08 en avatar-card.mjs.
 import { mountLiveVoice } from '../live-voice-core.mjs?v=m1705';
 
 function createLazyAvatarCard({ container, compact = false, doc = document, win = window, onNavigate } = {}) {
@@ -8,24 +8,64 @@ function createLazyAvatarCard({ container, compact = false, doc = document, win 
   let loading = null;
   let disposed = false;
   let currentSelection = null;
+  let retryCount = 0;
+
+  function clearError() {
+    container?.querySelector?.('[data-lazy-error="avatar"]')?.remove?.();
+  }
+
+  function renderError() {
+    if (disposed || !container || !doc) return;
+    clearError();
+    const box = doc.createElement('div');
+    box.className = 'panel-error-boundary';
+    box.setAttribute('role', 'alert');
+    box.setAttribute('data-panel-error', 'avatar');
+    box.setAttribute('data-lazy-error', 'avatar');
+    const heading = doc.createElement('strong');
+    heading.textContent = 'No se pudo cargar Conocer al autón.';
+    const detail = doc.createElement('p');
+    detail.textContent = 'Tu expediente, borrador, conversación y la escena 3D siguen operando normalmente. Revisa tu conexión e intenta de nuevo.';
+    const retryBtn = doc.createElement('button');
+    retryBtn.type = 'button';
+    retryBtn.className = 'panel-retry-button';
+    retryBtn.setAttribute('data-panel-retry', 'avatar');
+    retryBtn.textContent = 'Reintentar';
+    retryBtn.addEventListener('click', () => {
+      clearError();
+      if (currentSelection) void api.open(currentSelection);
+    });
+    box.append(heading, detail, retryBtn);
+    container.prepend(box);
+  }
 
   function ensure() {
     if (disposed) return Promise.resolve(null);
-    if (instance) return Promise.resolve(instance);
+    if (instance) {
+      clearError();
+      return Promise.resolve(instance);
+    }
     if (!loading) {
-      loading = import('../avatar-card.mjs?v=m1705')
+      clearError();
+      const spec = retryCount > 0 ? `../avatar-card.mjs?v=m1705&retry=${retryCount}` : '../avatar-card.mjs?v=m1705';
+      loading = import(spec)
         .then(mod => {
           if (disposed) return null;
+          clearError();
           instance = mod.mountAvatarCard({ container, compact, doc, win, onNavigate });
           return instance;
         })
-        .catch(() => null)
+        .catch(() => {
+          retryCount++;
+          if (!disposed) renderError();
+          return null;
+        })
         .finally(() => { loading = null; });
     }
     return loading;
   }
 
-  return {
+  const api = {
     async open(selection) {
       if (disposed) return;
       currentSelection = selection;
@@ -36,28 +76,34 @@ function createLazyAvatarCard({ container, compact = false, doc = document, win 
     },
     clear() {
       currentSelection = null;
+      clearError();
       instance?.clear?.();
     },
     dispose() {
       disposed = true;
       currentSelection = null;
+      clearError();
       instance?.clear?.();
       instance?.dispose?.();
       instance = null;
     }
   };
+  return api;
 }
 
-export function mountVoiceRuntime({ win = window, state = null, bindOpenButton = false, registerGlobal = false } = {}) {
+export function mountVoiceRuntime({ win = window, state = null, bindOpenButton = false, registerGlobal = false, onDialogClose = null } = {}) {
   const sharedTransport = state?.getSharedTransport?.() || null;
   const runtime = mountLiveVoice({
     mountAvatarCard: createLazyAvatarCard,
     transport: sharedTransport,
     bindOpenButton,
-    registerGlobal
+    registerGlobal,
+    onDialogClose
   });
   return runtime || {
     isOpen: () => false,
+    isDialogOpen: () => false,
+    closeSession: async () => {},
     openForCase: async () => false,
     prepareNearby() {},
     releaseNearby() {},

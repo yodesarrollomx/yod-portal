@@ -14,7 +14,7 @@ import {createVoiceActionExecutor,coalesceGoalReads} from './voice-actions.mjs?v
 import {groupTranscriptFragments} from './live-transcript.mjs?v=m1705';
 
 // The presentation supplies its portrait renderer; voice and business protocols stay shared.
-export function mountLiveVoice({mountAvatarCard, transport: injectedTransport = null, bindOpenButton = true, registerGlobal = true} = {}) {
+export function mountLiveVoice({mountAvatarCard, transport: injectedTransport = null, bindOpenButton = true, registerGlobal = true, onDialogClose = null} = {}) {
 const open = document.getElementById('voice-open');
 if (open) {
   const ac = new AbortController();
@@ -42,12 +42,12 @@ if (open) {
   const capsule=document.createElement('div');capsule.className='voice-capsule';
   capsule.innerHTML='<button id="compact-mic" aria-label="Hablar"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8"/></svg></button><button id="compact-expand" aria-label="Abrir plan de potencial"><b id="compact-name">Tu autón</b><small id="compact-phase">Preparando voz…</small><span aria-hidden="true">↗</span></button><button id="compact-interrupt" hidden aria-label="Escúchame">Escúchame</button><button id="compact-stop" aria-label="Finalizar conversación">×</button><p id="compact-notice" role="status" hidden></p>';
   dialog.append(capsule);document.body.append(dialog);
-  let compactVoice=false,puesto=null;
+  let compactVoice=false,puesto=null,switchingDialog=false;
   const pilot=value=>isPuesto2(value,presentationLocation(window));
   function present(compactOnly){
     if(pilot(selection||window.YodResidentAgents?.getSelection?.()))compactOnly=false;
     const switching=dialog.open&&compactVoice!==compactOnly;
-    if(switching)dialog.close();
+    if(switching){switchingDialog=true;try{dialog.close();}finally{switchingDialog=false;}}
     compactVoice=compactOnly;dialog.classList.toggle('voice-compact',compactVoice);
     if(!dialog.open){if(compactVoice)dialog.show();else dialog.showModal();}
     workspace.setActive(!compactVoice);visibility(!compactVoice);
@@ -134,7 +134,7 @@ if (open) {
     reconcile:async()=>({status:'unavailable'}),
     onChange:records=>{renderInteractions(records);const last=records.at(-1);if(last&&['awaiting_confirmation','confirmed','pending','uncertain'].includes(last.state))voice?.notifyInteraction?.(last);}
   });
-  const voiceWorkspaceApi={isOpen:()=>dialog.open&&!compactVoice,openForCase,prepareNearby:caseId=>{const s=window.YodResidentAgents?.getSelection?.();if(s?.case_id===caseId&&s.can_enqueue&&!active(voice.snapshot()))void voice.prepare(caseId,{connection:true});},releaseNearby:()=>{/* Entry preparation remains warm outside the approach radius. */},pauseEncounter:caseId=>{if(encounterCase===caseId&&voice.snapshot().phase==='listening'&&!voice.snapshot().muted){encounterPaused=true;voice.mute();}},show:tab=>{openBoard(tab);workspaceHost.scrollIntoView({block:'nearest'});},workspace,dispose:()=>dispose()};
+  const voiceWorkspaceApi={isOpen:()=>dialog.open&&!compactVoice,isDialogOpen:()=>Boolean(dialog.open),closeSession:async()=>{if(dialog.open)await dismiss();},openForCase,prepareNearby:caseId=>{const s=window.YodResidentAgents?.getSelection?.();if(s?.case_id===caseId&&s.can_enqueue&&!active(voice.snapshot()))void voice.prepare(caseId,{connection:true});},releaseNearby:()=>{/* Entry preparation remains warm outside the approach radius. */},pauseEncounter:caseId=>{if(encounterCase===caseId&&voice.snapshot().phase==='listening'&&!voice.snapshot().muted){encounterPaused=true;voice.mute();}},show:tab=>{openBoard(tab);workspaceHost.scrollIntoView({block:'nearest'});},workspace,dispose:()=>dispose()};
   if(registerGlobal){window.YodVoiceWorkspace=voiceWorkspaceApi;window.dispatchEvent(new CustomEvent('yod-voice-workspace-ready'));}
   let stopWatching=null,encounterCase=null,encounterPaused=false,micGrantedInPage=false,encounterNeedsMic=false;
   const micConsentNotice='Pulsa el micrófono para permitir la voz. Después podrás conversar al acercarte.';
@@ -397,6 +397,7 @@ if (open) {
   }
   dialog.querySelector('.voice-close').addEventListener('click', () => {if(active(voice.snapshot())&&!pilot(selection)){present(true);stopWatching?.();stopWatching=null;}else void dismiss();});
   dialog.addEventListener('cancel', event => {event.preventDefault();if(!compactVoice&&active(voice.snapshot())&&!pilot(selection))present(true);else void dismiss();});
+  dialog.addEventListener('close', () => {if(!switchingDialog&&!disposed)onDialogClose?.();}, sig);
   // Visibility alone is not a hangup; mobile permission prompts and app switching can hide the page.
   document.addEventListener('visibilitychange', () => {if (!document.hidden) void voice.refresh();}, sig);
   window.addEventListener('yod-data-invalidated',()=>{

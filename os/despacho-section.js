@@ -50,30 +50,40 @@
     return {changed:changed,pathname:nextPath,search:nextSearch,hash:nextHash,href:nextHref||nextRelative};
   }
 
-  // O04 / R2-01: Limpieza defensiva estrictamente acotada al Despacho Retro y rutas de YOD OS/Despacho.
-  // Nunca borra cachés ni rutas vecinas del mismo origen (p. ej. retroalimentacion-clientes-v1 u /otra-app/?office=retro).
-  function parseUrlParts(raw){
-    var s=String(raw||'');
-    var schemeIdx=s.indexOf('://');
-    if(schemeIdx>=0){
-      var afterScheme=s.slice(schemeIdx+3);
-      var slashIdx=afterScheme.indexOf('/');
-      s=slashIdx>=0?afterScheme.slice(slashIdx):'/';
+  // O04 / R3-01: Limpieza defensiva estrictamente acotada al mismo origen, rutas raíz del Portal/Despacho
+  // y nombres explícitos del Despacho Retro. Jamás toca otro origen ni apps/cachés vecinas.
+  function resolveBaseOrigin(win){
+    try{
+      if(win&&win.location){
+        if(typeof win.location.href==='string'&&win.location.href){
+          var b=new URL(win.location.href);
+          return {origin:b.origin,href:b.href};
+        }
+        if(typeof win.location.origin==='string'&&win.location.origin&&win.location.origin!=='null'){
+          return {origin:win.location.origin,href:win.location.origin+'/'};
+        }
+      }
+    }catch(_e){}
+    return null;
+  }
+  function parseScopedUrl(raw,win){
+    var s=String(raw||'').trim();
+    if(!s)return null;
+    var base=resolveBaseOrigin(win);
+    try{
+      var u=base?new URL(s,base.href):new URL(s);
+      if(base&&u.origin!==base.origin)return null;
+      return {origin:u.origin,pathname:u.pathname||'/',search:u.search||'',hash:u.hash||''};
+    }catch(_e){
+      return null;
     }
-    var hashIdx=s.indexOf('#');
-    var hash=hashIdx>=0?s.slice(hashIdx):'';
-    var beforeHash=hashIdx>=0?s.slice(0,hashIdx):s;
-    var queryIdx=beforeHash.indexOf('?');
-    var search=queryIdx>=0?beforeHash.slice(queryIdx):'';
-    var pathname=queryIdx>=0?beforeHash.slice(0,queryIdx):beforeHash;
-    return {pathname:pathname||'/',search:search,hash:hash};
+  }
+  function isAuthorizedRetroPath(pathname){
+    return /^\/(?:yod-portal\/)?despacho-retro(?:\/|$)/i.test(String(pathname||''));
   }
   function isDespachoOrOsPath(pathname){
-    var p=String(pathname||'').toLowerCase();
-    if(p==='/'||p==='/index.html'||p==='/os'||p==='/os/'||p==='/os/index.html')return true;
-    if(p==='/yod-portal'||p==='/yod-portal/'||p==='/yod-portal/index.html'||p==='/yod-portal/os'||p==='/yod-portal/os/'||p==='/yod-portal/os/index.html')return true;
-    if(/^\/(?:yod-portal\/)?despacho3d(?:\/|$)/.test(p))return true;
-    return false;
+    var p=String(pathname||'');
+    return /^\/(?:yod-portal(?:\/(?:index\.html$|os(?:\/(?:index\.html)?)?$|despacho3d(?:\/|$))?)?$|index\.html$|os(?:\/(?:index\.html)?)?$|despacho3d(?:\/|$))/i.test(p);
   }
   function hasRetroOfficeParam(search,hash){
     var re=/(?:^|&)office=retro(?:&|$)/i;
@@ -85,14 +95,15 @@
     return false;
   }
   function isLegacyRetroCacheName(name){
-    return /(?:^|[-_.:/])despacho-retro(?:$|[-_.:/])|^yod-despacho-retro/i.test(String(name||''));
+    return /^(?:yod-)?(?:despacho-)?retro(?:[-_.:/](?:v?\d[\w.-]*|cache|static|app|legacy))*$/i.test(String(name||'').trim());
   }
-  function isLegacyRetroEntryUrl(rawUrl){
-    var parts=parseUrlParts(rawUrl);
-    if(/(?:^|\/)despacho-retro(?:\/|$)/i.test(parts.pathname))return true;
+  function isLegacyRetroEntryUrl(rawUrl,win){
+    var parts=parseScopedUrl(rawUrl,win);
+    if(!parts)return false;
+    if(isAuthorizedRetroPath(parts.pathname))return true;
     return isDespachoOrOsPath(parts.pathname)&&hasRetroOfficeParam(parts.search,parts.hash);
   }
-  function isLegacyRetroWorker(reg){
+  function isLegacyRetroWorker(reg,win){
     if(!reg)return false;
     var urls=[
       reg.active&&reg.active.scriptURL,
@@ -102,7 +113,8 @@
     ];
     for(var i=0;i<urls.length;i++){
       if(!urls[i])continue;
-      if(/(?:^|\/)despacho-retro(?:\/|$)/i.test(parseUrlParts(urls[i]).pathname))return true;
+      var parts=parseScopedUrl(urls[i],win);
+      if(parts&&isAuthorizedRetroPath(parts.pathname))return true;
     }
     return false;
   }
@@ -122,7 +134,7 @@
               return Promise.resolve(cache.keys()).then(function(reqs){
                 return Promise.all((reqs||[]).map(function(req){
                   var u=String(req&&req.url?req.url:req||'');
-                  if(isLegacyRetroEntryUrl(u)){
+                  if(isLegacyRetroEntryUrl(u,win)){
                     return Promise.resolve(cache.delete(req)).then(function(ok){if(ok)removedEntries++;});
                   }
                   return null;
@@ -135,7 +147,7 @@
       if(win&&win.navigator&&win.navigator.serviceWorker&&typeof win.navigator.serviceWorker.getRegistrations==='function'){
         tasks.push(Promise.resolve(win.navigator.serviceWorker.getRegistrations()).then(function(regs){
           return Promise.all((regs||[]).map(function(reg){
-            if(isLegacyRetroWorker(reg)&&typeof reg.unregister==='function'){
+            if(isLegacyRetroWorker(reg,win)&&typeof reg.unregister==='function'){
               return Promise.resolve(reg.unregister()).then(function(ok){if(ok)unregisteredWorkers++;});
             }
             return null;
