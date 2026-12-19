@@ -946,4 +946,5 @@ test('R4-03 (O08/O10) · Retrato compacto móvil de Avatar + recuperación sincr
 
   assert.match(wsCss, /@media\(max-width:850px\)\{[^}]*\.station-profile-portrait\{[^}]*overflow:hidden/, 'retrato móvil recorta estrictamente su caja de 40x56px');
   assert.match(wsCss, /\.station-profile-portrait\s+\.panel-error-boundary\.panel-error-boundary-compact\{[^}]*width:40px;max-width:40px;height:44px;max-height:44px/, 'alerta compacta móvil contenida en <= 40x44px');
+  assert.match(wsCss, /\.realtime-dialog\s+\.station-heading\s+\.voice-close\{[^}]*box-sizing:border-box;max-width:82px;padding-inline:2px/, 'R4-03B: Volver al despacho acotado a <=82px en móvil sin invadir el retrato');
 });

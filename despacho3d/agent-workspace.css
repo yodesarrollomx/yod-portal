@@ -144,6 +144,7 @@
  .realtime-dialog.has-workspace .voice-sidebar{height:82px;flex:0 0 82px;padding:12px 16px;overflow:visible;box-sizing:border-box}
  .station-heading{position:absolute;top:18px;left:12px;right:12px;margin:0;gap:4px}
  .station-heading .voice-close{font-size:12px;padding:8px}
+ .realtime-dialog .station-heading .voice-close{box-sizing:border-box;max-width:82px;padding-inline:2px}
  .station-heading #station-menu{display:block;width:44px;height:44px}
  .voice-sidebar .voice-eyebrow{display:none}
  .voice-sidebar h1{font-size:22px;margin:0 54px 3px 138px;line-height:1.2}
