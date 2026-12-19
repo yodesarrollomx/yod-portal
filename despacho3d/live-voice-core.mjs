@@ -12,6 +12,7 @@ import {createWorkspace} from './agent-workspace-core.mjs?v=m1705';
 import {DurableGoals,watchGoals,goalRoadmap,goalDisplay} from './goals.mjs?v=m1705';
 import {createVoiceActionExecutor,coalesceGoalReads} from './voice-actions.mjs?v=m1705';
 import {groupTranscriptFragments} from './live-transcript.mjs?v=m1705';
+import {createModelSelector,formatResponseBadge} from './model-selector.mjs?v=m1801';
 
 // The presentation supplies its portrait renderer; voice and business protocols stay shared.
 export function mountLiveVoice({mountAvatarCard, mountManus, transport: injectedTransport = null, bindOpenButton = true, registerGlobal = true, onDialogClose = null} = {}) {
@@ -64,7 +65,9 @@ if (open) {
   const activitySummary=document.createElement('summary');activitySummary.textContent='Actividad y registro';
   activityDetails.append(activitySummary,activityCard);
   const chatPanel=sidebar.querySelector('.station-chat'),chatForm=sidebar.querySelector('#station-message-form');
+  const modelSelectorHost=document.createElement('div');modelSelectorHost.className='m18-chat-selector-host';
   chatPanel.insertBefore(sidebar.querySelector('.voice-transcript-details'),chatForm);
+  chatPanel.insertBefore(modelSelectorHost,chatForm);
   chatPanel.open=false;
   chatPanel.append(activityDetails);
   voiceCard.append(sidebar.querySelector('#voice-save'),sidebar.querySelector('#voice-previous'));
@@ -153,12 +156,14 @@ if (open) {
     node('voice-work').textContent=route.goal?route.goal.title+' · '+goalDisplay(route.goal).label+' · '+route.next:'En espera · listo para el siguiente objetivo.';
   });
   const chat=new Conversation({transport,sessions:officeFastSessions,notify:renderChat});
+  const modelSelector=createModelSelector({doc:document,host:modelSelectorHost,voiceOptionsHost:sidebar.querySelector('.voice-options'),getCaseId:()=>selection?.case_id||null,getClient:()=>chat.fastClient()});
+  voiceWorkspaceApi.getVoiceModelSelection=()=>modelSelector.getVoiceSelection();
   let chatTimer=null,lastChatVoicePhase='idle',stationSubmission=null;const typedTurns=[];
   function renderChat(state){
     if(!selection||state.selection&&state.selection.case_id!==selection.case_id)return;
     const host=node('station-messages'),messages=state.model?.messages||[];
     host.replaceChildren(...messages.slice(-30).map(m=>{const p=document.createElement('p'),b=document.createElement('b'),text=document.createElement('span');b.textContent=m.role==='user'?'Tú':agentName();text.textContent=m.body;p.append(b,text);return p;}));
-    for(const turn of state.fastTurns||[]){for(const [label,text]of [['Tú',turn.message],[agentName(),turn.reply]])if(text){const p=document.createElement('p'),b=document.createElement('b'),body=document.createElement('span');b.textContent=label;body.textContent=text;p.append(b,body);host.append(p);}}
+    for(const turn of state.fastTurns||[]){for(const [isAssistant,label,text]of [[false,'Tú',turn.message],[true,agentName(),turn.reply]])if(text){const p=document.createElement('p'),b=document.createElement('b'),body=document.createElement('span');b.textContent=label;body.textContent=text;p.append(b,body);if(isAssistant&&turn.meta){const badge=formatResponseBadge(turn.meta);if(badge){const tag=document.createElement('small');tag.className='turn-model-badge';tag.textContent=badge.text;p.append(tag);}}host.append(p);}}
     for(const turn of typedTurns.filter(t=>t.caseId===selection.case_id)){const p=document.createElement('p'),b=document.createElement('b'),body=document.createElement('span');b.textContent='Tú · texto durante voz';body.textContent=turn.text;p.append(b,body);host.append(p);}
     const voiceState=voice.snapshot();
     const live=dialog.dataset.voicePhase&&!['idle','error'].includes(dialog.dataset.voicePhase);
@@ -169,7 +174,7 @@ if (open) {
     const draftNotice=discussionDraftCase===selection.case_id&&node('station-message').value.trim()?'Borrador para discutir la entrega. Todavía no se envió ni se creó un encargo.':'';
     node('station-message-status').textContent=[messageStatus,draftNotice].filter(Boolean).join(' ');
   }
-  dialog.querySelector('.station-chat').addEventListener('toggle',()=>{if(dialog.querySelector('.station-chat').open&&selection&&!chat.selection&&!chat.busy)void chat.open(AUTONES_MULTIPLES?selection.case_id:null);});
+  dialog.querySelector('.station-chat').addEventListener('toggle',()=>{if(dialog.querySelector('.station-chat').open&&selection){if(!chat.selection&&!chat.busy)void chat.open(AUTONES_MULTIPLES?selection.case_id:null);if(selection.can_enqueue)void modelSelector.refresh(selection.case_id);}});
   node('station-message').addEventListener('input',()=>{if(discussionDraftCase)renderChat(chat);});
   function stationMessageContext(own,id){
     const resident=window.YodResidentAgents,current=resident?.getSelection?.();
@@ -199,9 +204,11 @@ if (open) {
       }
       if(!stationMessageContext(own,id))return false;
       const sentText=inVoice?text:chat.pending?.message||text;
-      const sent=await(inVoice?voice.sendText(text):chat.send(text));
+      const turnOpts=inVoice?null:modelSelector.getTurnOptions();
+      const sent=await(inVoice?voice.sendText(text):chat.send(text,turnOpts));
       if(sent&&stationMessageContext(own,id)){
         if(inVoice)typedTurns.push({caseId:id,text});
+        else{modelSelector.consumeTurnOverride();void modelSelector.refresh(id);}
         if(node('station-message').value===sentText)node('station-message').value='';renderChat(chat);
       }
       return !!sent;
@@ -325,6 +332,7 @@ if (open) {
       if(!compactVoice){workspace.open(fresh,tab);if(pilot(fresh)&&tab!=='ppp')puesto?.showView(tab);void portrait.open(fresh);}else workspace.setActive(false);
       if(!fresh.goals?.ready)node('voice-work').textContent='El seguimiento de objetivos aún no está conectado para este proyecto.';
       if(dialog.querySelector('.station-chat').open&&!chat.selection)void chat.open(AUTONES_MULTIPLES?selection.case_id:null);
+      if(fresh.can_enqueue)void modelSelector.refresh(fresh.case_id);
       setText('voice-title',agentName());manus?.sync();
       renderVoiceState(voice.snapshot());
       node('voice-start').disabled = !fresh.can_enqueue||voice.stateForCase(fresh.case_id).creation_uncertain;
@@ -447,7 +455,7 @@ if (open) {
         workspace.setActive(dialog.open&&!compactVoice);renderVoiceState(voice.snapshot());
       }
       if(access==='lost'){
-        entrance.clear();generation++;selection=null;puesto?.setSelection(null);interaction?.observe();encounterNeedsMic=false;stopWatching?.();stopWatching=null;goalReader.hide();chat.close();workspace.reset();portrait.clear();workspace.setActive(false);
+        entrance.clear();generation++;selection=null;puesto?.setSelection(null);interaction?.observe();encounterNeedsMic=false;stopWatching?.();stopWatching=null;goalReader.hide();chat.close();modelSelector.reset();workspace.reset();portrait.clear();workspace.setActive(false);
         fragments.length=0;freshTranscript=false;node('voice-transcript').replaceChildren();node('voice-work').replaceChildren();node('voice-task').textContent='';
         node('voice-download').disabled=true;node('voice-start').disabled=true;node('voice-previous').hidden=true;node('voice-audio').muted=true;
         setText('voice-case','El acceso al expediente cambió.');setText('voice-title','Tu autón');discussionDraftCase=null;node('station-message').value='';node('station-messages').replaceChildren();
@@ -474,6 +482,7 @@ if (open) {
     goalReader.hide();
     interaction?.dispose?.();
     chat.close();
+    modelSelector.dispose();
     voice.abandon();
     puesto?.dispose?.();
     workspace.dispose();

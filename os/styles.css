@@ -210,3 +210,21 @@ body[data-workspace-route="despacho"] .chn-pastilla{bottom:calc(196px + env(safe
 .despacho-tools .section-link{min-height:44px;padding:0 10px;font-size:12px;color:var(--ink)}
 .despacho-tools .section-link:hover{background:var(--gold-soft);border-radius:8px}
 @media(max-width:680px){body[data-workspace-route="despacho"]{--despacho-topbar-height:calc(60px + env(safe-area-inset-top))}}
+
+/* M18-01 · Panel Motores y Presupuesto (Dirección, carga diferida) */
+.motores-panel{display:flex;flex-direction:column;gap:16px;padding:16px;border:1px solid var(--line,rgba(255,255,255,.12));border-radius:14px;background:var(--surface,rgba(255,255,255,.03))}
+.motores-status{margin:0;font-size:13px;color:var(--muted,#9ea8a4)}
+.motores-block h3,.motores-providers h3{margin:0 0 8px;font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted,#9ea8a4)}
+.motores-provider-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px}
+.motores-provider-chip{padding:8px 10px;border-radius:10px;border:1px solid var(--line,rgba(255,255,255,.12));display:flex;flex-direction:column;gap:2px}
+.motores-provider-chip.is-ok{border-color:rgba(46,160,104,.55)}
+.motores-provider-chip.is-off{opacity:.65}
+.motores-provider-chip small{font-size:11px;color:var(--muted,#9ea8a4)}
+.motores-preset-row,.motores-case-row,.motores-budget-row{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end}
+.motores-lanes-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px;margin-bottom:10px}
+.motores-field{display:flex;flex-direction:column;gap:4px;font-size:12px}
+.motores-field select,.motores-field input,.motores-case-row select{padding:7px 9px;border-radius:8px;border:1px solid var(--line,rgba(255,255,255,.18));background:var(--bg,#111417);color:inherit;font:inherit}
+.motores-btn{padding:7px 12px;border-radius:8px;border:1px solid var(--line,rgba(255,255,255,.2));background:transparent;color:inherit;font:inherit;font-size:13px;cursor:pointer}
+.motores-btn.is-active,.motores-btn-primary{background:#2d6a4f;border-color:#2d6a4f;color:#fff}
+.motores-btn:disabled{opacity:.45;cursor:default}
+.motores-spend-line{margin:8px 0 0;font-size:13px;font-variant-numeric:tabular-nums}

@@ -58,7 +58,7 @@ const date=v=>typeof v==='string'&&Number.isFinite(Date.parse(v));
 const initialState=(v,id)=>v.state?.case_id===id&&v.state.revision===''&&v.state.active_job_id===''&&v.state.updated_at===''&&['conversation','jobs','events'].every(k=>Array.isArray(v[k])&&v[k].length===0);
 const active=new Set(['queued','running','claimed']);
 const FAST_FALLBACK=new Set(['unavailable','unauthorized','fast_lane_unavailable','model_unavailable','context_unavailable']);
-const FAST_NOTICES={busy:'El autón sigue respondiendo el mensaje anterior. Espera un momento y vuelve a enviar.',rate_limited:'Demasiados mensajes seguidos. Espera unos minutos.',model_failed:'La respuesta no se completó. Tu mensaje no se guardó; puedes volver a enviarlo.',storage_unavailable:'No se pudo guardar temporalmente la respuesta. Puedes reintentar con la misma solicitud sin repetirla.',auth_unavailable:'El servicio del modelo rechazó la conexión. Tu mensaje no se guardó.',provider_busy:'El modelo está saturado. Tu mensaje no se guardó; vuelve a intentarlo.',cancelled:'',request_cancelled:'La acción fue cancelada y no se aplicó.',cancel_uncertain:'No se pudo confirmar la cancelación. Actualiza el expediente para verificar el estado real de tu solicitud.',request_id_payload_mismatch:'El identificador de solicitud ya corresponde a otro mensaje distinto.',request_id_reused:'Ese identificador de solicitud ya fue utilizado.',invalid_request:'No se pudo enviar ese mensaje.'};
+const FAST_NOTICES={busy:'El autón sigue respondiendo el mensaje anterior. Espera un momento y vuelve a enviar.',rate_limited:'Demasiados mensajes seguidos. Espera unos minutos.',model_failed:'La respuesta no se completó. Tu mensaje no se guardó; puedes volver a enviarlo.',storage_unavailable:'No se pudo guardar temporalmente la respuesta. Puedes reintentar con la misma solicitud sin repetirla.',auth_unavailable:'El servicio del modelo rechazó la conexión. Tu mensaje no se guardó.',provider_busy:'El modelo está saturado. Tu mensaje no se guardó; vuelve a intentarlo.',cancelled:'',request_cancelled:'La acción fue cancelada y no se aplicó.',cancel_uncertain:'No se pudo confirmar la cancelación. Actualiza el expediente para verificar el estado real de tu solicitud.',request_id_payload_mismatch:'El identificador de solicitud ya corresponde a otro mensaje distinto.',request_id_reused:'Ese identificador de solicitud ya fue utilizado.',invalid_request:'No se pudo enviar ese mensaje.',quota_exceeded:'Se alcanzó el tope mensual ordinario. Dirección puede activar la Reserva de Dirección para continuar.',director_reserve_exhausted:'La Reserva de Dirección del mes se agotó.',director_reserve_forbidden:'Solo Dirección puede usar la Reserva de Dirección.',privacy_tier_blocked:'Ese motor no cumple privacidad cero-retención para expedientes privados.'};
 const diagnosticCodes=new Set(['unauthorized','session_changed','timeout','unavailable','despacho_not_ready','invalid_selection','invalid_snapshot','invalid_message','invalid_job','invalid_event','seleccion_invalida','enlace_invalido','outside_os','case_changed','session_pending','transport_busy','lock_busy','response_limit','invalid_response','request_id_payload_mismatch','request_id_reused','request_cancelled','invalid_cursor','incomplete_history']);
 const transientCodes=new Set(['timeout','unavailable','transport_busy','lock_busy','session_pending']);
 const diagnosticCode=e=>diagnosticCodes.has(e?.message)?e.message:'unavailable';
@@ -820,7 +820,7 @@ export class Conversation {
   }return false;}
   finally{if(epoch===this.epoch){this.busy=false;this.emit();}}
  }
- async sendFast(message,logicalRequestId=null){
+ async sendFast(message,logicalRequestId=null,turnOptions=null){
   const client=this.fastClient(),msgText=message.trim(),epoch=this.epoch,caseId=this.selection.case_id;
   const requestId=text(logicalRequestId)?logicalRequestId:this.uuid();
   if(this.cancelledRequests.has(requestId))return false;
@@ -828,17 +828,26 @@ export class Conversation {
   const turn={id:requestId,request_id:requestId,attempt_id:attemptId,message:msgText,reply:'',phase:'thinking',saved:false,meta:null,created_at:new Date(this.now()).toISOString(),finished:0};
   const controller=new AbortController();this.fastAbort=controller;this.activeRequestId=requestId;
   this.fastTurns.push(turn);this.clearNoticeForRequest(requestId);this.busy=true;this.status='streaming';this.emit();
+  const extraOpts={};
+  if(turnOptions&&typeof turnOptions==='object'){
+   if(turnOptions.model_override&&typeof turnOptions.model_override==='object'&&Object.keys(turnOptions.model_override).length>0){
+    extraOpts.model_override=turnOptions.model_override;
+   }
+   if(turnOptions.use_director_reserve===true){
+    extraOpts.use_director_reserve=true;
+   }
+  }
   try{
-   const result=await client.turn({case_id:caseId,message:msgText,request_id:requestId,attempt_id:attemptId,signal:controller.signal,onEvent:(name,data)=>{
+   const result=await client.turn({case_id:caseId,message:msgText,request_id:requestId,attempt_id:attemptId,...extraOpts,signal:controller.signal,onEvent:(name,data)=>{
     if(epoch!==this.epoch||this.cancelledRequests.has(requestId))return;
-    if(name==='route')turn.meta={model:data.model,tier:data.tier,effort:data.effort,router:data.router};
+    if(name==='route')turn.meta={provider:data.provider||null,canonical_id:data.canonical_id||null,model:data.model,tier:data.tier,effort:data.effort,router:data.router,preset:data.preset||null,fallback_from:data.fallback_from||null,estimated_cost_micro_usd:Number.isSafeInteger(data.estimated_cost_micro_usd)?data.estimated_cost_micro_usd:null};
     else if(name==='delta'&&typeof data?.text==='string'){turn.reply+=data.text;turn.phase='streaming';}
     else return;
     this.emit();
    }});
    if(epoch!==this.epoch||this.cancelledRequests.has(requestId)){this.fastTurns=this.fastTurns.filter(t=>t.request_id!==requestId);return false;}
    turn.reply=result.final.reply;turn.phase='done';turn.finished=this.now();turn.saved=result.saved===true;
-   turn.meta={...turn.meta,model:result.final.model,tier:result.final.tier,ttft_ms:result.final.ttft_ms,total_ms:result.final.total_ms};
+   turn.meta={...turn.meta,provider:result.final.provider||turn.meta?.provider||null,canonical_id:result.final.canonical_id||turn.meta?.canonical_id||null,model:result.final.model,tier:result.final.tier,preset:result.final.preset||turn.meta?.preset||null,fallback_from:result.final.fallback_from||turn.meta?.fallback_from||null,ttft_ms:result.final.ttft_ms,total_ms:result.final.total_ms};
    this.clearNoticeForRequest(requestId);
    if(this.cancelStates.get(requestId)==='uncertain')this.cancelStates.set(requestId,'rejected');
    this.status=this.idleStatus;return true;
@@ -855,12 +864,12 @@ export class Conversation {
    if(epoch===this.epoch){this.busy=false;this.emit();if(turn.phase==='done'&&turn.saved&&!this.cancelledRequests.has(requestId))setTimeout(()=>{if(epoch===this.epoch)void this.refresh();},0);}
   }
  }
- async send(message){
+ async send(message,turnOptions=null){
   const sendEpoch=this.epoch;
   let logicalRequestId=null;
   if(!this.pending&&this.canSend&&typeof message==='string'&&message.trim()&&message.length<=8000&&this.now()>=this.fastDownUntil&&this.fastClient()){
    logicalRequestId=this.uuid();
-   const outcome=await this.sendFast(message,logicalRequestId);
+   const outcome=await this.sendFast(message,logicalRequestId,turnOptions);
    if(outcome!=='fallback')return outcome;
    const carriedId=this.fallbackRequestId||logicalRequestId;this.fallbackRequestId=null;
    // R6-01: Prevent fast->slow fallback from crossing a requested/in-flight/resolved cancel.

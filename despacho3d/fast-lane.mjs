@@ -11,7 +11,10 @@ const KNOWN = new Set(['unauthorized', 'unavailable', 'busy', 'rate_limited', 'm
   'model_unavailable', 'context_unavailable', 'invalid_request', 'cancelled', 'fast_lane_unavailable',
   'request_id_payload_mismatch', 'request_id_reused', 'request_cancelled', 'already_committed', 'already_completed', 'invalid_cursor', 'storage_unavailable',
   'quota_exceeded', 'background_quota_paused', 'director_reserve_forbidden', 'director_reserve_exhausted', 'billing_ledger_unavailable',
-  'financial_authority_unavailable', 'financial_read_stale', 'goals_not_ready', 'action_pending', 'goal_busy', 'not_found']);
+  'financial_authority_unavailable', 'financial_read_stale', 'goals_not_ready', 'action_pending', 'goal_busy', 'not_found',
+  'voice_credential_cannot_modify_policy', 'human_ui_required', 'director_required', 'privacy_tier_blocked',
+  'unknown_model_tariff', 'invalid_model_override', 'invalid_preset', 'invalid_effort', 'invalid_policy',
+  'invalid_budget_policy', 'lane_not_supported', 'model_policy_unavailable', 'case_mismatch']);
 const known = code => (KNOWN.has(code) ? code : 'unavailable');
 
 export function extractCacheMeta(data = null, headers = null) {
@@ -154,16 +157,22 @@ export function createFastLaneClient({mint, fetchImpl = (...args) => globalThis.
       return response.ok;
     } catch { return false; }
   }
-  async function turn({case_id, message, request_id, attempt_id, signal, onEvent = () => {}}, retried = false) {
+  async function turn({case_id, message, request_id, attempt_id, model_override = null, use_director_reserve = false, signal, onEvent = () => {}}, retried = false) {
     if (typeof message !== 'string' || !message.trim() || message.length > 8000 || !REQUEST_ID.test(request_id || '') || (attempt_id != null && !REQUEST_ID.test(attempt_id))) throw new FastLaneError('invalid_request');
     const current = await ensure(case_id);
     const payload = attempt_id ? {message, request_id, attempt_id} : {message, request_id};
+    if (model_override && typeof model_override === 'object' && !Array.isArray(model_override) && Object.keys(model_override).length > 0) {
+      payload.model_override = model_override;
+    }
+    if (use_director_reserve === true) {
+      payload.use_director_reserve = true;
+    }
     let response;
     try {
       response = await fetchImpl(current.endpoint + '/fast/turn', {method: 'POST', cache: 'no-store', credentials: 'omit', signal,
         headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + current.token}, body: JSON.stringify(payload)});
     } catch (error) { throw new FastLaneError(signal?.aborted ? 'cancelled' : 'unavailable'); }
-    if (response.status === 401) { forget(); void response.body?.cancel?.(); if (retried) throw new FastLaneError('unauthorized'); return turn({case_id, message, request_id, attempt_id, signal, onEvent}, true); }
+    if (response.status === 401) { forget(); void response.body?.cancel?.(); if (retried) throw new FastLaneError('unauthorized'); return turn({case_id, message, request_id, attempt_id, model_override, use_director_reserve, signal, onEvent}, true); }
     if (!response.ok) { let code = 'unavailable'; try { code = known((await response.json()).error); } catch { /* keep generic */ } throw new FastLaneError(response.status === 429 && code === 'unavailable' ? 'rate_limited' : code); }
     if (!response.body) throw new FastLaneError('unavailable');
     let reply = '', final = null, saved = null, started = false;
@@ -242,6 +251,31 @@ export function createFastLaneClient({mint, fetchImpl = (...args) => globalThis.
     if (!response.ok) throw new FastLaneError(known(data?.error));
     return data;
   }
+  async function models(caseId, retried = false) {
+    const current = await ensure(caseId);
+    let response;
+    try {
+      response = await fetchImpl(current.endpoint + '/fast/models', {method: 'GET', cache: 'no-store', credentials: 'omit',
+        headers: {Authorization: 'Bearer ' + current.token}});
+    } catch { throw new FastLaneError('unavailable'); }
+    if (response.status === 401) { forget(); if (retried) throw new FastLaneError('unauthorized'); return models(caseId, true); }
+    let data = null; try { data = await response.json(); } catch { /* keep null */ }
+    if (!response.ok) throw new FastLaneError(known(data?.error));
+    return data;
+  }
+  async function saveModelPolicy(caseId, patch, retried = false) {
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new FastLaneError('invalid_request');
+    const current = await ensure(caseId);
+    let response;
+    try {
+      response = await fetchImpl(current.endpoint + '/fast/model-policy', {method: 'POST', cache: 'no-store', credentials: 'omit',
+        headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + current.token}, body: JSON.stringify(patch)});
+    } catch { throw new FastLaneError('unavailable'); }
+    if (response.status === 401) { forget(); if (retried) throw new FastLaneError('unauthorized'); return saveModelPolicy(caseId, patch, true); }
+    let data = null; try { data = await response.json(); } catch { /* keep null */ }
+    if (!response.ok) throw new FastLaneError(known(data?.error));
+    return data;
+  }
   async function createGoal({case_id, request_id = null, title, instruction, criterion} = {}, retried = false) {
     if (request_id != null && !REQUEST_ID.test(request_id)) throw new FastLaneError('invalid_request');
     const current = await ensure(case_id);
@@ -296,5 +330,5 @@ export function createFastLaneClient({mint, fetchImpl = (...args) => globalThis.
     if (!response.ok) throw new FastLaneError(known(data?.error));
     return data;
   }
-  return {warm, hello, turn, cancel, history, operations, billingStatus, createGoal, goalStatus, reviewGoal, listGoals, lastCacheMeta: () => lastCacheMeta ? {...lastCacheMeta} : null, forget};
+  return {warm, hello, turn, cancel, history, operations, billingStatus, models, saveModelPolicy, createGoal, goalStatus, reviewGoal, listGoals, lastCacheMeta: () => lastCacheMeta ? {...lastCacheMeta} : null, forget};
 }
