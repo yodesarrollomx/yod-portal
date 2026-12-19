@@ -2,13 +2,20 @@ import {createLocalInputMonitor} from './voice-input-monitor.mjs?v=m1705';
 import {createVoicePreparation} from './voice-preparation.mjs?v=m1705';
 import {validateFastSession} from './fast-lane.mjs?v=m1705';
 import {transcriptFragment} from './live-transcript.mjs?v=m1705';
+import {createScreenShareController} from './screen-share.mjs?v=m1802';
 
 const NOTICES = {
   unauthorized: 'La sesión cambió. Vuelve a abrir el despacho.',
   busy: 'El autón tiene una conversación en curso. Espera un momento.',
   rate_limited: 'Vuelve a intentar en un momento.',
-  auth_unavailable: 'OpenAI no aceptó la conexión de voz.',
-  provider_busy: 'OpenAI está ocupado. Vuelve a intentar en un momento.',
+  auth_unavailable: 'El proveedor no aceptó la conexión de voz.',
+  provider_busy: 'El proveedor de voz está ocupado. Vuelve a intentar en un momento.',
+  provider_not_configured: 'El proveedor de voz seleccionado no está configurado en el servidor.',
+  privacy_tier_blocked: 'Este motor está bloqueado por privacidad en expedientes privados.',
+  screen_share_unsupported: 'El motor de voz actual no admite pantalla compartida.',
+  screen_frame_too_large: 'La captura de pantalla superó el límite de 350 KB.',
+  screen_frame_rate_limited: 'Límite de frecuencia de pantalla compartida alcanzado (1 fps).',
+  invalid_screen_frame_mime: 'Formato de captura de pantalla inválido.',
   observer_unavailable: 'No pudimos conectar el registro de conversación. Vuelve a intentar.',
   voice_unavailable: 'La voz no está disponible en el servidor. Puedes continuar por escrito en este puesto.',
   voice_creation_uncertain: 'No se confirmó el resultado de creación de esta conversación. No abriré otra sesión de este proyecto para evitar duplicados. El PPP y el chat siguen disponibles.',
@@ -59,11 +66,13 @@ function interactionProjection(value,caseId){
 export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null, fetchImpl = (...args) => fetch(...args),
   media = globalThis.navigator?.mediaDevices, Peer = globalThis.RTCPeerConnection, Stream = globalThis.MediaStream,
   audio, monitorFactory = createLocalInputMonitor, onChange = () => {}, canOperate = () => true, actions = null, onTranscript = () => {}, now = Date.now,
-  schedule = setInterval, cancel = clearInterval, closeTimeout = 20000, disconnectGrace = 12000, maxStatusFailures = 3, startTimeout = 60000, signallingTimeout = 90000} = {}) {
+  schedule = setInterval, cancel = clearInterval, closeTimeout = 20000, disconnectGrace = 12000, maxStatusFailures = 3, startTimeout = 60000, signallingTimeout = 90000,
+  getVoiceModelSelection = null, screenShareFactory = createScreenShareController, screenShareOptions = {}} = {}) {
   let typedMessage = null, typing = false;
   let inputMonitor = null, remoteSpeechObserved = false, automaticInterruptionId = null;
   let credentialRenewal = null, credentialRetryAt = 0, sessionPinRelease = null;
   let closeReceipt = null, receiptTimer = null, leaving = false;
+  let transportType = 'webrtc', screenShare = null, screenVideoSender = null;
   const credentialMargin = 120000;
   // A confirmed uncertainty belongs to the credential's case, even after a cancelled attempt.
   // Readiness, discardPreparation and closing a different session do not prove its remote closure.
@@ -73,7 +82,7 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
     contextReady = false, finalSeen = false, disconnected = false, closedResolve = null, sequence = 0,
     disconnectTimer = null, statusFailures = 0, connectedAt = 0, prepared = null, preparing = null, mode = null, startTimer = null, retryingContext = false, interruptionId = null, helloFlight = null, helloReady = null, preparationEpoch = 0, activeCaseId = null, pendingBoard = null, boardFlight = null, boardSent = null, boardRetryAt = 0;
   let state = {phase: 'idle', notice: '', muted: false, fragments: 0, blocks: 0, saved: 0, pending: 0,
-    incomplete: false, finalized: false, status_pending: false, playback_blocked: false, context_retry_pending: false, context_complete: false, context_version: 0, context_fragments_total: 0, context_fragments_acked: 0, tools_enabled: false, goal_dispatch_mode: null, goal_intents: [], input_detected:false, input_received:false, mode: null, output_paused:false, interruption_pending:false, local_speaking:false, ended_remotely:false, interruption_error:false, credential_pending:false, session_ending:false, creation_uncertain:false, timings:{}};
+    incomplete: false, finalized: false, status_pending: false, playback_blocked: false, context_retry_pending: false, context_complete: false, context_version: 0, context_fragments_total: 0, context_fragments_acked: 0, tools_enabled: false, goal_dispatch_mode: null, goal_intents: [], input_detected:false, input_received:false, mode: null, transport_type: 'webrtc', live_model: null, screen_share_supported: true, screen_share_active: false, screen_share_frames_sent: 0, screen_share_reason: null, screen_share_error: null, experimental: false, language_note: '', output_paused:false, interruption_pending:false, local_speaking:false, ended_remotely:false, interruption_error:false, credential_pending:false, session_ending:false, creation_uncertain:false, timings:{}};
   const timing = key => {if(!Object.hasOwn(state.timings,key))publish({timings:{...state.timings,[key]:Math.max(0,now()-began)}});};
   const preparation=createVoicePreparation({Peer,gather,now});
   const seen = new Set();
@@ -94,9 +103,112 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
     }
     return value;
   }
+  function detachScreenTrack() {
+    if (screenVideoSender && peer && typeof peer.removeTrack === 'function') {
+      try { peer.removeTrack(screenVideoSender); } catch {}
+    }
+    screenVideoSender = null;
+  }
+  async function stopScreenShare(reason = 'user_stopped') {
+    detachScreenTrack();
+    const ctrl = screenShare;
+    screenShare = null;
+    if (ctrl) {
+      await ctrl.stop(reason);
+    } else if (state.screen_share_active) {
+      const sid = sessionId, cred = credential;
+      publish({screen_share_active: false, screen_share_reason: reason});
+      if (sid && cred) {
+        await post('/voice/screen-stop', {session_id: sid, reason}, cred, AbortSignal.timeout(8000)).catch(() => {});
+      }
+    }
+    return true;
+  }
+  async function startScreenShare(opts = {}) {
+    if (screenShare && state.screen_share_active) return true;
+    if (!started || closing || state.phase !== 'listening' || !sessionId || !credential || !canOperate()) return false;
+    if (state.screen_share_supported === false) {
+      publish({screen_share_error: NOTICES.screen_share_unsupported, notice: NOTICES.screen_share_unsupported});
+      return false;
+    }
+    const ownEpoch = epoch;
+    const boundSid = sessionId;
+    const boundCaseId = activeCaseId;
+    let stopNotified = false;
+    const ctrl = screenShareFactory({
+      mediaDevices: media,
+      ...screenShareOptions,
+      ...opts,
+      onFrame: async frame => {
+        if (ownEpoch !== epoch || closing || !sessionId || !credential || !canOperate() || sessionId !== boundSid) {
+          void ctrl.stop('call_ended');
+          return;
+        }
+        try {
+          await post('/voice/screen-frame', {
+            session_id: boundSid,
+            mime_type: 'image/jpeg',
+            frame_base64: frame.base64,
+            width: frame.width,
+            height: frame.height,
+            captured_at: frame.captured_at
+          }, credential, AbortSignal.timeout(10000));
+          if (ownEpoch === epoch) {
+            publish({screen_share_frames_sent: (state.screen_share_frames_sent || 0) + 1, screen_share_error: null});
+          }
+        } catch (err) {
+          if (ownEpoch !== epoch) return;
+          if (['session_unavailable', 'screen_share_unsupported', 'unauthorized'].includes(err?.code)) {
+            publish({screen_share_error: err?.message || NOTICES.screen_share_unsupported});
+            void stopScreenShare(err?.code || 'server_rejected');
+          } else if (err?.code !== 'screen_frame_rate_limited') {
+            publish({screen_share_error: err?.message || 'No se pudo enviar la captura de pantalla.'});
+          }
+        }
+      },
+      onStop: async (reason) => {
+        if (screenShare === ctrl) screenShare = null;
+        detachScreenTrack();
+        publish({screen_share_active: false, screen_share_reason: reason});
+        if (!stopNotified && boundSid && credential && ownEpoch === epoch) {
+          stopNotified = true;
+          await post('/voice/screen-stop', {session_id: boundSid, reason}, credential, AbortSignal.timeout(8000)).catch(() => {});
+        }
+      }
+    });
+    screenShare = ctrl;
+    try {
+      const ok = await ctrl.start({sessionId: boundSid, caseId: boundCaseId});
+      if (!ok || ownEpoch !== epoch || closing) {
+        await ctrl.stop('cancelled');
+        return false;
+      }
+      if (transportType === 'webrtc' && peer && typeof peer.addTrack === 'function') {
+        const vTrack = ctrl.getVideoTrack?.();
+        const vStream = ctrl.getStream?.();
+        if (vTrack && vStream) {
+          try { screenVideoSender = peer.addTrack(vTrack, vStream); } catch {}
+        }
+      }
+      publish({screen_share_active: true, screen_share_error: null, screen_share_reason: null, screen_share_frames_sent: 0});
+      return true;
+    } catch (error) {
+      if (screenShare === ctrl) screenShare = null;
+      detachScreenTrack();
+      const msg = error?.name === 'NotAllowedError'
+        ? 'Compartir pestaña fue cancelado.'
+        : (error?.message === 'screen_share_unavailable'
+          ? 'Este navegador no admite compartir pestaña.'
+          : 'No se pudo compartir la pestaña.');
+      publish({screen_share_active: false, screen_share_error: msg});
+      return false;
+    }
+  }
   function release() {
     sessionPinRelease?.(); sessionPinRelease = null;
     interactionSent.clear();
+    detachScreenTrack();
+    if (screenShare) { const sc = screenShare; screenShare = null; void sc.stop('call_ended'); }
     inputMonitor?.close();inputMonitor=null;
     if (poll !== null) cancel(poll); poll = null;
     clearTimeout(startTimer); startTimer = null;
@@ -221,24 +333,30 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
   function stop(notice = 'Conversación finalizada.') {
     if (closing) return closing;
     if (!stream && !sessionId && state.phase !== 'starting') return Promise.resolve(state);
+    void stopScreenShare('call_ended');
     inputMonitor?.close();inputMonitor=null;
-    publish({phase: 'closing', local_speaking:false, notice: 'Finalizando conversación y comprobando el historial…'});
+    publish({phase: 'closing', local_speaking:false, screen_share_active: false, notice: 'Finalizando conversación y comprobando el historial…'});
     // Silence immediately; keep transport and transcripts alive until finalization.
     if(audio)audio.muted=true;
     stream?.getAudioTracks().forEach(track => {track.enabled = false;}); // Silence; retain tracks and playback until final event.
     clearTimeout(disconnectTimer); disconnectTimer = null;
     controller?.abort(); controller = null;
-    const current = credential, id = sessionId;
+    const current = credential, id = sessionId, wasWebsocket = transportType === 'websocket';
     closing = Promise.resolve().then(async () => {
       let timer, confirmed = false, result = null;
       try {
         if (id && current) {
-          const finalized = finalSeen ? Promise.resolve(true) : disconnected ? Promise.resolve(false) :
-            new Promise(resolve => {closedResolve = resolve; timer = setTimeout(() => resolve(false), closeTimeout);});
-          // The server owns session.close. The primary channel keeps receiving final transcripts and audio.
-          const saved = post('/voice/close', {session_id: id}, current, AbortSignal.timeout(closeTimeout))
-            .catch(() => null);
-          [confirmed, result] = await Promise.all([finalized, saved]);
+          if (wasWebsocket) {
+            result = await post('/voice/close', {session_id: id}, current, AbortSignal.timeout(closeTimeout)).catch(() => null);
+            confirmed = result?.finalized === true;
+          } else {
+            const finalized = finalSeen ? Promise.resolve(true) : disconnected ? Promise.resolve(false) :
+              new Promise(resolve => {closedResolve = resolve; timer = setTimeout(() => resolve(false), closeTimeout);});
+            // The server owns session.close. The primary channel keeps receiving final transcripts and audio.
+            const saved = post('/voice/close', {session_id: id}, current, AbortSignal.timeout(closeTimeout))
+              .catch(() => null);
+            [confirmed, result] = await Promise.all([finalized, saved]);
+          }
           if (result) report(result);
           // A primary session.closed confirms finalization even if history status could not be read.
           publish({finalized: confirmed, incomplete: state.incomplete || !confirmed || !result});
@@ -248,8 +366,8 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
             result.pending ? 'Conversación finalizada. El envío al historial sigue pendiente.' : notice;
         }
       } finally {
-        clearTimeout(timer); closedResolve = null; epoch++; release(); credential = null; sessionId = null; contextReady = false;
-        closing = null; retryingContext = false; publish({phase: 'idle', muted: false, playback_blocked: false, output_paused:false,interruption_pending:false, context_retry_pending: false, context_complete: false, context_version: 0, context_fragments_total: 0, context_fragments_acked: 0, tools_ready: false, tools_enabled: false, documents_ready: false, tasks_ready: false, credential_pending:false, session_ending:false, notice});
+        clearTimeout(timer); closedResolve = null; epoch++; release(); credential = null; sessionId = null; contextReady = false; transportType = 'webrtc';
+        closing = null; retryingContext = false; publish({phase: 'idle', muted: false, playback_blocked: false, output_paused:false,interruption_pending:false, context_retry_pending: false, context_complete: false, context_version: 0, context_fragments_total: 0, context_fragments_acked: 0, tools_ready: false, tools_enabled: false, documents_ready: false, tasks_ready: false, screen_share_active: false, screen_share_frames_sent: 0, screen_share_error: null, credential_pending:false, session_ending:false, notice});
         if (!leaving && id && current && (state.pending || !result) && Number.isFinite(current.expires_at)) {
           closeReceipt = {id, credential:current, caseId:activeCaseId, epoch, busy:false,
             until:Math.min(current.expires_at, now()+300000)};
@@ -273,7 +391,7 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
       // The observer can receive session.started before the browser attaches its primary channel.
       // Only this authenticated response for the current opaque session may reconcile that event.
       if (result.active === true && result.started === true && Number.isFinite(result.expires_at) &&
-          now() < result.expires_at && peer?.connectionState === 'connected' && channel?.readyState === 'open')
+          now() < result.expires_at && (transportType === 'websocket' || (peer?.connectionState === 'connected' && channel?.readyState === 'open')))
         started = true;
       const contextComplete = result.context_complete !== undefined ? result.context_complete === true : result.context_ready === true;
       const toolsEnabled = (result.tools_enabled !== undefined ? result.tools_enabled === true : result.tools_ready === true) && result.context_ready === true && contextComplete && result.active === true && !closing;
@@ -337,18 +455,24 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
       current.addEventListener('icegatheringstatechange', changed);
     });
   }
-  async function start(caseId,{encounter=false}={}) {
+  async function start(caseId,{encounter=false, voiceModelId, delegationModelId, speechEagerness, screenShareEnabled}={}) {
     if (closing || !['idle','error'].includes(state.phase)) return false;
     forgetCloseReceipt(); leaving = false;
     if(uncertainCreations.has(caseId)){activeCaseId=caseId;publish({phase:'error',creation_uncertain:true,notice:NOTICES.voice_creation_uncertain});return false;}
+    const selected = typeof getVoiceModelSelection === 'function' ? (getVoiceModelSelection() || null) : null;
+    const effVoiceModelId = voiceModelId || selected?.voice_live || undefined;
+    const effDelegationModelId = delegationModelId || selected?.delegated || undefined;
+    const effSpeechEagerness = speechEagerness || selected?.speech_eagerness || undefined;
+    const effScreenShareEnabled = typeof screenShareEnabled === 'boolean' ? screenShareEnabled : undefined;
+    const wantsWebSocket = typeof effVoiceModelId === 'string' && effVoiceModelId.startsWith('google:');
     const token = ++epoch; controller = new AbortController(); began = now();activeCaseId=caseId;boardSent=null;boardRetryAt=0;interactionSent.clear();
     sessionPinRelease?.(); sessionPinRelease = sessions?.pin?.(caseId) || null;
-    interruptionId=null;automaticInterruptionId=null;remoteSpeechObserved=false;
+    interruptionId=null;automaticInterruptionId=null;remoteSpeechObserved=false; transportType = wantsWebSocket ? 'websocket' : 'webrtc';
     mode = null; started = contextReady = finalSeen = disconnected = false; seen.clear(); sequence = 0; polling = false; statusFailures = 0; connectedAt = 0;
     publish({phase: 'starting', notice: 'Abriendo el micrófono…', fragments: 0, blocks: 0, saved: 0,
-      pending: 0, incomplete: false, finalized: false, status_pending: false, playback_blocked: false, context_retry_pending: false, context_complete: false, context_version: 0, context_fragments_total: 0, context_fragments_acked: 0, output_paused:false,interruption_pending:false, mode: null,local_speaking:false,timings:{},input_detected:false,input_received:false,context_phase:'preparing',context_attempts:0,context_error:null,tools_ready:false,tools_enabled:false,documents_ready:false,tasks_ready:false,actions_pending:0,ended_remotely:false,interruption_error:false,credential_pending:false,session_ending:false,creation_uncertain:false});
+      pending: 0, incomplete: false, finalized: false, status_pending: false, playback_blocked: false, context_retry_pending: false, context_complete: false, context_version: 0, context_fragments_total: 0, context_fragments_acked: 0, output_paused:false,interruption_pending:false, mode: null, transport_type: transportType, live_model: null, screen_share_supported: selected?.screen_frames_supported !== false, screen_share_active: false, screen_share_frames_sent: 0, screen_share_reason: null, screen_share_error: null, experimental: selected?.experimental === true, language_note: selected?.language_note || '', local_speaking:false,timings:{},input_detected:false,input_received:false,context_phase:'preparing',context_attempts:0,context_error:null,tools_ready:false,tools_enabled:false,documents_ready:false,tasks_ready:false,actions_pending:0,ended_remotely:false,interruption_error:false,credential_pending:false,session_ending:false,creation_uncertain:false});
     try {
-      if (typeof media?.getUserMedia !== 'function' || typeof Peer !== 'function' || !audio)
+      if (typeof media?.getUserMedia !== 'function' || (!wantsWebSocket && typeof Peer !== 'function') || !audio)
         throw Error('Este navegador no admite voz en tiempo real.');
       audio.muted=false;
       // Prepare authentication in parallel with the browser's microphone permission.
@@ -360,76 +484,86 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
       if (token !== epoch || closing) return false;
       if (minted.error) throw minted.error;
       timing('access_ms');
-      const warmed=await preparation.take(caseId);
-      if(token!==epoch||closing){warmed?.channel.close?.();warmed?.peer.close();return false;}
-      credential = minted.value; peer = warmed?.peer || new Peer();
+      credential = minted.value;
       audio.autoplay = true; audio.playsInline = true; audio.setAttribute?.('playsinline','');
       publish({notice: 'Conectando voz…'});
-      peer.ontrack = event => {
-        if (token !== epoch) return;
-        const remote = event.streams?.[0] || (typeof Stream === 'function' && event.track ? new Stream([event.track]) : null);
-        if (!remote) {publish({notice: 'Esperando el audio del proyecto…'});return;}
-        audio.srcObject = remote;audio.muted=state.output_paused||state.phase==='closing'||state.local_speaking;
-        void playAudio();
-      };
-      for (const track of stream.getAudioTracks()) {
-        track.enabled = false;
-        track.onended=()=>{if(token===epoch&&!closing)void stop('El micrófono dejó de estar disponible. Revisa el dispositivo y vuelve a intentar.');};
-        if(warmed)await warmed.sender.replaceTrack(track);else peer.addTrack(track, stream);
+      let localSdp = null;
+      if (!wantsWebSocket) {
+        const warmed=await preparation.take(caseId);
+        if(token!==epoch||closing){warmed?.channel.close?.();warmed?.peer.close();return false;}
+        peer = warmed?.peer || new Peer();
+        peer.ontrack = event => {
+          if (token !== epoch) return;
+          const remote = event.streams?.[0] || (typeof Stream === 'function' && event.track ? new Stream([event.track]) : null);
+          if (!remote) {publish({notice: 'Esperando el audio del proyecto…'});return;}
+          audio.srcObject = remote;audio.muted=state.output_paused||state.phase==='closing'||state.local_speaking;
+          void playAudio();
+        };
+        for (const track of stream.getAudioTracks()) {
+          track.enabled = false;
+          track.onended=()=>{if(token===epoch&&!closing)void stop('El micrófono dejó de estar disponible. Revisa el dispositivo y vuelve a intentar.');};
+          if(warmed)await warmed.sender.replaceTrack(track);else peer.addTrack(track, stream);
+        }
+        channel = warmed?.channel || peer.createDataChannel('oai-events');
+        channel.onmessage = event => {
+          if (token !== epoch) return;
+          let value; try {value = JSON.parse(event.data);} catch {return;}
+          if (value.type === 'session.started') {started = true; ready(); void status(token);}
+          const fragment = transcriptFragment(value, sequence++);
+          if (fragment && (!fragment.event_id || !seen.has(fragment.event_id))) {
+            if (fragment.event_id) seen.add(fragment.event_id);
+            if(fragment.role==='assistant')remoteSpeechObserved=true;
+            if(fragment.role==='user'){remoteSpeechObserved=false;if(!state.input_received)publish({input_received:true});}
+            onTranscript(fragment);
+          }
+          if(value.type==='session.instructions.appended'&&value.client_event_id===interruptionId){interruptionId=null;publish({interruption_pending:false,interruption_error:false});}
+          if(value.type==='session.instructions.appended'&&value.client_event_id===automaticInterruptionId){automaticInterruptionId=null;publish({interruption_error:false});}
+          const automaticRejected=value.type==='error'&&automaticInterruptionId!==null&&
+            [value.client_event_id,value.error?.client_event_id,value.error?.event_id].includes(automaticInterruptionId);
+          if(automaticRejected){automaticInterruptionId=null;publish({interruption_error:true,notice:'Tu micrófono detecta sonido. No se confirmó la orden de escuchar; puedes usar Escúchame.'});}
+          const interruptRejected = value.type === 'error' && interruptionId !== null &&
+            [value.client_event_id, value.error?.client_event_id, value.error?.event_id].includes(interruptionId);
+          if (interruptRejected) {interruptionId=null;publish({interruption_pending:false,interruption_error:true,notice:'El sonido sigue pausado. No se confirmó la instrucción de escuchar.'});}
+          if (value.type === 'session.closed') {
+            finalSeen = true; closedResolve?.(true);
+            if (!closing) {publish({ended_remotely:true});void stop('La sesión de voz terminó desde el servicio. Tu conversación sigue en este puesto; puedes volver a hablar.');}
+          }
+          // A rejected command is not a closed session. Keep consuming audio and final events.
+          if (value.type === 'error' && !closing && !interruptRejected && !automaticRejected) publish({notice: 'No se pudo completar una instrucción. La conversación sigue abierta.'});
+        };
+        const lost = () => {if (token !== epoch || finalSeen) return;
+          disconnected = true; closedResolve?.(false); publish({incomplete: true});
+          void stop('Finalización incompleta: la conexión se interrumpió.');};
+        channel.onclose = lost; channel.onopen = () => {if (token === epoch){sendListeningIntent();void status(token);}};
+        peer.onconnectionstatechange = () => {
+          if (token !== epoch || closing || finalSeen) return;
+          const connection = peer?.connectionState;
+          if (connection === 'disconnected') {
+            if (disconnectTimer === null) {
+              contextReady = false;
+              publish({phase: 'reconnecting', tools_ready: false, tools_enabled: false, context_complete: false, notice: 'Recuperando la conexión de voz…'});
+              disconnectTimer = setTimeout(() => {disconnectTimer = null; if (token === epoch && peer?.connectionState === 'disconnected') lost();}, disconnectGrace);
+            }
+          } else if (connection === 'connected') {
+            clearTimeout(disconnectTimer); disconnectTimer = null;
+            if (state.phase === 'reconnecting') {
+              // Run the same microphone transition even when session.started arrived while disconnected.
+              publish({phase: 'starting', notice: 'Preparando conversación…'});
+              ready('Conexión recuperada. Sigue hablando con el autón.');
+            }
+            void status(token);
+          } else if (['failed','closed'].includes(connection)) lost();
+        };
+        if(!warmed){await peer.setLocalDescription(await peer.createOffer()); await gather(peer);}
+        if (token !== epoch || closing) return false;
+        localSdp = peer.localDescription.sdp;
+        timing('offer_ms');
+      } else {
+        for (const track of stream.getAudioTracks()) {
+          track.enabled = false;
+          track.onended=()=>{if(token===epoch&&!closing)void stop('El micrófono dejó de estar disponible. Revisa el dispositivo y vuelve a intentar.');};
+        }
       }
-      channel = warmed?.channel || peer.createDataChannel('oai-events');
-      channel.onmessage = event => {
-        if (token !== epoch) return;
-        let value; try {value = JSON.parse(event.data);} catch {return;}
-        if (value.type === 'session.started') {started = true; ready(); void status(token);}
-        const fragment = transcriptFragment(value, sequence++);
-        if (fragment && (!fragment.event_id || !seen.has(fragment.event_id))) {
-          if (fragment.event_id) seen.add(fragment.event_id);
-          if(fragment.role==='assistant')remoteSpeechObserved=true;
-          if(fragment.role==='user'){remoteSpeechObserved=false;if(!state.input_received)publish({input_received:true});}
-          onTranscript(fragment);
-        }
-        if(value.type==='session.instructions.appended'&&value.client_event_id===interruptionId){interruptionId=null;publish({interruption_pending:false,interruption_error:false});}
-        if(value.type==='session.instructions.appended'&&value.client_event_id===automaticInterruptionId){automaticInterruptionId=null;publish({interruption_error:false});}
-        const automaticRejected=value.type==='error'&&automaticInterruptionId!==null&&
-          [value.client_event_id,value.error?.client_event_id,value.error?.event_id].includes(automaticInterruptionId);
-        if(automaticRejected){automaticInterruptionId=null;publish({interruption_error:true,notice:'Tu micrófono detecta sonido. No se confirmó la orden de escuchar; puedes usar Escúchame.'});}
-        const interruptRejected = value.type === 'error' && interruptionId !== null &&
-          [value.client_event_id, value.error?.client_event_id, value.error?.event_id].includes(interruptionId);
-        if (interruptRejected) {interruptionId=null;publish({interruption_pending:false,interruption_error:true,notice:'El sonido sigue pausado. No se confirmó la instrucción de escuchar.'});}
-        if (value.type === 'session.closed') {
-          finalSeen = true; closedResolve?.(true);
-          if (!closing) {publish({ended_remotely:true});void stop('La sesión de voz terminó desde el servicio. Tu conversación sigue en este puesto; puedes volver a hablar.');}
-        }
-        // A rejected command is not a closed session. Keep consuming audio and final events.
-        if (value.type === 'error' && !closing && !interruptRejected && !automaticRejected) publish({notice: 'No se pudo completar una instrucción. La conversación sigue abierta.'});
-      };
-      const lost = () => {if (token !== epoch || finalSeen) return;
-        disconnected = true; closedResolve?.(false); publish({incomplete: true});
-        void stop('Finalización incompleta: la conexión se interrumpió.');};
-      channel.onclose = lost; channel.onopen = () => {if (token === epoch){sendListeningIntent();void status(token);}};
-      peer.onconnectionstatechange = () => {
-        if (token !== epoch || closing || finalSeen) return;
-        const connection = peer?.connectionState;
-        if (connection === 'disconnected') {
-          if (disconnectTimer === null) {
-            contextReady = false;
-            publish({phase: 'reconnecting', tools_ready: false, tools_enabled: false, context_complete: false, notice: 'Recuperando la conexión de voz…'});
-            disconnectTimer = setTimeout(() => {disconnectTimer = null; if (token === epoch && peer?.connectionState === 'disconnected') lost();}, disconnectGrace);
-          }
-        } else if (connection === 'connected') {
-          clearTimeout(disconnectTimer); disconnectTimer = null;
-          if (state.phase === 'reconnecting') {
-            // Run the same microphone transition even when session.started arrived while disconnected.
-            publish({phase: 'starting', notice: 'Preparando conversación…'});
-            ready('Conexión recuperada. Sigue hablando con el autón.');
-          }
-          void status(token);
-        } else if (['failed','closed'].includes(connection)) lost();
-      };
-      if(!warmed){await peer.setLocalDescription(await peer.createOffer()); await gather(peer);}
-      if (token !== epoch || closing) return false;
-      timing('offer_ms');
       const current = credential;
       // Bound signalling, not the user's microphone permission prompt.
       const signallingController = controller;
@@ -438,23 +572,61 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
         if (token !== epoch || closing) return;
         signallingTimedOut = true; signallingController.abort();
       }, signallingTimeout);
+      const sessionPayload = {
+        ...(localSdp ? {sdp: localSdp} : {}),
+        ...(encounter ? {encounter: true} : {}),
+        ...(effVoiceModelId ? {voice_model_id: effVoiceModelId} : {}),
+        ...(effDelegationModelId && !wantsWebSocket && effVoiceModelId !== 'openai:gpt-realtime-2.1' ? {delegation_model_id: effDelegationModelId} : {}),
+        ...(effSpeechEagerness && (!effVoiceModelId || effVoiceModelId === 'openai:gpt-live-1.2') ? {speech_eagerness: effSpeechEagerness} : {}),
+        ...(effScreenShareEnabled === true ? {screen_share_enabled: true} : {})
+      };
       try {
-        result = await post('/voice/session', {sdp: peer.localDescription.sdp,...(encounter?{encounter:true}:{})}, current, signallingController.signal);
+        result = await post('/voice/session', sessionPayload, current, signallingController.signal);
       } catch (error) {
         if (signallingTimedOut&&error?.code!=='voice_creation_uncertain') throw Error('La conexión de voz no respondió a tiempo. Puedes volver a intentar.');
         throw error;
       } finally {clearTimeout(signallingTimer);}
       timing('signalling_ms');
-      const id = result.session?.id, sdp = result.transport?.sdp;
-      if (typeof id !== 'string' || !id || typeof sdp !== 'string' || !sdp.startsWith('v=0'))
+      const id = result.session?.id;
+      const responseTransportType = result.transport?.type === 'websocket' ? 'websocket' : 'webrtc';
+      const sdp = result.transport?.sdp;
+      if (typeof id !== 'string' || !id || (responseTransportType === 'webrtc' && (typeof sdp !== 'string' || !sdp.startsWith('v=0'))))
         throw Error('La conexión de voz no es válida.');
       if (token !== epoch || closing) {
         await post('/voice/close', {session_id: id}, current, AbortSignal.timeout(closeTimeout)).catch(() => {});
         return false;
       }
-      mode = ['basic','operativo','expediente'].includes(result.mode)?result.mode:'basic'; contextReady = mode === 'basic';
-      publish({mode});
+      transportType = responseTransportType;
+      mode = ['basic','operativo','expediente'].includes(result.mode)?result.mode:'basic';
+      const liveModelMeta = result.model || null;
+      const screenShareSupported = result.screen_share_supported !== undefined
+        ? result.screen_share_supported === true
+        : (selected?.screen_frames_supported !== false);
+      const isExperimental = liveModelMeta?.experimental === true || selected?.experimental === true;
+      const langNote = liveModelMeta?.language_note
+        ? (isExperimental && !/^experimental/i.test(liveModelMeta.language_note) ? `Experimental · ${liveModelMeta.language_note.charAt(0).toLowerCase()}${liveModelMeta.language_note.slice(1)}` : liveModelMeta.language_note)
+        : (isExperimental ? (selected?.language_note || 'Experimental · optimizado principalmente en inglés') : '');
       sessionId = id; // Opaque; never parse or rebuild.
+      publish({
+        mode,
+        transport_type: transportType,
+        live_model: liveModelMeta,
+        screen_share_supported: screenShareSupported,
+        experimental: isExperimental,
+        language_note: langNote
+      });
+      if (transportType === 'websocket') {
+        // Server relays Gemini Live WebSocket; close any speculative WebRTC peer without stopping the microphone.
+        if (channel) {channel.onmessage = channel.onopen = channel.onclose = null; channel.close?.(); channel = null;}
+        if (peer) {peer.ontrack = peer.onconnectionstatechange = null; peer.close(); peer = null;}
+        contextReady = true;
+        started = true;
+        connectedAt = now();
+        ready(isExperimental && langNote ? `Conexión lista. ${langNote}.` : 'Conexión lista. Puedes hablar.');
+        poll = schedule(() => {void status(token);}, 2000); void status(token);
+        return true;
+      }
+      contextReady = mode === 'basic';
       await peer.setRemoteDescription({type: 'answer', sdp}); connectedAt = now();
       if (token !== epoch || closing) return false;
       if (!started) startTimer = setTimeout(() => {
@@ -605,8 +777,9 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
   function abandon() {
     // Navigation cannot guarantee a final event. Never report it as a confirmed close.
     leaving = true; forgetCloseReceipt(); discardPreparation();
+    void stopScreenShare('abandon');
     disconnected = true; closedResolve?.(false); publish({incomplete: true});
     void stop('Finalización incompleta al salir de esta pantalla.');
   }
-  return {prepare, discardPreparation, start, stop, stateForCase, sendText, mute, playAudio, retryContext, notifyBoard, notifyInteraction, presentSlide, interrupt, resumeAudio, abandon, refresh: () => closeReceipt ? refreshCloseReceipt() : status(epoch), retryActions:()=>{actions?.retry();void status(epoch);}, snapshot: () => ({...state})};
+  return {prepare, discardPreparation, start, stop, startScreenShare, stopScreenShare, stateForCase, sendText, mute, playAudio, retryContext, notifyBoard, notifyInteraction, presentSlide, interrupt, resumeAudio, abandon, refresh: () => closeReceipt ? refreshCloseReceipt() : status(epoch), retryActions:()=>{actions?.retry();void status(epoch);}, snapshot: () => ({...state})};
 }

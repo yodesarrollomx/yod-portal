@@ -17,6 +17,12 @@ export const EFFORT_OPTIONS = Object.freeze([
   {id: 'high', label: 'Alto'}
 ]);
 
+export const SPEECH_EAGERNESS_OPTIONS = Object.freeze([
+  {id: 'low', label: 'Pausado'},
+  {id: 'medium', label: 'Equilibrado'},
+  {id: 'high', label: 'Ágil'}
+]);
+
 export const PROVIDER_LABELS = Object.freeze({
   openai: 'OpenAI',
   google: 'Gemini',
@@ -137,9 +143,10 @@ export function createModelSelector({
     turnEffort: '',
     turnPreset: '',
     useDirectorReserve: false,
-    // Voice Live engine + delegated model selection (ready for M18-02)
+    // Voice Live engine + delegated model selection (M18-01 / M18-02)
     voiceLiveModelId: 'openai:gpt-live-1.2',
-    voiceDelegatedModelId: 'openai:gpt-6.1-terra'
+    voiceDelegatedModelId: 'openai:gpt-6.1-terra',
+    voiceSpeechEagerness: 'medium'
   };
 
   let disposed = false;
@@ -157,6 +164,7 @@ export function createModelSelector({
   let voiceBox = null;
   let voiceLiveSelect = null;
   let voiceDelSelect = null;
+  let voiceEagernessRow = null;
 
   function presetLabel(id) {
     return PRESET_META.find(p => p.id === id)?.label || 'Equilibrado';
@@ -255,6 +263,13 @@ export function createModelSelector({
     if (voiceLiveSelect && voiceDelSelect) {
       renderCatalogOptions(voiceLiveSelect, 'voice_live', state.voiceLiveModelId, null);
       renderCatalogOptions(voiceDelSelect, 'fast_chat', state.voiceDelegatedModelId, null);
+    }
+    if (voiceEagernessRow) {
+      for (const btn of voiceEagernessRow.children) {
+        const isActive = btn.dataset.eagerness === state.voiceSpeechEagerness;
+        btn.setAttribute('aria-pressed', String(isActive));
+        btn.classList.toggle('is-active', isActive);
+      }
     }
   }
 
@@ -456,7 +471,26 @@ export function createModelSelector({
       void saveVoicePreference();
     });
 
-    voiceBox.append(vlLabel, voiceLiveSelect, vdLabel, voiceDelSelect);
+    const veLabel = doc.createElement('small');
+    veLabel.className = 'm18-label';
+    veLabel.textContent = 'Ritmo de respuesta en voz';
+    voiceEagernessRow = doc.createElement('div');
+    voiceEagernessRow.className = 'm18-eagerness-row';
+    for (const opt of SPEECH_EAGERNESS_OPTIONS) {
+      const btn = doc.createElement('button');
+      btn.type = 'button';
+      btn.className = 'm18-chip';
+      btn.dataset.eagerness = opt.id;
+      btn.textContent = opt.label;
+      btn.addEventListener('click', () => {
+        state.voiceSpeechEagerness = opt.id;
+        render();
+        onChange(getState());
+      });
+      voiceEagernessRow.append(btn);
+    }
+
+    voiceBox.append(vlLabel, voiceLiveSelect, vdLabel, voiceDelSelect, veLabel, voiceEagernessRow);
     voiceOptionsHost.append(voiceBox);
   }
 
@@ -519,9 +553,25 @@ export function createModelSelector({
   }
 
   function getVoiceSelection() {
+    const entry = state.catalog.find(m => m.canonical_id === state.voiceLiveModelId) || null;
+    const screenFramesSupported = entry && entry.capabilities && Object.hasOwn(entry.capabilities, 'screen_frames')
+      ? entry.capabilities.screen_frames === true
+      : state.voiceLiveModelId !== 'openai:gpt-realtime-2.1';
+    const isExperimental = entry
+      ? entry.experimental === true
+      : state.voiceLiveModelId === 'google:gemini-live-duplex-1';
+    const rawNote = entry?.language_note
+      || (state.voiceLiveModelId === 'google:gemini-live-duplex-1' ? 'Optimizado principalmente en inglés' : '');
+    const languageNote = isExperimental
+      ? (rawNote && !/^experimental/i.test(rawNote) ? `Experimental · ${rawNote.charAt(0).toLowerCase()}${rawNote.slice(1)}` : (rawNote || 'Experimental · optimizado principalmente en inglés'))
+      : rawNote;
     return {
       voice_live: state.voiceLiveModelId,
-      delegated: state.voiceDelegatedModelId
+      delegated: state.voiceDelegatedModelId,
+      speech_eagerness: state.voiceSpeechEagerness || 'medium',
+      screen_frames_supported: screenFramesSupported,
+      experimental: isExperimental,
+      language_note: languageNote
     };
   }
 
