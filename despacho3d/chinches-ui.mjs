@@ -51,7 +51,9 @@ export function surfaceOf(node){
 
 export function mountChincheUI({send,onSelecting,onSceneStart,bar}){
   let ready=false,selecting=false,selectionRoot=null,highlight=null,highlightFrame=null,swallowUntil=0,swallowKey=null;
-  const toolbars=new WeakMap(),panelZones=new WeakMap(),buttonActions=new WeakMap();
+  const toolbars=new WeakMap(),toolbarNodes=new Set(),panelZones=new WeakMap(),buttonActions=new WeakMap();
+  const winBindings=[];
+  function addWinListener(type,fn,opts){window.addEventListener(type,fn,opts);winBindings.push([type,fn,opts]);}
   const frameBindings=new Map(),frameShields=new Map(),loadedFrames=new WeakSet();
   const outline=document.createElement('div');outline.className='chinche-ui-outline';outline.hidden=true;outline.setAttribute('aria-hidden','true');
   const hint=document.createElement('div');hint.className='chinche-ui-hint';hint.hidden=true;
@@ -119,7 +121,7 @@ export function mountChincheUI({send,onSelecting,onSceneStart,bar}){
       if(!toolbar||!root.contains(toolbar)){
         toolbar=document.createElement('div');toolbar.className='chinche-ui-tools';toolbar.dataset.chincheUi='tools';
         const b=makeButton('Señalar control con chinche','select',button=>start(root.matches('body > header')?document.body:root,button));b.setAttribute('aria-pressed','false');
-        toolbar.append(b);root.append(toolbar);toolbars.set(root,toolbar);
+        toolbar.append(b);root.append(toolbar);toolbars.set(root,toolbar);toolbarNodes.add(toolbar);
       }
       // The full station clips its shell. Keep one report entry in its scrollable
       // secondary activity panel; older stations may still expose the Tools slot.
@@ -198,7 +200,7 @@ export function mountChincheUI({send,onSelecting,onSceneStart,bar}){
   }
   // Window capture runs before native controls and application listeners, including React.
   for(const type of ['pointerdown','pointerup','mousedown','mouseup','touchstart','touchend','click','dblclick','contextmenu']){
-    window.addEventListener(type,e=>{
+    addWinListener(type,e=>{
       const control=e.target instanceof Element?e.target.closest('[data-chinche-ui="card"],[data-chinche-ui="select"],[data-chinche-ui="cancel"]'):null;
       if(control&&buttonActions.has(control)){block(e);if(type==='click'&&!control.disabled)buttonActions.get(control)(control);return;}
       if(!selecting){if(Date.now()<swallowUntil&&!(e.target instanceof Element&&e.target.closest('[data-chinche-ui],.chinche-ui-hint,#pin-selection')))block(e);return;}
@@ -215,7 +217,7 @@ export function mountChincheUI({send,onSelecting,onSceneStart,bar}){
       }
     },{capture:true,passive:false});
   }
-  window.addEventListener('keydown',e=>{
+  addWinListener('keydown',e=>{
     if(e.key==='Escape'&&selecting){block(e);stop();return;}
     const control=e.target instanceof Element?e.target.closest('[data-chinche-ui="card"],[data-chinche-ui="select"],[data-chinche-ui="cancel"]'):null;
     if(control&&buttonActions.has(control)&&e.key!=='Tab'){block(e);swallowKey=e.key;if(['Enter',' '].includes(e.key)&&!control.disabled)buttonActions.get(control)(control);return;}
@@ -227,16 +229,28 @@ export function mountChincheUI({send,onSelecting,onSceneStart,bar}){
     block(e);
     if(node&&(e.key==='Enter'||e.key===' ')){swallowKey=e.key;choose(e,node);}
   },true);
-  window.addEventListener('keyup',e=>{if(e.key===swallowKey){block(e);swallowKey=null;}else if(selecting&&e.key!=='Tab')block(e);},true);
-  window.addEventListener('pointermove',e=>{if(selecting){block(e);const frame=[...frameShields].find(([,shield])=>shield===e.target)?.[0];if(frame)paintFrame(frame,frameTarget(frame,e));else paint(e.target);}},true);
-  window.addEventListener('focusin',e=>{if(selecting)paint(e.target);},true);
+  addWinListener('keyup',e=>{if(e.key===swallowKey){block(e);swallowKey=null;}else if(selecting&&e.key!=='Tab')block(e);},true);
+  addWinListener('pointermove',e=>{if(selecting){block(e);const frame=[...frameShields].find(([,shield])=>shield===e.target)?.[0];if(frame)paintFrame(frame,frameTarget(frame,e));else paint(e.target);}},true);
+  addWinListener('focusin',e=>{if(selecting)paint(e.target);},true);
   const repaint=()=>{if(selecting){syncFrames();if(highlightFrame)paintFrame(highlightFrame,highlight);else if(highlight)paint(highlight);}};
-  window.addEventListener('scroll',repaint,true);
-  window.addEventListener('resize',repaint);
-  window.addEventListener('pagehide',()=>{stop();frameBindings.forEach(detachFrame);frameBindings.clear();});
+  addWinListener('scroll',repaint,true);
+  addWinListener('resize',repaint);
+  addWinListener('pagehide',()=>{stop();frameBindings.forEach(detachFrame);frameBindings.clear();});
   const observer=new MutationObserver(scan);
   observer.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden','open','inert','class']});scan();
-  return {stop,startGlobal:()=>{const modal=[...document.querySelectorAll('dialog[open],.dossier-overlay,.sheet:not([hidden]),.entorno-hoja,.circulo-hoja')].filter(visible).at(-1);
+  function dispose(){
+    stop();
+    observer.disconnect();
+    frameBindings.forEach(detachFrame);frameBindings.clear();
+    frameShields.forEach(shield=>shield.remove());frameShields.clear();
+    for(const [type,fn,opts]of winBindings)window.removeEventListener(type,fn,opts);
+    winBindings.length=0;
+    for(const tb of toolbarNodes)tb.remove();
+    toolbarNodes.clear();
+    outline.remove();
+    hint.remove();
+  }
+  return {stop,dispose,startGlobal:()=>{const modal=[...document.querySelectorAll('dialog[open],.dossier-overlay,.sheet:not([hidden]),.entorno-hoja,.circulo-hoja')].filter(visible).at(-1);
     const root=modal||document.body;if(!ready)return false;start(root,root.querySelector('[data-chinche-ui="select"]')||document.createElement('button'));return true;
   },pinNode:node=>request(node,node.closest(ROOTS)||document.body),setPanelZone:zone=>{if(ZONES.has(zone))panelZones.set(document.getElementById('panel'),zone);},setReady:value=>{
     ready=value;if(!ready)stop();document.querySelectorAll('[data-chinche-ui="select"],[data-chinche-ui="card"]').forEach(b=>b.disabled=!ready);

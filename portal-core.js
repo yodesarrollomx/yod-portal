@@ -14,6 +14,8 @@
     /* El Despacho: la pantalla de trabajo de Direccion. Tablero normal de la casa
        (repo + Pages + Portero + el Apps Script del board), no un artifact. */
     'SYS-DESPACHO':[
+      'https://yodesarrollomx.github.io/yod-portal/os/#/despacho',
+      'https://yod-portal.pages.dev/os/#/despacho',
       'https://yodesarrollomx.github.io/yod-despacho/',
       'https://tableros.yodesarrollo.mx/yod-despacho/'
     ],

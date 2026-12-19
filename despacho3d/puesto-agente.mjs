@@ -1,4 +1,4 @@
-import {profileWorkView,nextRecordedTask} from './profile-work.mjs?v=140';
+import {profileWorkView,nextRecordedTask} from './profile-work.mjs?v=m1705';
 
 // Exact case bindings only. This switch changes presentation, never authorization.
 export const PUESTO2_AGENT_IDS=Object.freeze([]);

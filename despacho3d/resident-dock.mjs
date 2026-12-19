@@ -1,4 +1,4 @@
-import {avatarPresence} from './avatar-presence.mjs?v=records2';
+import {avatarPresence} from './avatar-presence.mjs?v=m1705';
 
 // Compact selection uses the same authorized catalog and opening path as avatar clicks.
 export function mountResidentDock({win=window,doc=document}={}){
@@ -41,6 +41,6 @@ export function mountResidentDock({win=window,doc=document}={}){
  const voice=e=>{voicePhase=e.detail?.phase||'idle';paint();};
  const bindRoom=()=>{if(room===win.YodRoomWork)return;offRoom?.();room=win.YodRoomWork;offRoom=room?.subscribe?.(paint);paint();};win.addEventListener('yod-room-work-ready',bindRoom);bindRoom();
  win.addEventListener('yod-agents-visibility',visibility);win.addEventListener('yod-voice-state',voice);paint();
- function dispose(){if(disposed)return;disposed=true;epoch++;offRoom?.();win.removeEventListener('yod-room-work-ready',bindRoom);offCatalog?.();offState?.();win.removeEventListener('yod-agents-visibility',visibility);win.removeEventListener('yod-voice-state',voice);root.remove();}
+ function dispose(){if(disposed)return;disposed=true;epoch++;offRoom?.();win.removeEventListener('yod-room-work-ready',bindRoom);offCatalog?.();offState?.();win.removeEventListener('yod-agents-visibility',visibility);win.removeEventListener('yod-voice-state',voice);win.removeEventListener('pagehide',dispose);root.remove();}
  win.addEventListener('pagehide',dispose,{once:true});return {root,pick,dispose};
 }

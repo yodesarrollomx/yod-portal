@@ -4,7 +4,7 @@ const ROOT=path.resolve(__dirname,'..'),fixture={"ok":true,"available":true,"cas
 const server=http.createServer((req,res)=>{
  const u=new URL(req.url,'http://local'),file=path.resolve(ROOT,'.'+(u.pathname.endsWith('/')?u.pathname+'index.html':u.pathname));
  if(!file.startsWith(ROOT+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404).end();return;}
- let body=fs.readFileSync(file);if(u.pathname==='/despacho3d/')body=Buffer.from(body.toString().replace(/<script type="module" src="(?!office-boot)[^"]+"><\/script>/g,''));
+ let body=fs.readFileSync(file);if(u.pathname==='/despacho3d/')body=Buffer.from(body.toString().replace(/<script type="module" src="[^"]+"><\/script>/g,'').replace('</body>','<script type="module" src="office-boot.mjs"></script></body>'));
  res.setHeader('Content-Type',({'.mjs':'text/javascript','.js':'text/javascript','.html':'text/html','.css':'text/css','.png':'image/png','.jpg':'image/jpeg'})[path.extname(file)]||'application/octet-stream');res.end(body);
 });
 (async()=>{
@@ -40,7 +40,7 @@ const server=http.createServer((req,res)=>{
    window.YodWorkObserver=observer;window.dispatchEvent(new CustomEvent('yod-work-observer-ready'));observer.select();
    const host=document.createElement('div');host.id='test-workspace';host.hidden=true;host.style.cssText='position:fixed;inset:8px;z-index:3000;background:#f6f4ee;padding:16px;overflow:auto';document.body.append(host);
    const transport={mintFastSession:async({case_id})=>({ok:true,case_id,endpoint:'https://synthetic-cloud.onrender.com',token:'A'.repeat(40)+'.'+'a'.repeat(64),expires_at:Date.now()+600000}),read:async({case_id})=>({ok:true,case_id,source_revision:'r1',context:{identity:{case_id,name:'Proyecto sintético'},documents:[]},state:{updated_at:'2026-10-06T10:00:00Z'},conversation:[],jobs:[],events:[]}),dispose(){}};
-   const workspace=createWorkspace({container:host,getSelection:()=>window.YodResidentAgents.getSelection(),transport});
+   const workspace=await createWorkspace({container:host,getSelection:()=>window.YodResidentAgents.getSelection(),transport});
    window.YodVoiceWorkspace={openForCase(id,tab){window.__opened={id,tab};host.hidden=false;window.dispatchEvent(new CustomEvent('yod-agents-visibility',{detail:true}));workspace.open(window.YodResidentAgents.getSelection(),tab);}};
    window.__workspace=workspace;
   },fixture);

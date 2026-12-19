@@ -1,4 +1,4 @@
-import {crearActividad,ETIQUETAS} from './actividad.mjs?v=1';
+import {crearActividad,ETIQUETAS} from './actividad.mjs?v=m1705';
 
 // Ejercicio independiente: siempre sintético, sin perfil, red ni respaldo.
 const sequence=['solicitado','iniciado','llego','trabajando','esperando_revision','terminado'];

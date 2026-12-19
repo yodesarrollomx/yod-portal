@@ -1,6 +1,6 @@
-import {createTeamSession,reviewSignal,timeline,safeLink} from './equipo-model.mjs?v=1';
-import {bindTeamDictation} from './equipo-dictation.mjs?v=1';
-import {kanban,taskAge,ownerTone} from './equipo-kanban.mjs?v=1';
+import {createTeamSession,reviewSignal,timeline,safeLink} from './equipo-model.mjs?v=m1705';
+import {bindTeamDictation} from './equipo-dictation.mjs?v=m1705';
+import {kanban,taskAge,ownerTone} from './equipo-kanban.mjs?v=m1705';
 
 export function mountTeamDesk({container,transport,isAuthorized,identityEpoch,host=window}) {
   if (!container || typeof container.append !== 'function') throw new TypeError('team_container');

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "revision": "2026-12-18.sala-acuse.2",
-  "checked_at": "2026-12-18",
+  "revision": "2026-12-19.m17-07.1",
+  "checked_at": "2026-12-19",
   "priorities": [
     "vender_mas",
     "margen_y_control",
@@ -10308,11 +10308,11 @@
         "SYS-DESPACHO-3D"
       ],
       "problem": "La oficina requiere una presentación retro independiente de Three/WebGL sin perder lugares, selección autorizada ni funciones existentes. El mapa accesible actual aún importa Three y no cumple esa independencia.",
-      "benefit": "Ofrecer una oficina legible con el mismo plano y acceso a los sistemas actuales, conservando la versión 3D como respaldo.",
+      "benefit": "Retirada definitivamente en M17-05 (Ola 4): consolidada en la Oficina 3D única ligera con carga diferida por panel y 0 código Retro.",
       "metric": "13/13 lugares canónicos conservados; cero dependencias Three/WebGL en el grafo retro; paridad documentada y validada con fixtures; cero cambios de backend.",
       "dependencies": [],
       "effort": "Por bloques: contrato, prototipo aislado, integración autorizada, aceptación y publicación separadas.",
-      "decision": "aprobada",
+      "decision": "rechazada",
       "tasks": [
         "Conciliar mapa de paridad, UX y contratos existentes en docs/retro-office/.",
         "Implementar una entrada retro independiente con Canvas2D y DOM como candidato, reutilizando geometría e intenciones puras sin importar el arranque 3D.",
@@ -17494,6 +17494,65 @@
         "Una decisión heredada o de otra fecha no acredita la nueva aprobación."
       ],
       "rollback": "Revertir el PR del portal y su versión. Los datos de Sala se conservan."
+    },
+    {
+      "id": "CHG-M17-05-OFICINA-3D-LIGERA-20261219",
+      "components": [
+        "EXT-DRIVE",
+        "GAS-PORTERO",
+        "SVC-AUTON-CLOUD",
+        "SYS-AMALAYA",
+        "SYS-CONTROL",
+        "SYS-DESPACHO",
+        "SYS-DESPACHO-3D",
+        "SYS-EMD",
+        "SYS-INVERSION",
+        "SYS-OBRA",
+        "SYS-OBRA-CLIENTE",
+        "SYS-POTENCIALES",
+        "SYS-SALA",
+        "SYS-TRACK",
+        "SYS-YOD-OS"
+      ],
+      "proposal": "M17 Olas 1–4 + cierre H-01 (integración Portal): retiro definitivo de Oficina Retro (despacho-retro/ y RETRO_FRAME_PATH), normalización idempotente sin bucles de ?office=retro, destino canónico SYS-DESPACHO en os/#/despacho, purga defensiva de cachés Retro, descomposición modular de despacho3d/agents.js en 6 módulos núcleo + paneles diferidos, separación criptográfica de canales fast-session ('voice' vs 'human_ui' en puente, transporte, pool, Voz, UI Humana y Manus) y preservación íntegra de PRs #399–#402 de origin/main.",
+      "approval": "Aprobado por Dirección (PM17-01 y PM17-02, Acta M17 2026-12-17 y Dictamen R-09 R2).",
+      "status": "verificado",
+      "tests": [
+        "node verify-os.cjs && node verify-portal.cjs && node verify-accesos.cjs && node verify-obra-app.cjs",
+        "node scripts/versiones.cjs --check && node scripts/arquitectura.cjs --check",
+        "node scripts/verificar-impacto.cjs --repo yodesarrollomx/yod-portal --base 883741922e --head HEAD",
+        "nice -n 19 ionice -c3 node --test --test-concurrency=1 tests/m17-01-candado-voz-ppp.test.cjs tests/m17-03-conversation-pagination-cases.test.cjs tests/m17-05-no-retro-routing.test.cjs tests/m17-05-modular-office.test.cjs tests/m17-06-channel-separation.test.cjs tests/manus-client.test.cjs tests/manus-panel.test.cjs tests/embudo-pila.test.cjs tests/embudo-estado.test.cjs tests/embudo-sala.test.cjs"
+      ],
+      "deployment": "Rama de integración m17/publicacion-portal reconciliada con origin/main (883741922e); sin push automático; 0 cambios sobre los 16 archivos de PR #398.",
+      "invariants": [
+        "O01-O04: Cero archivos, imports, botones o rutas de despacho-retro; ?office=retro normaliza a Oficina 3D única con replaceState idempotente sin bucles; cachés Retro purgadas defensivamente.",
+        "O05-O08: Solo los 6 módulos núcleo cargan al arranque; 0 descargas duplicadas por ?v=; singletons estrictos de escena 3D, Voz y FrameTransport; estado y borradores preservados 100% en 100 ciclos de pestañas; fallo de chunk diferido aislado con Reintentar; panel Manus integrado sin cargar en el arranque.",
+        "O09-O10: dispose() determinista libera 100% geometrías, materiales, texturas, listeners, timers y renderer; reducción JS inicial >75% (raw y gzip); p95 cambio de pestaña <200 ms.",
+        "H-01: Credenciales fast-session estrictamente separadas entre 'voice' y 'human_ui' en ambos órdenes, solicitudes simultáneas (carriles fast_voice y fast_human) y renovaciones; Voz sin aprobación humana ni reserva de Dirección; Manus usa 'human_ui'.",
+        "Contratos congelados Olas 1-3 (INT-05, WebAuthn L2, context_version, request_id único, fin RPC inverso) y PRs #399-#402 preservados al 100%."
+      ]
+    },
+    {
+      "id": "CHG-M17-01-PPP-RECEPTOR-20261219",
+      "components": [
+        "SYS-POTENCIALES",
+        "GAS-PORTERO",
+        "SHEET-PORTERO",
+        "SYS-YOD-MCP",
+        "GAS-PPP2"
+      ],
+      "proposal": "M17-01 (Ola 1 certificada R-09 en potenciales-yod): candado fail-closed de escrituras financieras PPP en mixto.html, ppp-agent-bridge.js, ppp-patrimonial-native.js, ppp-version-bridge.js, ppp-volumes-native.js, server/PPPFinancialClaims.gs y server/PPPVolumes.gs con fencing de claims sin I/O previo a escritura GAS (FINAL-04B.1), mas actualizacion de seguridad cross-spawn en mcp/package-lock.json.",
+      "approval": "Aprobado por Dirección (PM17-01 y PM17-02, Acta M17 2026-12-17 y Dictamen R-09 R2).",
+      "status": "verificado",
+      "tests": [
+        "node --test tests/m17-01-ppp-receptor.test.cjs tests/ppp-agent-bridge.test.cjs tests/ppp-agent-receipts.test.cjs tests/ppp-version-bridge.test.cjs",
+        "npm ci --prefix mcp --ignore-scripts --no-fund && npm test --prefix mcp && npm audit --prefix mcp --omit=dev --audit-level=high"
+      ],
+      "deployment": "Receptor PPP (yodesarrollomx/potenciales-yod PR #173) tras publicacion de Portero v116, Cloud Render y Portal.",
+      "invariants": [
+        "Cero escrituras financieras PPP sin verificacion criptografica fail-closed de aprobacion humana y fencing de claim.",
+        "Sin cambios en calculos, formulas ni contratos del libro PPP2 ni de la portada."
+      ]
     }
   ],
   "data_contracts": [
@@ -23209,6 +23268,114 @@
     {
       "repo": "yodesarrollomx/yod-portal",
       "prefix": "tests/manus-panel.test.cjs",
+      "components": [
+        "SYS-YOD-OS",
+        "SYS-DESPACHO",
+        "SYS-DESPACHO-3D"
+      ]
+    },
+    {
+      "repo": "yodesarrollomx/yod-portal",
+      "prefix": "despacho3d/panels/",
+      "components": [
+        "SYS-YOD-OS",
+        "SYS-DESPACHO",
+        "SYS-DESPACHO-3D"
+      ]
+    },
+    {
+      "repo": "yodesarrollomx/yod-portal",
+      "prefix": "despacho3d/office-shell.mjs",
+      "components": [
+        "SYS-YOD-OS",
+        "SYS-DESPACHO",
+        "SYS-DESPACHO-3D"
+      ]
+    },
+    {
+      "repo": "yodesarrollomx/yod-portal",
+      "prefix": "despacho3d/office-state.mjs",
+      "components": [
+        "SYS-YOD-OS",
+        "SYS-DESPACHO",
+        "SYS-DESPACHO-3D"
+      ]
+    },
+    {
+      "repo": "yodesarrollomx/yod-portal",
+      "prefix": "despacho3d/panel-loader.mjs",
+      "components": [
+        "SYS-YOD-OS",
+        "SYS-DESPACHO",
+        "SYS-DESPACHO-3D"
+      ]
+    },
+    {
+      "repo": "yodesarrollomx/yod-portal",
+      "prefix": "despacho3d/scene-controller.mjs",
+      "components": [
+        "SYS-YOD-OS",
+        "SYS-DESPACHO",
+        "SYS-DESPACHO-3D"
+      ]
+    },
+    {
+      "repo": "yodesarrollomx/yod-portal",
+      "prefix": "despacho3d/voice-controller.mjs",
+      "components": [
+        "SYS-YOD-OS",
+        "SYS-DESPACHO",
+        "SYS-DESPACHO-3D"
+      ]
+    },
+    {
+      "repo": "yodesarrollomx/yod-portal",
+      "prefix": "despacho3d/agent-workspace.mjs",
+      "components": [
+        "SYS-YOD-OS",
+        "SYS-DESPACHO",
+        "SYS-DESPACHO-3D"
+      ]
+    },
+    {
+      "repo": "yodesarrollomx/yod-portal",
+      "prefix": "despacho3d/frame-transport.mjs",
+      "components": [
+        "SYS-YOD-OS",
+        "SYS-DESPACHO",
+        "SYS-DESPACHO-3D"
+      ]
+    },
+    {
+      "repo": "yodesarrollomx/yod-portal",
+      "prefix": "despacho3d/selection-contract.mjs",
+      "components": [
+        "SYS-YOD-OS",
+        "SYS-DESPACHO",
+        "SYS-DESPACHO-3D"
+      ]
+    },
+    {
+      "repo": "yodesarrollomx/yod-portal",
+      "prefix": "tests/m17-05-no-retro-routing.test.cjs",
+      "components": [
+        "SYS-YOD-OS",
+        "SYS-DESPACHO",
+        "SYS-DESPACHO-3D"
+      ]
+    },
+    {
+      "repo": "yodesarrollomx/yod-portal",
+      "prefix": "tests/m17-05-modular-office.test.cjs",
+      "components": [
+        "SYS-YOD-OS",
+        "SYS-DESPACHO",
+        "SYS-DESPACHO-3D"
+      ]
+    },
+    {
+      "repo": "yodesarrollomx/yod-portal",
+      "prefix": "tests/m17-06-channel-separation.test.cjs",
       "components": [
         "SYS-YOD-OS",
         "SYS-DESPACHO",

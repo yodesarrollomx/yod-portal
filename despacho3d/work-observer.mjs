@@ -1,4 +1,4 @@
-import {validateCoreObservation} from './core-observation.mjs?v=core1';
+import {validateCoreObservation} from './core-observation.mjs?v=m1705';
 // Read-only observation. No tool or goal execution is triggered here.
 const id=v=>typeof v==='string'&&/^[A-Za-z0-9_.:-]{1,200}$/.test(v);
 const plain=v=>v&&typeof v==='object'&&!Array.isArray(v);

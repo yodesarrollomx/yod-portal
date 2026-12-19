@@ -1,33 +1,29 @@
 {
-  "model_revision": "2026-12-18.sala-acuse.2",
-  "proposal_id": "CHG-SALA-ACUSE-RELEVO-20261218",
-  "summary": "Comprobar en el Libro la decisión del día aunque Sala ya haya sacado del relevo un carrusel de otra fecha. Exigir coincidencia de identificador y marcas completas.",
+  "model_revision": "2026-12-19.m17-07.1",
+  "proposal_id": "CHG-M17-05-OFICINA-3D-LIGERA-20261219",
+  "summary": "M17 Olas 1–4 + cierre H-01 integrados con origin/main (PRs #399–#402): retiro definitivo de Oficina Retro (despacho-retro/ y RETRO_FRAME_PATH), normalización sin bucles de ?office=retro, destino canónico SYS-DESPACHO en os/#/despacho, purga defensiva de cachés Retro, descomposición modular de despacho3d/agents.js en 6 módulos núcleo + paneles diferidos, separación criptográfica de canales fast-session ('voice' vs 'human_ui' en puente, transporte, pool, Voz, UI Humana y Manus) y preservación íntegra de Sala/Embudo y Manus UI con 0 cambios sobre los 16 archivos de PR #398.",
   "components": [
-    "SYS-YOD-OS",
-    "SYS-SALA",
-    "SYS-MARKETING",
-    "GAS-SALA",
-    "SYS-MERCADO",
+    "EXT-DRIVE",
+    "GAS-PORTERO",
+    "SVC-AUTON-CLOUD",
+    "SYS-AMALAYA",
+    "SYS-CONTROL",
+    "SYS-DESPACHO",
+    "SYS-DESPACHO-3D",
+    "SYS-EMD",
+    "SYS-INVERSION",
     "SYS-OBRA",
     "SYS-OBRA-CLIENTE",
+    "SYS-POTENCIALES",
+    "SYS-SALA",
     "SYS-TRACK",
-    "SYS-CONTROL",
-    "GAS-PORTERO",
-    "SYS-DESPACHO",
-    "GAS-CATALOGO",
-    "SYS-POTENCIALES"
+    "SYS-YOD-OS"
   ],
   "tests": [
-    "node scripts/arquitectura.cjs --check",
-    "node scripts/verificar-impacto.cjs --repo yodesarrollomx/yod-portal",
-    "node scripts/versiones.cjs --check",
-    "node --test tests/*.cjs",
-    "node verify-os.cjs",
-    "node verify-portal.cjs",
-    "node verify-accesos.cjs",
-    "node verify-obra-app.cjs",
-    "Sala simulada con acuse perdido, lectura fresca, marcas parciales, rechazo, otra fecha y sesión cancelada. Una sola escritura.",
-    "Relevo cerrado con tarjeta ausente. Probar coincidencia exacta, marcas incompletas, heredadas, sobrantes y sin registro."
+    "node verify-os.cjs && node verify-portal.cjs && node verify-accesos.cjs && node verify-obra-app.cjs",
+    "node scripts/versiones.cjs --check && node scripts/arquitectura.cjs --check",
+    "node scripts/verificar-impacto.cjs --repo yodesarrollomx/yod-portal --base 883741922e --head HEAD",
+    "nice -n 19 ionice -c3 node --test --test-concurrency=1 tests/m17-01-candado-voz-ppp.test.cjs tests/m17-03-conversation-pagination-cases.test.cjs tests/m17-05-no-retro-routing.test.cjs tests/m17-05-modular-office.test.cjs tests/m17-06-channel-separation.test.cjs tests/despacho-office-preparation.test.cjs tests/despacho-conversation.test.cjs tests/despacho-transport.test.cjs tests/despacho-fast-lane.test.cjs tests/despacho-section.test.cjs tests/despacho-puesto2.test.cjs tests/manus-client.test.cjs tests/manus-panel.test.cjs tests/embudo-pila.test.cjs tests/embudo-estado.test.cjs tests/embudo-sala.test.cjs"
   ],
-  "rollback": "Revertir el PR del portal y su versión. Los datos de Sala se conservan."
+  "rollback": "Revertir el PR de integración M17 en yodesarrollomx/yod-portal; se conservan intactos los datos de Sala/Embudo, Drive, Sheets, Metas y el historial previo en origin/main."
 }

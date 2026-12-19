@@ -1,6 +1,6 @@
 import {HL} from './vendor/hairline/kernel.mjs';
-import {drawDocuments} from './document-drawing.mjs';
-import {safeDocumentUrl} from './conversation.mjs?v=records2';
+import {drawDocuments} from './document-drawing.mjs?v=m1705';
+import {safeDocumentUrl} from './conversation.mjs?v=m1705';
 
 // Only a view of the caller's already-authorized documents. No storage or API calls.
 export function mountDocumentTray({container,documents,doc=container.ownerDocument}) {

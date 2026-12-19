@@ -1,4 +1,4 @@
-import {validateGoal} from './goals.mjs?v=2';
+import {validateGoal} from './goals.mjs?v=m1705';
 const excerpt=(text,n)=>text.length<=n?text:text.slice(0,n).replace(/\s+\S*$/,'')+'…';
 const status={ready_for_review:'Preparado para revisar',completed:'Revisado',awaiting_data:'Entrega parcial · faltan datos',running:'Trabajo en curso',queued:'En cola',stopped:'Detenido'};
 export function buildMeeting(raw,caseId,name){

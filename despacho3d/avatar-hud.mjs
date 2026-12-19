@@ -1,6 +1,6 @@
 import * as T from 'three';
-import {avatarPresence} from './avatar-presence.mjs?v=records2';
-import {avatarConnector} from './avatar-label-layout.mjs?v=126';
+import {avatarPresence} from './avatar-presence.mjs?v=m1705';
+import {avatarConnector} from './avatar-label-layout.mjs?v=m1705';
 const paths={
  analysis:'M4 14V9m4 5V5m4 9V2m4 12V7M2 17h16',
  library:'M3 3h5c2 0 2 1 2 2v12c0-1-1-2-3-2H3ZM17 3h-5c-2 0-2 1-2 2v12c0-1 1-2 3-2h4Z',

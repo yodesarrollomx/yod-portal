@@ -1,7 +1,7 @@
 // Public synthetic UI regression; this file cannot connect to a business service.
-import {mountPuestoAgente,isPuesto2} from './puesto-agente.mjs?v=ruisenor1';
-import {createAgentInteraction} from './agent-interaction.mjs?v=multivolumen3';
-import {createWorkspaceNavigation} from './workspace-navigation.mjs?v=native-volumes3';
+import {mountPuestoAgente,isPuesto2} from './puesto-agente.mjs?v=m1705';
+import {createAgentInteraction} from './agent-interaction.mjs?v=m1705';
+import {createWorkspaceNavigation} from './workspace-navigation.mjs?v=m1705';
 const logical='synthetic-ruisenor-agent',boardId='synthetic-ruisenor-board',scenario='synthetic-base',revision='synthetic-rev1';
 let selection={case_id:logical,name:'Torre Ruiseñor',avatar:{case_id:logical,name:'Ruiseñor'},goals:{ready:true}},tab='ppp',mic=0,sends=0,network=0,route='auto';
 const originalSelection=selection,dialog=document.querySelector('dialog'),sidebar=dialog.querySelector('.voice-sidebar'),workspaceHost=dialog.querySelector('.voice-workspace'),root=workspaceHost.querySelector('.agent-workspace'),frame=root.querySelector('iframe');

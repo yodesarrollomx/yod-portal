@@ -13,7 +13,7 @@
 (function (r) {
   'use strict';
   var CATALOGO = [
-    { id: "SYS-DESPACHO", nombre: "El Despacho", icono: "layout-grid", codigos: ["DP"], destino: "https://yodesarrollomx.github.io/yod-despacho/" },
+    { id: "SYS-DESPACHO", nombre: "El Despacho", icono: "layout-grid", codigos: ["DP"], destino: "https://yodesarrollomx.github.io/yod-portal/os/#/despacho" },
     { id: "SYS-POTENCIALES", nombre: "PPP", icono: "map-2", codigos: ["PT","MP","MA","MX","UN","RE","PA"], destino: "https://yodesarrollomx.github.io/potenciales-yod/" },
     /* Mercado Hermosillo (1-nov-2026): tablero estático de oferta y demanda de vivienda nueva
        (mercado/hermosillo-2020-2030/). Va justo debajo de PPP por decisión de Dirección; sin

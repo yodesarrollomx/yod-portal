@@ -67,9 +67,9 @@ export function createManusClient({mint, fetchImpl = (...args) => globalThis.fet
     const current = lease;
     const revoked = () => signal?.aborted || current !== lease;
     if (!current.session) {
-      current.minting ??= Promise.resolve().then(() => mint({case_id:caseId})).then(raw => {
+      current.minting ??= Promise.resolve().then(() => mint({case_id:caseId,channel:'human_ui'})).then(raw => {
         if (raw?.ok === false && ['unauthorized','session_changed','expired'].includes(raw.error)) fail('unauthorized');
-        const session = validateFastSession(raw,caseId,now());
+        const session = validateFastSession(raw,caseId,now(),'human_ui');
         if (session.endpoint !== 'https://yod-cloud-room.onrender.com') fail('unauthorized');
         current.session = session;
       }).finally(() => { current.minting = null; });

@@ -6,7 +6,7 @@ const server=http.createServer((req,res)=>{
  const filename=path.resolve(ROOT,'.'+(pathname.endsWith('/')?pathname+'index.html':pathname));
  if(!filename.startsWith(ROOT+path.sep)||!fs.existsSync(filename)||!fs.statSync(filename).isFile()){res.writeHead(404);res.end();return;}
  let data=fs.readFileSync(filename);
- if(pathname==='/despacho3d/')data=Buffer.from(data.toString().replace(/<script type="module" src="(?!(?:office-boot|circulo-boot))[^"]+"><\/script>/g,''));
+ if(pathname==='/despacho3d/')data=Buffer.from(data.toString().replace('</head>','<link rel="stylesheet" href="circulo.css"></head>').replace(/<script type="module" src="[^"]+"><\/script>/g,'').replace('</body>','<script type="module" src="office-boot.mjs"></script><script type="module" src="circulo-boot.mjs"></script></body>'));
  const ext=path.extname(filename);
  res.setHeader('Content-Type',({'.mjs':'text/javascript','.js':'text/javascript','.css':'text/css','.html':'text/html','.png':'image/png','.jpg':'image/jpeg'})[ext]||'application/octet-stream');res.end(data);
 });

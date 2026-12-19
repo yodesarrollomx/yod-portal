@@ -183,8 +183,7 @@ const FUENTES_JS = v => ({
     "'&rol='+encodeURIComponent(state.role)+'&v='+TABLERO_V;"
   ].join('\n'),
   'os/despacho-section.js': [
-    "var FRAME_PATH='../despacho3d/index.html?v=" + v + "';",
-    "var RETRO_FRAME_PATH='../despacho-retro/index.html?office=retro&v=" + v + "';",
+    "var FRAME_PATH='../despacho3d/index.html?v=" + v + "';"
   ].join('\n'),
   'os/yod-cargador.js': "sc.src = new URL('yod-acceso.js?v=" + v + "', SELF).href;"
 });

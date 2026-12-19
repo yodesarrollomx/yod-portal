@@ -1,4 +1,4 @@
-import {validateSnapshot,time} from './equipo-model.mjs?v=1';
+import {validateSnapshot,time} from './equipo-model.mjs?v=m1705';
 
 export const KANBAN_STATES=Object.freeze(['Pendiente','En proceso','Espera OK de Alejandro','Hecho']);
 export function taskAge(value,now=Date.now()){

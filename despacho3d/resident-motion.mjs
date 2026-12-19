@@ -1,5 +1,5 @@
-import {councilLocation} from './council-model.mjs?v=1';
-import {observedStation} from './station-ownership.mjs?v=126';
+import {councilLocation} from './council-model.mjs?v=m1705';
+import {observedStation} from './station-ownership.mjs?v=m1705';
 // The shared station projection drives both motion and screens. Research uses the existing desk.
 export function workDestination(state,now=Date.now()){
  if(state?.phase!=='ready'||!Number.isFinite(state.checked_at)||now-state.checked_at>90000||now<state.checked_at)return null;

@@ -37,7 +37,7 @@ test('El Despacho: en «Ver todo» la tarjeta «Tu despacho» ya no queda bajo l
   const css=leer('despacho3d/office-entry.css');
   assert.match(css,/@media\(min-width:701px\)\{body:has\(#resident-dock:not\(\[hidden\]\)\) #office-entry\{top:104px;bottom:auto\}\}/);
   const html=leer('despacho3d/index.html');
-  assert.match(html,/office-entry\.css\?v=127/,'nueva etiqueta para que el navegador no sirva la hoja vieja');
+  assert.match(html,/office-entry\.css\?v=m1705/,'nueva etiqueta para que el navegador no sirva la hoja vieja');
 });
 
 test('Personas y accesos se ilumina en el menú (antes se iluminaba PPP)',()=>{

@@ -22,12 +22,12 @@ test('Entorno: la «×» queda fija al hacer scroll y las demos sintéticas no s
   const css=leer('despacho3d/entorno.css');
   assert.match(css,/\.entorno-cerrar\{position:fixed;z-index:61;/);
   assert.match(css,/\.entorno-hoja p:has\(> a\[href="actividad-demo\.html"\]\),\.entorno-hoja p:has\(> a\[href="permisos-demo\.html"\]\)\{display:none\}/);
-  assert.match(leer('despacho3d/index.html'),/entorno\.css\?v=4"/);
+  assert.match(leer('despacho3d/panel-loader.mjs'),/entorno\.css\?v=m1705/);
 });
 
 test('Plano y estado: la barra de autones no queda encima del plano',()=>{
   assert.match(leer('despacho3d/office-accessible.css'),/body:has\(#office-accessible:not\(\[hidden\]\)\) #resident-dock\{display:none\}/);
-  assert.match(leer('despacho3d/index.html'),/office-accessible\.css\?v=133"/);
+  assert.match(leer('despacho3d/panel-loader.mjs'),/office-accessible\.css\?v=m1705/);
 });
 
 test('Mesa de trabajo: Sala y Embudo se abren dentro de YOD OS y MOAC en la misma pestaña',()=>{
@@ -44,6 +44,8 @@ test('En el Despacho los botones flotantes del OS ya no tapan «Ayuda», «Cance
   assert.match(css,/body\[data-workspace-route="despacho"\] \.chn-pastilla\{bottom:calc\(196px \+ env\(safe-area-inset-bottom,0px\)\)!important\}/);
 });
 
-test('La Bandeja anterior sigue a un clic, con nombre claro',()=>{
-  assert.match(leer('os/index.html'),/id="despachoBandeja" href="https:\/\/yodesarrollomx\.github\.io\/yod-despacho\/"[^>]*>.*Bandeja anterior y Corcho<\/a>/);
+test('La Bandeja anterior legacy quedó retirada y El Despacho apunta al destino canónico de YOD OS',()=>{
+  const html=leer('os/index.html');
+  assert.doesNotMatch(html,/id="despachoBandeja"/);
+  assert.match(html,/id="despacho-card"[^>]*>[\s\S]*?href="https:\/\/yodesarrollomx\.github\.io\/yod-portal\/os\/#\/despacho"/);
 });

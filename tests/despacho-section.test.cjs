@@ -15,7 +15,7 @@ function node(){
   };
 }
 function harness(hash='#/despacho',renderScene){
-  const nodes=new Map(['seccionDespacho','despachoCanvas','despachoEstado','despachoAbrir','despachoBandeja'].map(k=>[k,node()]));
+  const nodes=new Map(['seccionDespacho','despachoCanvas','despachoEstado','despachoAbrir'].map(k=>[k,node()]));
   const home=node(),nav=node(),body=node(),frames=[],events={};nav.setAttribute('href','#/despacho');
   let clear=0,revalidations=0;
   const identity={token:'synthetic-A',currentToken:'synthetic-A',epoch:1,ready:false,boards:'DP',role:'vista'};
@@ -64,7 +64,7 @@ test('Session change and DP revocation immediately invalidate getter and tear do
   h.section.refresh();assert.equal(first.getAttribute('src'),null);assert.equal(h.nodes.get('despachoCanvas').children.length,0);
   Object.assign(h.identity,{token:'synthetic-B',ready:true,epoch:2});h.section.refresh();const second=h.frames[1];
   h.identity.boards='TA';h.section.refresh();assert.equal(second.getAttribute('src'),null);assert.equal(h.section.getIframeWindow(),null);
-  assert.equal(h.nodes.get('despachoBandeja').hidden,true);assert.equal(h.nodes.get('despachoAbrir').getAttribute('href'),null);
+  assert.equal(h.nodes.get('despachoAbrir').getAttribute('href'),null);
 });
 test('Revalidation and epoch changes retire frames; old load event cannot affect new mount',()=>{
   const h=harness();h.identity.ready=true;h.section.refresh();const first=h.frames[0];
@@ -124,7 +124,8 @@ test('Immersive surface fills available height and retains compact controls and 
   assert.match(css,/\.despacho-canvas iframe\{[^}]*height:100%;border:0/);
   assert.match(css,/\.content\{[^}]*padding:0;overflow:hidden/);
   assert.match(css,/--despacho-topbar-height:calc\(60px \+ env\(safe-area-inset-top\)\)/);
-  assert.match(html,/id="despachoBandeja" href="https:\/\/yodesarrollomx\.github\.io\/yod-despacho\/"/);
+  assert.doesNotMatch(html,/id="despachoBandeja"/);
+  assert.match(html,/id="despacho-card"[^>]*>[\s\S]*?href="https:\/\/yodesarrollomx\.github\.io\/yod-portal\/os\/#\/despacho"/);
   assert.match(html,/despacho:'El Despacho'/);
   const section=html.split('<section class="section despacho-section"')[1].split('</section>')[0];
   assert.match(section,/<h2 class="sr-only"/);
@@ -135,7 +136,7 @@ test('Immersive surface fills available height and retains compact controls and 
   assert.doesNotMatch(section,/class="section-head"|despacho-actions|despacho-help|Pantalla completa|iniciar sesi/);
   const h=harness();h.identity.ready=true;h.section.refresh();
   assert.equal(h.body.getAttribute('data-workspace-route'),'despacho');
-  assert.equal(h.nodes.get('despachoBandeja').hidden,false);
+  assert.equal(h.nodes.get('despachoAbrir').hidden,false);
 });
 
 test('acceptance without scene preserves authority and never mounts a frame across validation or revocation',()=>{
@@ -143,7 +144,7 @@ test('acceptance without scene preserves authority and never mounts a frame acro
  assert.equal(h.frames.length,0);assert.equal(h.section.isAuthorized(),false);
  h.identity.ready=true;h.section.refresh();assert.equal(h.section.isAuthorized(),true);
  assert.equal(h.frames.length,0);assert.equal(h.section.getIframeWindow(),null);
- assert.equal(h.nodes.get('despachoCanvas').hidden,true);assert.equal(h.nodes.get('despachoAbrir').hidden,true);assert.equal(h.nodes.get('despachoBandeja').hidden,true);
+ assert.equal(h.nodes.get('despachoCanvas').hidden,true);assert.equal(h.nodes.get('despachoAbrir').hidden,true);
  h.identity.boards='TA';h.section.refresh();assert.equal(h.section.isAuthorized(),false);assert.equal(h.frames.length,0);
  h.identity.boards='DP';h.identity.currentToken='synthetic-B';h.section.refresh();assert.equal(h.section.isAuthorized(),false);assert.equal(h.frames.length,0);
  h.identity.currentToken=h.identity.token;h.section.refresh();h.route('#inicio');assert.equal(h.section.isAuthorized(),false);assert.equal(h.frames.length,0);

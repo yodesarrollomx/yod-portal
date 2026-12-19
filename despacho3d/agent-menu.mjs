@@ -1,5 +1,5 @@
-import {isPuesto2,presentationLocation} from './puesto-agente.mjs?v=puesto2fix1';
-import {stationIdentity} from './project-station.mjs';
+import {isPuesto2,presentationLocation} from './puesto-agente.mjs?v=m1705';
+import {stationIdentity} from './project-station.mjs?v=m1705';
 export const MENU_SECTORS=[['ppp','PPP'],['conversaciones','Hablar'],['pendientes','Trabajo'],['notas','Expediente']];
 export const STATUS={queued:'En cola',running:'Trabajando',ready_for_review:'Para tu revisión',awaiting_data:'Faltan datos',stopped:'Detenido',completed:'Revisado'};
 export function projectMenu(conversation,goals){return {documents:conversation?.documents||[],history:conversation?.events||[],messages:conversation?.messages||[],goals:goals?.goals||[],ppp:(conversation?.documents||[]).filter(d=>/\bppp\b|plan de potencial/i.test(d.title+' '+d.role))};}
@@ -15,11 +15,11 @@ export function sectorPath(index){
  const p=point(196,a),q=point(196,b),s=point(114,b),t=point(114,a);
  return 'M'+p+' A196 196 0 0 1 '+q+' L'+s+' A114 114 0 0 0 '+t+' Z';
 }
-export function mountAgentMenu({win=window,doc=document}={}){
- if(win.YodAgentMenu)return true;
- const open=doc.getElementById('circulo-open');if(!open)return false;
+export function createAgentMenuController({win=window,doc=document,bindOpenButton=true,registerGlobal=true}={}){
+ if(registerGlobal&&win.YodAgentMenu&&!win.YodAgentMenu.__isLazyFacade)return null;
+ const open=doc.getElementById('circulo-open');if(!open)return null;
  const dialog=doc.createElement('dialog');dialog.className='agent-menu station-radial';dialog.setAttribute('aria-labelledby','agent-menu-title');doc.body.append(dialog);
- let proximityMode=false;
+ let proximityMode=false,disposed=false;
  let selection=null,previousFocus=null,unsubscribe=null,unsubscribeCatalog=null,bound=null,sector='ppp',selectSector=()=>{},pendingCase=null,pendingEpoch=0;
  const el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
  const button=(text,click)=>{const n=el('button',text);n.type='button';n.addEventListener('click',click);return n;};
@@ -113,8 +113,10 @@ export function mountAgentMenu({win=window,doc=document}={}){
   win.dispatchEvent(new CustomEvent('yod-agent-menu-open',{detail:{case_id:caseId,proximity:proximityMode}}));
   if(proximityMode){previousFocus?.focus?.({preventScroll:true});}else buttons[0].focus({preventScroll:true});return true;
  }
- open.textContent='Opciones del autón';open.hidden=true;open.addEventListener('click',()=>showRadial(win.YodResidentAgents?.getSelection?.()?.case_id));
- function bind(){const resident=win.YodResidentAgents;if(!resident||bound===resident)return;unsubscribe?.();unsubscribeCatalog?.();bound=resident;unsubscribeCatalog=resident.subscribeAuthorizedProfiles?.(()=>{if(pendingCase&&!pendingProfile(pendingCase))close('revoked');});unsubscribe=resident.subscribe(()=>{
+ open.textContent='Opciones del autón';open.hidden=true;
+ const onOpenClick=()=>showRadial(win.YodResidentAgents?.getSelection?.()?.case_id);
+ if(bindOpenButton)open.addEventListener('click',onOpenClick);
+ function bind(){if(disposed)return;const resident=win.YodResidentAgents;if(!resident||bound===resident)return;unsubscribe?.();unsubscribeCatalog?.();bound=resident;unsubscribeCatalog=resident.subscribeAuthorizedProfiles?.(()=>{if(pendingCase&&!pendingProfile(pendingCase))close('revoked');});unsubscribe=resident.subscribe(()=>{
   const fresh=resident.getSelection();open.hidden=!fresh?.avatar;
   if(selection&&(selection.case_id!==fresh?.case_id||selection.can_enqueue!==fresh.can_enqueue))close();
  });}
@@ -125,7 +127,27 @@ export function mountAgentMenu({win=window,doc=document}={}){
   if(proximityMode&&['w','a','s','d','W','A','S','D'].includes(e.key))return;
   if(directions[e.key]&&e.target.closest?.('[data-sector]')){e.preventDefault();selectSector(directions[e.key]);dialog.querySelector('[data-sector="'+directions[e.key]+'"]').focus();}
  });
+ function dispose(){
+  if(disposed)return;
+  disposed=true;
+  unsubscribe?.();unsubscribe=null;
+  unsubscribeCatalog?.();unsubscribeCatalog=null;
+  bound=null;
+  if(bindOpenButton)open.removeEventListener?.('click',onOpenClick);
+  win.removeEventListener?.('yod-residents-ready',bind);
+  win.removeEventListener?.('pagehide',dispose);
+  if(dialog.open){try{dialog.close();}catch{}}
+  dialog.remove();
+  if(registerGlobal&&win.YodAgentMenu===api)delete win.YodAgentMenu;
+ }
  win.addEventListener('yod-residents-ready',bind);bind();
- win.addEventListener('pagehide',()=>{unsubscribe?.();unsubscribeCatalog?.();dialog.remove();delete win.YodAgentMenu;});
- win.YodAgentMenu={openForCase,showRadial,showPending,isPending:pending,isOpen:()=>dialog.open,isProximity:()=>dialog.open&&proximityMode,close};win.dispatchEvent(new CustomEvent('yod-agent-menu-ready'));return true;
+ win.addEventListener('pagehide',dispose);
+ const api={openForCase,showRadial,showPending,open:()=>showRadial(win.YodResidentAgents?.getSelection?.()?.case_id),isPending:pending,isOpen:()=>dialog.open,isProximity:()=>dialog.open&&proximityMode,close,dispose};
+ if(registerGlobal){win.YodAgentMenu=api;win.dispatchEvent(new CustomEvent('yod-agent-menu-ready'));}
+ return api;
+}
+export function mountAgentMenu(opts={}){
+ const win=opts.win||window;
+ if(win.YodAgentMenu&&!win.YodAgentMenu.__isLazyFacade)return true;
+ return Boolean(createAgentMenuController(opts));
 }

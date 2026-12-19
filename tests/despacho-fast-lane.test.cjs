@@ -46,9 +46,10 @@ test('conversation streams into a visible turn, keeps it until Sheets shows it, 
  assert.equal(b.enq.length,0,'fast path does not queue');assert.ok(states.some(([s])=>s==='streaming'));
  assert.ok(states.some(([,t])=>t.some(x=>x.startsWith('streaming:Hola'))),'partial text was visible');
  assert.equal(c.status,'ready');assert.equal(c.fastTurns[0].phase,'done');assert.equal(c.fastTurns[0].reply,'Hola, aquí estoy.');
- // Sheets later shows both messages: the local overlay is reconciled away, never duplicated.
- b.state.conversation=[{case_id:current.case_id,message_id:'u',role:'user',created_at:b.state.state.updated_at,body_json:JSON.stringify({message:'Hola Gastón'})},
-  {case_id:current.case_id,message_id:'a',role:'assistant',created_at:b.state.state.updated_at,body_json:JSON.stringify({reply:'Hola, aquí estoy.'})}];
+ // Sheets later shows both messages with the same request_id: the local overlay is reconciled away by request_id, never duplicated.
+ const reqId=c.fastTurns[0].request_id;
+ b.state.conversation=[{case_id:current.case_id,message_id:'u',request_id:reqId,role:'user',created_at:b.state.state.updated_at,body_json:JSON.stringify({message:'Hola Gastón',request_id:reqId})},
+  {case_id:current.case_id,message_id:'a',request_id:reqId,role:'assistant',created_at:b.state.state.updated_at,body_json:JSON.stringify({reply:'Hola, aquí estoy.',request_id:reqId})}];
  await c.refresh();assert.equal(c.fastTurns.length,0);assert.equal(c.model.messages.length,2);
 });
 test('an unconfirmed save keeps the turn pending so the shared watcher keeps reading; a failure before the answer falls back to the queue',async()=>{

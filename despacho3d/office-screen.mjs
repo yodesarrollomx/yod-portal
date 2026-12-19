@@ -1,6 +1,6 @@
 import * as T from 'three';
-import {screenStatus} from './office-screen-status.mjs?v=1';
-import {workHeadline,observationCaptureKey} from './work-observer.mjs?v=129';
+import {screenStatus} from './office-screen-status.mjs?v=m1705';
+import {workHeadline,observationCaptureKey} from './work-observer.mjs?v=m1705';
 // A dated, owned projection. A texture is never a claim of continuous video.
 export function createOfficeScreen(mesh,onChange=()=>{}){
  const canvas=document.createElement('canvas');canvas.width=768;canvas.height=400;const ctx=canvas.getContext('2d');

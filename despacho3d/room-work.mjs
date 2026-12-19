@@ -1,5 +1,5 @@
-import {validateAutonStatus} from './auton-status.mjs?v=1';
-import {validateObservation,observationCaptureKey,validatedCapture} from './work-observer.mjs?v=129';
+import {validateAutonStatus} from './auton-status.mjs?v=m1705';
+import {validateObservation,observationCaptureKey,validatedCapture} from './work-observer.mjs?v=m1705';
 // One serial round refreshes the whole authorized roster; the pause is between rounds.
 // This observes persisted work. It never starts execution or changes selected project.
 export function createRoomWork({request,now=Date.now,schedule=setTimeout,cancel=clearTimeout,isVisible=()=>true,intervalMs=5000,maxImageBytes=1800200,observeAutonStatus=false}){

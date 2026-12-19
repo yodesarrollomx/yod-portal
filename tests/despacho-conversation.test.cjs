@@ -67,7 +67,9 @@ test('lost durable ACK retries the original ID and message without a duplicate',
  const {Conversation}=await load(),backend=server(),enqueue=backend.enqueue;let fail=true;
  backend.enqueue=async p=>{const result=await enqueue(p);if(fail){fail=false;throw Error('lost ACK');}return result;};
  const c=new Conversation({transport:backend,uuid:()=> 'request-1'});await c.open();assert.equal(await c.send('Mensaje'),false);assert.equal(c.status,'unconfirmed');
- assert.equal(await c.send('texto distinto que no se enviará'),true);assert.deepEqual(backend.calls[0],backend.calls[1]);assert.equal(backend.state.conversation.length,1);
+ assert.equal(await c.send('texto distinto que no se enviará'),true);
+ const {attempt_id:att0,...base0}=backend.calls[0],{attempt_id:att1,...base1}=backend.calls[1];
+ assert.deepEqual(base0,base1);assert.ok(att0&&att1&&att0!==att1,'each retry attempt carries a distinct attempt_id for the same request_id');assert.equal(backend.state.conversation.length,1);
 });
 test('a stopped turn is only resent by explicit action, with a new ID and the original text',async()=>{
  const {Conversation}=await load(),backend=server();let id=0;
@@ -251,9 +253,9 @@ test('large valid read preserves every message, job and event under the validate
 });
 test('history is never truncated to fit: excessive validated model is rejected in full',async()=>{
  const {validateConversation}=await load(),s=snapshot();
- s.conversation=Array.from({length:50},(_,i)=>({case_id:current.case_id,message_id:'message-'+i,role:'user',body_json:JSON.stringify({message:'x'.repeat(12000)}),created_at:s.state.updated_at}));
+ s.conversation=Array.from({length:90},(_,i)=>({case_id:current.case_id,message_id:'message-'+i,role:'user',body_json:JSON.stringify({message:'x'.repeat(12000)}),created_at:s.state.updated_at}));
  assert.ok(JSON.stringify(s).length<2097152);assert.throws(()=>validateConversation(s,current.case_id),/invalid_snapshot/);
- const original=s.conversation.length;assert.equal(original,50);
+ const original=s.conversation.length;assert.equal(original,90);
  s.conversation[0].body_json=JSON.stringify({message:'small',ignored:'x'.repeat(2097152)});
  assert.throws(()=>validateConversation(s,current.case_id),/invalid_snapshot/);assert.equal(s.conversation.length,original);
 });

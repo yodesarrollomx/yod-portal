@@ -1,5 +1,5 @@
-import {validateSelection} from './conversation.mjs?v=records2';
-import {validateGoal,validateGoals,GOAL_SCOPE,orderedGoals} from './goals.mjs?v=131';
+import {validateSelection} from './conversation.mjs?v=m1705';
+import {validateGoal,validateGoals,GOAL_SCOPE,orderedGoals} from './goals.mjs?v=m1705';
 const definitive=new Set(['stale_revision','goal_busy','case_busy','request_id_reused','invalid_state','invalid_transition','goals_not_ready','schema_not_initialized','invalid_request','goal_not_found','unauthorized','session_changed','action_cancelled']);
 const names=new Set(['pendientes_consultar','objetivo_crear','objetivo_reanudar','objetivo_detener']);
 export function summarizeGoals(model){
@@ -12,12 +12,26 @@ export function summarizeGoals(model){
  }
  return {ok:true,source_revision:model.source_revision,total:model.goals.length,goals};
 }
-// The cloud owns durable intents; the authenticated OS owns every canonical write.
-// Retries use the already prepared payload and never mint a new request ID.
+// The cloud owns durable intents and server->Portero execution (server_direct).
+// In server_direct mode, the browser is strictly an observer of server status/receipts
+// (zero /voice/action-prepare, zero postMessage createGoal, zero /voice/action-result).
 export function createVoiceActionExecutor({transport,onChange=()=>{},now=Date.now}){
- const flights=new Map(),attempts=new Map(),done=new Set();
+ const flights=new Map(),attempts=new Map(),done=new Set(),observedStates=new Map();
  let queue=Promise.resolve();
  const checked=raw=>{if(raw?.ok===false)throw Error(raw.error||'unavailable');return raw;};
+ function observeServerIntents(intents,{caseId=null}={}){
+  if(!Array.isArray(intents)||intents.length>24)return;
+  for(const intent of intents){
+   if(!intent||typeof intent!=='object'||typeof intent.request_id!=='string'||!intent.request_id)continue;
+   if(caseId&&intent.case_id&&intent.case_id!==caseId)continue;
+   const prev=observedStates.get(intent.request_id);
+   const next=intent.state;
+   if(prev===next)continue;
+   observedStates.set(intent.request_id,next);
+   const phase=next==='confirmed'?'confirmed':next==='rejected'?'rejected':next==='submitted_uncertain'?'unconfirmed':'running';
+   onChange({request_id:intent.request_id,name:intent.name,phase,dispatch_mode:'server_direct',...(intent.error?{code:intent.error}:{})});
+  }
+ }
  function validAction(a,caseId){
   if(!a||a.case_id!==caseId||typeof a.request_id!=='string'||!/^voice-action-[a-f0-9]{48}$/.test(a.request_id)||!names.has(a.name)||!a.args||typeof a.args!=='object'||!['pending','prepared'].includes(a.state))throw Error('invalid_request');
  }
@@ -63,7 +77,10 @@ export function createVoiceActionExecutor({transport,onChange=()=>{},now=Date.no
  }
  function consume(actions,ctx){
   if(!Array.isArray(actions)||actions.length>12||!ctx.active())return;
+  // C08: Never execute reverse-RPC when the server owns direct Portero dispatch.
+  if(ctx?.goalDispatchMode==='server_direct'){observeServerIntents(actions,{caseId:ctx.caseId});return;}
   for(const a of actions){
+   if(a?.dispatch_mode==='server_direct'){observeServerIntents([a],{caseId:ctx.caseId});continue;}
    if(done.has(a.request_id)||flights.has(a.request_id))continue;
    const last=attempts.get(a.request_id);
    if(last&&(last.count>=3||now()-last.at<10000))continue;
@@ -83,7 +100,7 @@ export function createVoiceActionExecutor({transport,onChange=()=>{},now=Date.no
    flights.set(a.request_id,run);queue=run.catch(()=>{});
   }
  }
- return {consume,retry(){attempts.clear();},settled:()=>queue};
+ return {consume,observeServerIntents,retry(){attempts.clear();},settled:()=>queue};
 }
 
 // Coalesce only concurrent reads in this authorized frame; never cache or merge writes.

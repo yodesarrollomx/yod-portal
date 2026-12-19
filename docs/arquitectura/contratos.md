@@ -1,6 +1,6 @@
 # Contratos de datos e identidad
 
-> Generado desde modelo.json. No editar a mano. Revisión 2026-12-18.sala-acuse.2 · 2026-12-18.
+> Generado desde modelo.json. No editar a mano. Revisión 2026-12-19.m17-07.1 · 2026-12-19.
 
 Estos contratos no contienen registros reales. Su alcance de evidencia se indica individualmente.
 

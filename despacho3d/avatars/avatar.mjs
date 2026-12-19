@@ -1,5 +1,5 @@
 import * as T from 'three';
-import {createOfficeHuman,animateOfficeHuman,OFFICE_HUMAN_FORMS} from './office-human.mjs?v=126';
+import {createOfficeHuman,animateOfficeHuman,OFFICE_HUMAN_FORMS} from './office-human.mjs?v=m1705';
 
 export const AVATAR_VERSION='4.0.0';
 export const FORMS={child:'Infancia · primer acercamiento',child_female:'Infancia · vivienda',young_female:'Joven · línea femenina',young_male:'Joven · línea masculina',woman:'Mujer · casa en obra',man:'Hombre · desarrollo / torre',robot:'Robot · codesarrollo',spirit:'Alma · proyecto',deity:'Deidad · equipo',tool:'Agente · herramienta',visitor:'Colaborador · visitante'};

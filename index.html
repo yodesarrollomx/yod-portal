@@ -2,8 +2,9 @@
 <html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow,noarchive"><meta name="referrer" content="no-referrer">
 <title>YOD OS · Centro de operación</title>
 <script>/* Metodología YOD OS: una sola app. El portal ahora vive dentro de YOD OS
-   (los tableros son las tarjetas del menú lateral). Redirigimos de inmediato. */
-(function(){try{var h=location.hash||'';location.replace('os/'+h);}catch(e){location.href='os/';}})();</script>
+   (los tableros son las tarjetas del menú lateral). Redirigimos de inmediato
+   sanitizando cualquier parámetro legado ?office=... sin perder otros parámetros ni el hash. */
+(function(){try{function strip(q){return q?q.split('&').filter(function(p){if(!p)return false;var i=p.indexOf('=');return (i>=0?p.slice(0,i):p).toLowerCase()!=='office';}).join('&'):'';}var s=strip((location.search||'').replace(/^\?/,''));var h=location.hash||'';var qi=h.indexOf('?');if(qi>=0){var hq=strip(h.slice(qi+1));h=hq?h.slice(0,qi)+'?'+hq:h.slice(0,qi);}location.replace('os/'+(s?'?'+s:'')+h);}catch(e){location.href='os/';}})();</script>
 <meta http-equiv="refresh" content="0; url=os/">
 <style>html,body{margin:0;height:100%;background:#17140F;color:#B5AC99;font-family:'Instrument Sans',system-ui,-apple-system,sans-serif}
 .c{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:24px}

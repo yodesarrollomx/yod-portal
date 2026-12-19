@@ -34,7 +34,7 @@ const boardHTML="<!doctype html><html lang=\"es\"><body><h1>PPP sintético</h1><
     const file=path.resolve(ROOT,'.'+u.pathname.replace(/^\/yod-portal/,''));
     if(!file.startsWith(ROOT+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile())return route.fulfill({status:404,body:''});
     let body=fs.readFileSync(file);
-    if(u.pathname.endsWith('/despacho3d/index.html'))body=Buffer.from(body.toString().replace(/<script type="module" src="(?!office-boot|office-entry-boot|live-voice-boot|agent-workspace-boot|circulo-boot)[^"]+"><\/script>/g,''));
+    if(u.pathname.endsWith('/despacho3d/index.html'))body=Buffer.from(body.toString().replace('</head>','<link rel="stylesheet" href="live-voice.css"><link rel="stylesheet" href="agent-workspace.css"><link rel="stylesheet" href="circulo.css"><link rel="stylesheet" href="manus-panel.css"></head>').replace(/<script type="module" src="[^"]+"><\/script>/g,'').replace('</body>','<script type="module" src="office-boot.mjs"></script><script type="module" src="office-entry-boot.mjs"></script><script type="module" src="live-voice-boot.mjs"></script><script type="module" src="agent-workspace-boot.mjs"></script><script type="module" src="circulo-boot.mjs"></script></body>'));
     return route.fulfill({contentType:({'.mjs':'text/javascript','.js':'text/javascript','.html':'text/html','.css':'text/css','.png':'image/png','.jpg':'image/jpeg'})[path.extname(file)]||'application/octet-stream',body});
    }
    if(u.origin==='https://synthetic-cloud.onrender.com'){

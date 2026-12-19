@@ -1,19 +1,12 @@
-import {mountCouncil} from './council-view.mjs?v=council-trace5';
-import {nativeMoac,paintNativeMoac} from './native-moac.mjs?v=1';
-import {createWorkspaceNavigation} from './workspace-navigation.mjs?v=native-volumes3';
-import {isPuesto2,presentationLocation} from './puesto-agente.mjs?v=ruisenor1';
-import {mountMeetingArchive} from './meeting-archive.mjs?v=1';
-import {mountDocumentTray} from './document-tray.mjs?v=records2';
-import {officeFastSessions} from './office-preparation.mjs?v=unified283';
-import {mountMeeting} from './meeting-view.mjs?v=132';
-import {mountWorkView} from './work-view.mjs?v=core1';
-import {PROFILE_WORK_LANES,profileWorkView,nextRecordedTask} from './profile-work.mjs?v=140';
-import {registeredBoard,resolveBoard,stationIdentity,nativeBoardState,nativeVolumeCapability,nativeVolumeProposal,nativeVolumeReceipt,nativeVolumeReconciliation,proposalDiscardPayload,nativeVolumeRejection} from './project-station.mjs?v=native-volumes3';
-import {mountKnowledgeBoard} from './knowledge-board.mjs?v=128';
-import {createFrameTransport,validateWorkspaceSources,workspaceSourceNotice} from './conversation.mjs?v=ppp-connect1';
-import {validateFastSession} from './fast-lane.mjs';
-import {DurableGoals,goalDisplay,taskDisplay,goalReviewActions,goalRoadmap,orderedGoals,goalReadView,shouldPollGoals} from './goals.mjs?v=goals-recovery1';
-export {taskDisplay} from './goals.mjs?v=goals-recovery1';
+import {createWorkspaceNavigation} from './workspace-navigation.mjs?v=m1705';
+import {isPuesto2,presentationLocation} from './puesto-agente.mjs?v=m1705';
+import {officeFastSessions} from './office-preparation.mjs?v=m1705';
+import {PROFILE_WORK_LANES,profileWorkView,nextRecordedTask} from './profile-work.mjs?v=m1705';
+import {registeredBoard,resolveBoard,stationIdentity,nativeBoardState,nativeVolumeCapability,nativeVolumeProposal,nativeVolumeReceipt,nativeVolumeReconciliation,proposalDiscardPayload,nativeVolumeRejection,proposalCanonicalPayload,computeProposalPayloadHash,isValidHumanApproval,isValidHumanReceipt} from './project-station.mjs?v=m1705';
+import {createFrameTransport,validateWorkspaceSources,workspaceSourceNotice} from './conversation.mjs?v=m1705';
+import {validateFastSession} from './fast-lane.mjs?v=m1705';
+import {DurableGoals,goalDisplay,taskDisplay,goalReviewActions,goalRoadmap,orderedGoals,goalReadView,shouldPollGoals} from './goals.mjs?v=m1705';
+export {taskDisplay} from './goals.mjs?v=m1705';
 export const WORKSPACE_TABS=[['ppp','Plan de potencial'],['activity','Trabajo'],['tasks','Encargos'],['moac','MOAC'],['sources','Expediente'],['browser','Navegador'],['knowledge','Notas y versiones'],['meeting','Consejo y entregas'],['avatar','Conocer al autón']];
 export const WORKSPACE_GROUPS={ppp:['ppp'],activity:['activity','tasks','moac','browser','meeting'],sources:['sources','knowledge','avatar']};
 export const workspaceGroup=id=>Object.keys(WORKSPACE_GROUPS).find(key=>WORKSPACE_GROUPS[key].includes(id))||'ppp';
@@ -35,10 +28,77 @@ export async function reviewPresentedGoal(controller,value,isCurrent=()=>true){
 }
 export function proposalState(board,proposal,application=null,link=null,now=Date.now()){
  if(application)return application.request_id===proposal.request_id?application.status:'board_pending';
- if(proposal.kind==='native_volumes'){try{nativeVolumeProposal(board,proposal,link,{now});return 'ready';}catch(error){return error.message;}}
+ if(proposal.kind==='native_volumes'){try{nativeVolumeProposal(board,proposal,link,{now,confirm:Boolean(proposal.apply_requested_at)});return 'ready';}catch(error){return error.message;}}
  if(!board?.confirmed||board.pending)return 'board_pending';
  if(board.case_id!==proposal.case_id||board.scenario_id!==proposal.scenario_id||board.revision!==proposal.revision)return 'stale';
  return 'ready';
+}
+// E-011 / R2-01: cryptographic WebAuthn Level 2 human-presence proof bound to server-minted
+// single-use challenge, exact board identity, and RFC 8785 SHA-256 payload_hash before yod:ppp:apply.
+export function bytesToBase64Url(input){
+ const bytes=input instanceof Uint8Array?input:ArrayBuffer.isView(input)?new Uint8Array(input.buffer,input.byteOffset,input.byteLength):new Uint8Array(input);
+ let bin='';for(let i=0;i<bytes.length;i++)bin+=String.fromCharCode(bytes[i]);
+ return btoa(bin).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+}
+export function base64UrlToBytes(str){
+ if(typeof str!=='string'||!/^[A-Za-z0-9_-]+$/.test(str))throw Error('invalid_human_challenge');
+ const pad=str.length%4===0?'':'='.repeat(4-(str.length%4));
+ const bin=atob(str.replace(/-/g,'+').replace(/_/g,'/')+pad);
+ const out=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)out[i]=bin.charCodeAt(i);
+ return out;
+}
+export async function authorizeHumanProposalApply({board,proposal,link,clickEvent,request,getCredential=null,now=Date.now,computeHash=computeProposalPayloadHash}){
+ if(!clickEvent||clickEvent.isTrusted!==true||(clickEvent.type!==undefined&&clickEvent.type!=='click'))throw Error('human_click_required');
+ if(!proposal||typeof proposal.request_id!=='string'||!proposal.request_id||proposal.apply_requested_at)throw Error('apply_already_requested');
+ const state=proposalState(board,proposal,null,link,now());
+ if(state!=='ready')throw Error(state);
+ const boundProposal={...proposal,board_case_id:proposal.board_case_id||link?.board_case_id||board?.board_case_id||proposal.case_id};
+ const payload_hash=await computeHash(boundProposal);
+ if(proposal.payload_hash&&proposal.payload_hash!==payload_hash)throw Error('payload_hash_mismatch');
+ const credGet=typeof getCredential==='function'?getCredential:(globalThis.navigator?.credentials?.get?opts=>globalThis.navigator.credentials.get(opts):null);
+ if(typeof credGet!=='function')throw Error('human_presence_proof_required');
+ // 1. Request single-use server-minted challenge bound to proposal_id + payload_hash.
+ const chal=await request('/board/human-approval/challenge',{proposal_id:proposal.request_id,payload_hash});
+ if(chal?.ok!==true||typeof chal.challenge_id!=='string'||!/^hchal-[a-f0-9-]{36}$/.test(chal.challenge_id)||typeof chal.challenge!=='string'||typeof chal.rp_id!=='string'||chal.proposal_id!==proposal.request_id||chal.payload_hash!==payload_hash)throw Error('invalid_human_challenge');
+ // 2. Obtain real WebAuthn Level 2 assertion with mandatory user verification (UP + UV).
+ const publicKey={
+  challenge:base64UrlToBytes(chal.challenge),
+  rpId:chal.rp_id,
+  userVerification:'required',
+  timeout:60000,
+  ...(Array.isArray(chal.allow_credentials)&&chal.allow_credentials.length?{allowCredentials:chal.allow_credentials.map(id=>({type:'public-key',id:base64UrlToBytes(id)}))}:{})
+ };
+ let assertion;
+ try{assertion=await credGet({publicKey});}catch{throw Error('human_presence_proof_required');}
+ const rawId=assertion?.rawId?bytesToBase64Url(assertion.rawId):typeof assertion?.id==='string'?assertion.id:'';
+ const resp=assertion?.response;
+ if(!rawId||!resp?.clientDataJSON||!resp?.authenticatorData||!resp?.signature)throw Error('webauthn_invalid_assertion');
+ const webauthn={
+  credential_id:rawId,
+  clientDataJSON:typeof resp.clientDataJSON==='string'?resp.clientDataJSON:bytesToBase64Url(resp.clientDataJSON),
+  authenticatorData:typeof resp.authenticatorData==='string'?resp.authenticatorData:bytesToBase64Url(resp.authenticatorData),
+  signature:typeof resp.signature==='string'?resp.signature:bytesToBase64Url(resp.signature)
+ };
+ // 3. Exchange cryptographic WebAuthn assertion for single-use server-signed human_receipt.
+ const approval=await request('/board/human-approval',{
+  proposal_id:proposal.request_id,payload_hash,challenge_id:chal.challenge_id,webauthn
+ });
+ if(approval?.ok!==true||approval.proposal_id!==proposal.request_id||approval.payload_hash!==payload_hash||approval.human_receipt?.challenge_id!==chal.challenge_id||!isValidHumanReceipt(approval.human_receipt,boundProposal,payload_hash,{now:now()}))throw Error('invalid_human_receipt');
+ // 4. Consume human_receipt via /board/apply with canonical payload verification.
+ const applied=await request('/board/apply',{
+  proposal_id:proposal.request_id,payload_hash,
+  human_receipt:approval.human_receipt,
+  payload:proposalCanonicalPayload(boundProposal)
+ });
+ if(applied?.ok!==true||applied.proposal_id!==proposal.request_id||applied.payload_hash!==payload_hash||!applied.proposal)throw Error('invalid_human_receipt');
+ const returnedHash=await computeHash(applied.proposal);
+ if(returnedHash!==payload_hash)throw Error('payload_hash_mismatch');
+ if(!isValidHumanApproval(applied.proposal.human_approval,applied.proposal,payload_hash,{now:now(),checkExpiry:true}))throw Error('human_presence_proof_required');
+ const verified=proposal.kind==='native_volumes'
+  ?nativeVolumeProposal(board,applied.proposal,link,{now:now(),confirm:true})
+  :applied.proposal;
+ if(verified.user_confirmed!==true||verified.request_id!==proposal.request_id||verified.case_id!==board.case_id||verified.scenario_id!==board.scenario_id||verified.revision!==board.revision)throw Error('human_presence_proof_required');
+ return{proposal:verified,payload_hash,human_approval:verified.human_approval};
 }
 export function boardURL(caseId,source){const board=registeredBoard(source,caseId);if(!board)throw Error('unregistered_board');return board.url;}
 
@@ -117,14 +177,77 @@ export function createReceiptQueue({resolve,ack,eligible=()=>true,onAttempt=()=>
   has:id=>pending.has(id),clear(){epoch++;pending.clear();running=null;}};
 }
 
-export function createWorkspace({mountAvatarCard,container,getSelection,transport=createFrameTransport(window),win=window,doc=document,onBoard=()=>{},onPresent=async()=>false,onDiscuss=()=>{},onPresentation=()=>{}}){
+export function createWorkspace({mountAvatarCard,container,getSelection,transport:injectedTransport=null,ownsTransport,win=window,doc=document,onBoard=()=>{},onPresent=async()=>false,onDiscuss=()=>{},onPresentation=()=>{}}){
+ const shouldDisposeTransport=ownsTransport!==undefined?Boolean(ownsTransport):!injectedTransport;
+ const transport=injectedTransport||createFrameTransport(win);
  const el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
  const button=(label,click)=>{const b=el('button',label);b.type='button';b.addEventListener('click',click);return b;};
  const nativeRecovery=createNativeVolumeRecovery();
- let documentTray=null,moacModel={phase:'loading',notice:'Consultando el MOAC del proyecto…'};
- function paintMoac(){paintNativeMoac({container:sections.moac,model:moacModel,refresh:()=>void readSources(),doc});}
- let selected=null,credential=null,disposed=false,timer=null,busy=false,tab='ppp',frame=null,nonce=null,board=null,boardRevision=null,conversation=null,proposals=[],generation=0,fetching=false,active=true,lastTaskRead=0,application=null,lastAppliedCalculated=null,lastAppliedSuperseded=false,lastAppliedRejection=false,applyTimer=null,boardHandshakeTimer=null,boardHandshakeTimedOut=false,boardReadingReceived=false,boardLink=null,readingSources=null,sourceAttempts=0,sourceRetryAt=0,goalDraft={title:'',instruction:'',criterion:''},goalSnapshot=null,goalState={model:null,status:'disconnected',notice:'',pending:null},taskModelKey=null,focusedGoal=null;
- const navigation=createWorkspaceNavigation({win,getFrame:()=>frame,getBinding:()=>boardLink&&{...boardLink,nonce},onContext:()=>onPresentation(),getContext:()=>({
+ let documentTray=null,documentTrayMod=null,documentTrayLoading=null,documentTrayRetry=0,moacMod=null,moacLoading=null,moacRetry=0,lastMoacRaw=null,moacModel={phase:'loading',notice:'Consultando el MOAC del proyecto…'};
+ function clearLazyError(host,panelKey){
+  host?.querySelector?.('[data-lazy-error="'+panelKey+'"]')?.remove?.();
+ }
+ function renderLazyError(host,label,panelKey,onRetry){
+  if(!host||disposed)return;
+  clearLazyError(host,panelKey);
+  const box=el('div',undefined,'panel-error-boundary');
+  box.setAttribute('role','alert');
+  box.setAttribute('data-panel-error',panelKey);
+  box.setAttribute('data-lazy-error',panelKey);
+  const retryBtn=button('Reintentar',()=>{box.remove();onRetry();});
+  retryBtn.className='panel-retry-button';
+  retryBtn.setAttribute('data-panel-retry',panelKey);
+  box.append(
+   el('strong','No se pudo cargar '+label+'.'),
+   el('p','Tu expediente, borrador, conversación y la escena 3D siguen operando normalmente. Revisa tu conexión e intenta de nuevo.'),
+   retryBtn
+  );
+  host.prepend(box);
+ }
+ function paintMoac(){
+  if(tab!=='moac'&&!moacMod)return;
+  if(moacMod){
+   clearLazyError(sections.moac,'moac');
+   if(lastMoacRaw)moacModel=moacMod.nativeMoac(lastMoacRaw.raw,lastMoacRaw.id);
+   moacMod.paintNativeMoac({container:sections.moac,model:moacModel,refresh:()=>void readSources(),doc});
+   return;
+  }
+  if(!moacLoading){
+   const own=generation;
+   clearLazyError(sections.moac,'moac');
+   const spec=moacRetry>0?'./native-moac.mjs?v=m1705&retry='+moacRetry:'./native-moac.mjs?v=m1705';
+   moacLoading=import(spec).then(mod=>{
+    moacMod=mod;
+    if(!disposed&&own===generation&&tab==='moac')paintMoac();
+   }).catch(()=>{
+    moacRetry++;
+    if(!disposed&&own===generation)renderLazyError(sections.moac,'MOAC del proyecto','moac',()=>{paintMoac();});
+   }).finally(()=>{moacLoading=null;});
+  }
+ }
+ async function mountSourcesTray(){
+  if(disposed||!conversation||!selected)return;
+  const own=generation,docs=conversation.documents,caseName=selected.name;
+  if(!documentTrayMod){
+   if(!documentTrayLoading){
+    clearLazyError(sections.sources,'sources');
+    const spec=documentTrayRetry>0?'./document-tray.mjs?v=m1705&retry='+documentTrayRetry:'./document-tray.mjs?v=m1705';
+    documentTrayLoading=import(spec).then(mod=>{documentTrayMod=mod;return mod;}).catch(()=>{
+     documentTrayRetry++;
+     if(!disposed&&own===generation)renderLazyError(sections.sources,'Expediente y fuentes','sources',()=>{void mountSourcesTray();});
+     return null;
+    }).finally(()=>{documentTrayLoading=null;});
+   }
+   await documentTrayLoading;
+  }
+  if(disposed||own!==generation||!documentTrayMod||!conversation)return;
+  clearLazyError(sections.sources,'sources');
+  documentTray?.destroy();documentTray=documentTrayMod.mountDocumentTray({container:sections.sources,documents:docs,doc});
+  const receipt=el('section');receipt.className='workspace-source-receipt';receipt.setAttribute('aria-label','Estado de las fuentes');
+  receipt.append(el('h3','Expediente consultado'),el('p',docs.length+' fuente(s) registradas para '+caseName+'.'),el('p','Consulta: '+new Date().toLocaleString('es-MX',{timeZone:'America/Hermosillo'})+' · Hermosillo. Esta consulta confirma el índice, no la lectura de cada documento.'),button('Actualizar fuentes',()=>void readSources()));sections.sources.prepend(receipt);
+ }
+ let selected=null,credential=null,disposed=false,timer=null,busy=false,tab='ppp',frame=null,nonce=null,board=null,boardRevision=null,conversation=null,proposals=[],generation=0,fetching=false,active=true,lastTaskRead=0,application=null,approving=null,lastAppliedCalculated=null,lastAppliedSuperseded=false,lastAppliedRejection=false,applyTimer=null,boardHandshakeTimer=null,boardHandshakeTimedOut=false,boardReadingReceived=false,boardLink=null,readingSources=null,sourceAttempts=0,sourceRetryAt=0,goalDraft={title:'',instruction:'',criterion:''},goalSnapshot=null,goalState={model:null,status:'disconnected',notice:'',pending:null},taskModelKey=null,focusedGoal=null;
+ const navigation=createWorkspaceNavigation({win,onMessage:transport?.onMessage,getFrame:()=>frame,getBinding:()=>boardLink&&{...boardLink,nonce},onContext:()=>onPresentation(),getContext:()=>({
   authorized:!disposed&&active&&!!selected&&getSelection()?.case_id===selected.case_id,
   pilot:!!selected&&isPuesto2(selected,presentationLocation(win)),case_id:selected?.case_id,
   board_case_id:boardLink?.board_case_id,scenario_id:board?.scenario_id||selected?.ppp?.scenario_id,
@@ -150,22 +273,62 @@ export function createWorkspace({mountAvatarCard,container,getSelection,transpor
  const openRecorder=()=>{const caseId=selected?.case_id;if(!caseId||getSelection()?.case_id!==caseId)return;const url=new URL('../reuniones/',win.location.href);url.searchParams.set('case_id',caseId);win.open(url.href,'_blank','noopener,noreferrer');};
  sections.ppp.append(button('Grabar reunión del proyecto',openRecorder));
  sections.meeting.append(button('Grabar reunión del proyecto',openRecorder),button('Ver entregas vinculadas en MOAC',()=>setTab('moac')));
- const archive=mountMeetingArchive({container:sections.meeting,request,getCase:()=>selected&&getSelection()?.case_id===selected.case_id?selected.case_id:null,doc});
+ // R2-02 / R3-03 (O05, O08): Deferred heavy panels — 0 bytes at startup/prepareNearby,
+ // isolated role="alert" + Reintentar + &retry=N recovery on HTTP 503/network failure.
+ function createLazyPanel(modulePath,createInstance,{host,label,key,onError=null}){
+  let inst=null,loading=null,retryCount=0,lastAction=null;
+  function spec(){return retryCount>0?modulePath+'&retry='+retryCount:modulePath;}
+  function ensure(retryAction){
+   if(retryAction)lastAction=retryAction;
+   if(disposed)return Promise.resolve(null);
+   if(inst){clearLazyError(host,key);return Promise.resolve(inst);}
+   if(!loading){
+    clearLazyError(host,key);
+    const currentSpec=spec();
+    loading=import(currentSpec).then(mod=>{
+     if(disposed)return null;
+     clearLazyError(host,key);
+     inst=createInstance(mod);
+     return inst;
+    }).catch(()=>{
+     retryCount++;
+     if(!disposed){
+      onError?.();
+      renderLazyError(host,label,key,()=>{
+       const fn=lastAction;
+       if(fn)void fn();
+       else void ensure();
+      });
+     }
+     return null;
+    }).finally(()=>{loading=null;});
+   }
+   return loading;
+  }
+  return {ensure,get:()=>inst,clearError:()=>clearLazyError(host,key),dispose(){lastAction=null;clearLazyError(host,key);if(inst){try{inst.dispose?.();inst.clear?.();}catch{}inst=null;}}};
+ }
+ const archiveHost=el('div',undefined,'meeting-archive-host');sections.meeting.append(archiveHost);
+ const archiveSlot=createLazyPanel('./meeting-archive.mjs?v=m1705',m=>m.mountMeetingArchive({container:archiveHost,request,getCase:()=>selected&&getSelection()?.case_id===selected.case_id?selected.case_id:null,doc}),{host:archiveHost,label:'Archivo de reuniones',key:'meeting-archive'});
+ const archive={open(id){const own=generation;return archiveSlot.ensure(()=>archive.open(id)).then(i=>{if(!disposed&&own===generation)return i?.open?.(id);});},clear(){archiveSlot.clearError();archiveSlot.get()?.clear?.();},dispose(){archiveSlot.dispose();}};
  const avatarCard=mountAvatarCard({container:sections.avatar,doc,win,onNavigate:setTab});
  const councilHost=el('section',undefined,'council-panel');sections.meeting.prepend(councilHost);
- const council=mountCouncil({container:councilHost,request,getCase:()=>selected&&getSelection()?.case_id===selected.case_id?selected.case_id:null,canWrite:()=>!!selected?.can_enqueue&&getSelection()?.case_id===selected.case_id,doc,onState:state=>win.dispatchEvent(new CustomEvent('yod-council-state',{detail:state}))});
+ const councilSlot=createLazyPanel('./council-view.mjs?v=m1705',m=>m.mountCouncil({container:councilHost,request,getCase:()=>selected&&getSelection()?.case_id===selected.case_id?selected.case_id:null,canWrite:()=>!!selected?.can_enqueue&&getSelection()?.case_id===selected.case_id,doc,onState:state=>win.dispatchEvent(new CustomEvent('yod-council-state',{detail:state}))}),{host:councilHost,label:'Consejo y entregas',key:'council'});
+ const council={open(id){const own=generation;return councilSlot.ensure(()=>council.open(id)).then(i=>{if(!disposed&&own===generation)return i?.open?.(id);});},refresh(){return councilSlot.get()?.refresh?.();},clear(){councilSlot.clearError();councilSlot.get()?.clear?.();},dispose(){councilSlot.dispose();}};
  const presentationHost=el('div');sections.meeting.append(presentationHost);
- const meeting=mountMeeting({container:presentationHost,getCase:()=>selected&&getSelection()?.case_id===selected.case_id?selected.case_id:null,doc,win,onPresent,
+ const meetingSlot=createLazyPanel('./meeting-view.mjs?v=m1705',m=>m.mountMeeting({container:presentationHost,getCase:()=>selected&&getSelection()?.case_id===selected.case_id?selected.case_id:null,doc,win,onPresent,
   onSlide:slide=>win.dispatchEvent(new CustomEvent('yod-meeting-slide',{detail:slide})),
   canReview:()=>!!selected?.can_enqueue&&getSelection()?.case_id===selected.case_id,
   onReview:async value=>{const own=generation;const goal=await reviewPresentedGoal(tasks,value,()=>own===generation&&selected?.case_id===value.case_id&&getSelection()?.case_id===value.case_id);if(goal)win.dispatchEvent(new CustomEvent('yod-goals-changed'));return goal;},
-  onNext:value=>{if(selected?.case_id!==value.case_id)return;setTab('tasks');newGoal.open=true;goalInputs.title.focus();}});
- const knowledge=mountKnowledgeBoard({container:sections.knowledge,request,getCase:()=>selected&&getSelection()?.case_id===selected.case_id?selected.case_id:null,onUnauthorized:()=>clear(),doc,win});
+  onNext:value=>{if(selected?.case_id!==value.case_id)return;setTab('tasks');newGoal.open=true;goalInputs.title.focus();}}),{host:presentationHost,label:'Presentación de entregas',key:'meeting'});
+ const meeting={open(g,id,name){const own=generation;return meetingSlot.ensure(()=>meeting.open(g,id,name)).then(i=>{if(!disposed&&own===generation)return i?.open?.(g,id,name);});},hide(){meetingSlot.get()?.hide?.();},clear(){meetingSlot.clearError();meetingSlot.get()?.clear?.();},snapshot:()=>meetingSlot.get()?.snapshot?.()||null,dispose(){meetingSlot.dispose();}};
+ const knowledgeSlot=createLazyPanel('./knowledge-board.mjs?v=m1705',m=>m.mountKnowledgeBoard({container:sections.knowledge,request,getCase:()=>selected&&getSelection()?.case_id===selected.case_id?selected.case_id:null,onUnauthorized:()=>clear(),doc,win}),{host:sections.knowledge,label:'Notas y versiones',key:'knowledge'});
+ const knowledge={open(id){const own=generation;return knowledgeSlot.ensure(()=>knowledge.open(id)).then(i=>{if(!disposed&&own===generation)return i?.open?.(id);});},hide(){knowledgeSlot.get()?.hide?.();},reset(){knowledgeSlot.clearError();knowledgeSlot.get()?.reset?.();},dispose(){knowledgeSlot.dispose();}};
  const browser=sections.browser,form=el('form',undefined,'workspace-address'),address=el('input');address.type='url';address.placeholder='https://…';address.setAttribute('aria-label','Dirección del navegador');address.required=true;
  const go=el('button','Abrir');go.type='submit';form.append(address,go);
  const workBoard=el('section',undefined,'workspace-work-board');workBoard.setAttribute('aria-label','Bandeja de encargos');sections.activity.append(workBoard);
  const liveDetail=el('details',undefined,'workspace-live-detail'),liveHost=el('div');liveDetail.append(el('summary','Ver ejecución observada'),liveHost);sections.activity.append(liveDetail);
- const workView=mountWorkView({container:liveHost,getCase:()=>selected&&getSelection()?.case_id===selected.case_id?selected.case_id:null,win,doc,onTasks:()=>setTab('tasks')});
+ const workViewSlot=createLazyPanel('./work-view.mjs?v=m1705',m=>m.mountWorkView({container:liveHost,getCase:()=>selected&&getSelection()?.case_id===selected.case_id?selected.case_id:null,win,doc,onTasks:()=>setTab('tasks')}),{host:liveHost,label:'Trabajo y actividad',key:'work',onError:()=>{liveDetail.open=true;}});
+ const workView={refresh(){const own=generation;return workViewSlot.ensure(()=>workView.refresh()).then(i=>{if(!disposed&&own===generation)return i?.refresh?.();});},clear(){workViewSlot.clearError();workViewSlot.get()?.clear?.();},dispose(){workViewSlot.dispose();}};
  const location=el('p','Ninguna página abierta.','workspace-location'),image=el('img');image.alt='Última captura del navegador del autón';image.hidden=true;
  const caption=el('p','Pide al autón que abra una página o escribe su dirección.','workspace-caption'),controls=el('div',undefined,'workspace-controls');
  controls.append(button('Subir',()=>void command('navegador_desplazar',{direccion:'arriba'})),button('Bajar',()=>void command('navegador_desplazar',{direccion:'abajo'})),button('Actualizar vista',()=>void refresh()));
@@ -270,16 +433,16 @@ export function createWorkspace({mountAvatarCard,container,getSelection,transpor
  async function session(){
   const current=getSelection(),own=generation;if(!current||!selected||current.case_id!==selected.case_id)throw Error('unauthorized');
   if(credential?.case_id===current.case_id&&credential.expires_at-Date.now()>45000)return credential;
-  const id=current.case_id,raw=await officeFastSessions.ensure(id,p=>transport.mintFastSession(p));
+  const id=current.case_id,raw=await officeFastSessions.ensure(id,p=>transport.mintFastSession(p),{channel:'human_ui'});
   if(disposed||own!==generation||getSelection()?.case_id!==id)throw Error('session_changed');
-  return credential=validateFastSession(raw,id);
+  return credential=validateFastSession(raw,id,Date.now(),'human_ui');
  }
  async function request(path,data={}){
   const own=generation,c=await session();
   if(disposed||own!==generation||getSelection()?.case_id!==selected?.case_id)throw Error('session_changed');
   const r=await fetch(c.endpoint+path,{method:'POST',headers:{Authorization:'Bearer '+c.token,'Content-Type':'application/json'},credentials:'omit',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(55000),body:JSON.stringify(data)});
   if(own!==generation||disposed)throw Error('session_changed');
-  if(r.status===401||r.status===403){officeFastSessions.forget(selected?.case_id);credential=null;clear();throw Error('unauthorized');}
+  if(r.status===401||r.status===403){officeFastSessions.forget(selected?.case_id,'human_ui');credential=null;clear();throw Error('unauthorized');}
   const out=await r.json();if(own!==generation||disposed)throw Error('session_changed');if(!r.ok||out.ok!==true)throw Error(out.error||'unavailable');return out;
  }
  async function command(name,args){
@@ -297,17 +460,40 @@ export function createWorkspace({mountAvatarCard,container,getSelection,transpor
   links.replaceChildren(...(s.links||[]).slice(0,10).map(l=>button(l.title,()=>void command('navegador_abrir',{url:l.url}))));
   activity.replaceChildren(...(s.activity||[]).slice(0,8).map(a=>el('li',a.action+' · '+({working:'en curso',completed:'completado',failed:'sin completar'}[a.status]||a.status)+' · '+new Date(a.at).toLocaleTimeString())));
  }
- function postBoard(type,extra={}){if(frame&&selected&&boardLink?.bridge)frame.contentWindow?.postMessage({type,version:1,nonce,case_id:boardLink.board_case_id,...{board_case_id:boardLink.board_case_id,...(selected.ppp?.scenario_id?{scenario_id:selected.ppp.scenario_id}:{})},...(type==='yod:ppp:hello'&&getSelection()?.case_id===selected.case_id?{agent_case_id:selected.case_id,presentation:{volume_draft:true}}:{}),...extra},boardLink.origin);}
- function applyProposal(p){
-
-    if(p.kind==='native_volumes'&&!nativeRecovery.writeAllowed(p))return reconcileNative(p);
-    if(application||receipts.size>=8||receipts.has(p.request_id)||!getSelection()?.can_enqueue||getSelection()?.case_id!==selected?.case_id||proposalState(board,p,application,boardLink)!=='ready')return;
-    let proposal;try{proposal=p.kind==='native_volumes'?nativeVolumeProposal(board,p,boardLink):{...p,case_id:boardLink.board_case_id};}catch{return;}
-    if(p.kind==='native_volumes'&&!nativeRecovery.takeWrite(p))return;
-    application={request_id:p.request_id,status:'sending',proposal};lastAppliedCalculated=null;lastAppliedSuperseded=false;lastAppliedRejection=false;
-    applyNotice.textContent='Ajuste enviado. Esperando guardado y recálculo; no repitas la solicitud.';
-    paintProposals();postBoard('yod:ppp:apply',{proposal});
-    waitForReceipt(p);
+ function postBoard(type,extra={}){
+  if(type==='yod:ppp:apply'&&!isValidHumanApproval(extra?.human_approval||extra?.proposal?.human_approval,extra?.proposal,extra?.proposal?.payload_hash))return false;
+  if(frame&&selected&&boardLink?.bridge){frame.contentWindow?.postMessage({type,version:1,nonce,case_id:boardLink.board_case_id,...{board_case_id:boardLink.board_case_id,...(selected.ppp?.scenario_id?{scenario_id:selected.ppp.scenario_id}:{})},...(type==='yod:ppp:hello'&&getSelection()?.case_id===selected.case_id?{agent_case_id:selected.case_id,presentation:{volume_draft:true}}:{}),...extra},boardLink.origin);return true;}
+  return false;
+ }
+ async function applyProposal(p,clickEvent){
+  if(!clickEvent||clickEvent.isTrusted!==true)return false;
+  if(p.kind==='native_volumes'&&!nativeRecovery.writeAllowed(p))return reconcileNative(p);
+  if(approving||application||receipts.size>=8||receipts.has(p.request_id)||!getSelection()?.can_enqueue||getSelection()?.case_id!==selected?.case_id||proposalState(board,p,application,boardLink)!=='ready')return false;
+  const own=generation;approving=p.request_id;
+  applyNotice.textContent='Validando tu clic de confirmación contra la propuesta exacta…';
+  paintProposals();
+  try{
+   const authorized=await authorizeHumanProposalApply({board,proposal:p,link:boardLink,clickEvent,request});
+   if(disposed||own!==generation||getSelection()?.case_id!==selected?.case_id||!getSelection()?.can_enqueue||application||receipts.has(p.request_id))return false;
+   const outbound=p.kind==='native_volumes'?nativeVolumeProposal(board,authorized.proposal,boardLink):{...authorized.proposal,agent_case_id:authorized.proposal.case_id,board_case_id:authorized.proposal.board_case_id||boardLink.board_case_id,case_id:boardLink.board_case_id};
+   if(p.kind==='native_volumes'&&!nativeRecovery.takeWrite(authorized.proposal))return false;
+   application={request_id:p.request_id,status:'sending',proposal:outbound};lastAppliedCalculated=null;lastAppliedSuperseded=false;lastAppliedRejection=false;
+   applyNotice.textContent='Clic confirmado y ajuste enviado. Esperando guardado y recálculo; no repitas la solicitud.';
+   paintProposals();
+   if(!postBoard('yod:ppp:apply',{proposal:outbound,human_approval:authorized.human_approval})){application=null;applyNotice.textContent='No se pudo enviar el ajuste al tablero. No se aplicaron cambios.';paintProposals();return false;}
+   waitForReceipt(outbound);
+   return true;
+  }catch(error){
+   if(own===generation&&!disposed){
+    const code=error?.message;
+    applyNotice.textContent=code==='payload_hash_mismatch'?'La propuesta cambió respecto al texto revisado. Actualiza y vuelve a revisar antes de confirmar.':code==='voice_credential_cannot_approve'?'La sesión de voz no puede autorizar cambios PPP. Confirma desde tu sesión de Dirección.':code==='human_webauthn_not_configured'||code==='human_approver_not_authorized'?'Tu llave de verificación humana de Dirección no está registrada o autorizada para este expediente.':code==='human_receipt_expired'||code==='human_challenge_expired'?'La confirmación venció. Revisa de nuevo la propuesta y pulsa Aplicar.':code==='human_receipt_revoked'?'La confirmación fue revocada. Revisa de nuevo la propuesta y pulsa Aplicar.':code==='human_receipt_reused'||code==='human_challenge_reused'?'Ese comprobante de confirmación ya fue utilizado.':code==='board_changed'?'El tablero cambió mientras confirmabas. Revisa la versión vigente antes de aplicar.':'Se requiere verificación criptográfica humana de Dirección (WebAuthn) sobre la propuesta vigente para aplicar cambios PPP.';
+    void refresh();
+   }
+   return false;
+  }finally{
+   if(approving===p.request_id)approving=null;
+   if(own===generation&&!disposed)paintProposals();
+  }
  }
  function waitForReceipt(p){
   clearTimeout(applyTimer);const own=generation;
@@ -341,11 +527,11 @@ export function createWorkspace({mountAvatarCard,container,getSelection,transpor
  }
  function dispatchRequested(){
   if(!active||tab!=='ppp'||receipts.size>=8)return;
+  // E-011: never auto-dispatch yod:ppp:apply from polls, iframe messages or voice state.
+  // Only read-only receipt reconciliation for an already-sent native write is permitted automatically.
   if(application){if(application.status==='unconfirmed'&&application.proposal?.kind==='native_volumes')reconcileNative(application.proposal,{automatic:true});return;}
   const lookup=proposals.find(p=>nativeRecovery.lookupNeeded(p)&&!receipts.has(p.request_id));
   if(lookup){reconcileNative(lookup,{automatic:true});return;}
-  const p=proposals.find(p=>(p.kind!=='native_volumes'||nativeRecovery.writeAllowed(p))&&!receipts.has(p.request_id)&&p.apply_requested_at&&Number.isFinite(Date.parse(p.apply_expires_at))&&Date.parse(p.apply_expires_at)>Date.now()&&proposalState(board,p,null,boardLink)==='ready');
-  if(p)applyProposal(p);
  }
  function paintProposals(){
   const restore=rememberReading(proposalHost);proposalHost.replaceChildren();
@@ -364,16 +550,16 @@ export function createWorkspace({mountAvatarCard,container,getSelection,transpor
    const eligibility=proposalState(board,p,application,boardLink);
    const lookup=p.kind==='native_volumes'&&nativeRecovery.lookupNeeded(p);
    let lookupReady=false;if(lookup)try{nativeVolumeReconciliation(board,p,boardLink);lookupReady=true;}catch{}
-   const apply=button(eligibility==='sending'?'Aplicando…':eligibility==='confirming'?'Confirmando…':eligibility==='reconciling'?'Comprobando…':lookup?'Comprobar solicitud original':eligibility==='unconfirmed'?'Confirmación pendiente':'Aplicar en el tablero',()=>lookup?reconcileNative(p):applyProposal(p));
-   apply.disabled=lookup?!lookupReady||!!application&&['sending','confirming','reconciling'].includes(application.status)||receipts.has(p.request_id):eligibility!=='ready'||receipts.size>=8||receipts.has(p.request_id)||!getSelection()?.can_enqueue;
+   const apply=button(approving===p.request_id?'Confirmando clic…':eligibility==='sending'?'Aplicando…':eligibility==='confirming'?'Confirmando…':eligibility==='reconciling'?'Comprobando…':lookup?'Comprobar solicitud original':eligibility==='unconfirmed'?'Confirmación pendiente':'Aplicar en el tablero',event=>lookup?reconcileNative(p):void applyProposal(p,event));
+   apply.disabled=!!approving||(lookup?!lookupReady||!!application&&['sending','confirming','reconciling'].includes(application.status)||receipts.has(p.request_id):eligibility!=='ready'||receipts.size>=8||receipts.has(p.request_id)||!getSelection()?.can_enqueue);
    const discard=button('Retirar propuesta',async()=>{try{await request('/board/resolve',proposalDiscardPayload(p));if(application?.request_id===p.request_id){clearTimeout(applyTimer);applyTimer=null;application=null;}applyNotice.textContent='Propuesta retirada. Los cambios ya guardados, si los hay, se conservan.';await refresh();}catch(error){pppNote.textContent=error.code==='confirmation_pending'||error.message==='confirmation_pending'?'La solicitud ya tiene una confirmación registrada. Comprueba su recibo antes de retirarla.':'No se confirmó el descarte. La propuesta sigue pendiente.';}});
-   discard.disabled=eligibility==='sending'||eligibility==='confirming'||receipts.has(p.request_id)||!getSelection()?.can_enqueue||p.kind==='native_volumes'&&(!!p.apply_requested_at||application?.request_id===p.request_id);
-   article.append(apply,discard,el('small','Retirar una propuesta no deshace cambios ya guardados.'));
+   discard.disabled=!!approving||eligibility==='sending'||eligibility==='confirming'||receipts.has(p.request_id)||!getSelection()?.can_enqueue||p.kind==='native_volumes'&&(!!p.apply_requested_at||application?.request_id===p.request_id);
+   article.append(apply,discard,el('small','La voz sólo propone: ningún cambio PPP se aplica sin tu clic explícito aquí. Retirar una propuesta no deshace cambios ya guardados.'));
    if(lookup)article.append(el('p','Se conserva la solicitud original. Comprobar consulta su recibo sin volver a escribir cantidades.'));
    if(eligibility==='stale'&&!lookup)article.append(el('p','Cambió el escenario o su revisión. Pide a el autón un ajuste sobre la lectura vigente.'));
    if(eligibility==='board_pending')article.append(el('p','Primero confirma o recupera los cambios pendientes del tablero.'));
-   if(p.kind==='native_volumes'&&eligibility==='confirmation_required')article.append(el('p','Pídele al autón aplicar esta propuesta después de revisarla.'));
-   if(p.kind==='native_volumes'&&!lookup&&eligibility==='confirmation_expired')article.append(el('p','La confirmación venció. Revisa la versión actual y confírmala de nuevo con el autón.'));
+   if(p.kind==='native_volumes'&&(eligibility==='confirmation_required'||eligibility==='human_click_required'))article.append(el('p','Revisa los cambios propuestos y pulsa «Aplicar en el tablero» para confirmar con tu clic.'));
+   if(p.kind==='native_volumes'&&!lookup&&eligibility==='confirmation_expired')article.append(el('p','La confirmación venció. Revisa la versión actual y vuelve a confirmar con clic en el tablero.'));
    if(p.kind==='native_volumes'&&['unsupported','invalid_volumes'].includes(eligibility))article.append(el('p','La edición nativa no está disponible para esta lectura. Conserva la propuesta y recupera el PPP.'));
    proposalHost.append(article);
   }
@@ -438,7 +624,7 @@ export function createWorkspace({mountAvatarCard,container,getSelection,transpor
       if(!board)pppNote.textContent='Lectura recibida del PPP. Esperando confirmación de conexión con el autón…';
      const r=await request('/board/snapshot',shared);if(own!==generation||!selected)return;board=r.tablero;clearBoardHandshake();boardHandshakeTimedOut=false;boardRetry.hidden=true;
      boardSummary.textContent='Escenario: '+(board.scenario_name||board.scenario_id)+' · Revisión: '+board.revision+(board.confirmed&&!board.pending?' · Lectura confirmada':' · Cambios o lectura pendientes');
-     pppNote.textContent=nativeVolumeCapability(board.capabilities?.volumes)?.write?'PPP conectado. Revisa los volúmenes propuestos antes de confirmarlos con el autón.':board.version_context?.read_only?'Versiones compartidas en consulta. Los ajustes se hacen en el tablero original.':board.confirmed&&!board.pending?'PPP compartido con el autón · lectura confirmada del tablero.':'El tablero tiene una lectura o cambios por confirmar.';
+     pppNote.textContent=nativeVolumeCapability(board.capabilities?.volumes)?.write?'PPP conectado. Revisa los volúmenes propuestos y confírmalos con tu clic en el tablero.':board.version_context?.read_only?'Versiones compartidas en consulta. Los ajustes se hacen en el tablero original.':board.confirmed&&!board.pending?'PPP compartido con el autón · lectura confirmada del tablero.':'El tablero tiene una lectura o cambios por confirmar.';
      if(board.version_context)boardSummary.textContent='Defiende: '+(board.scenario_name||board.scenario_id)+' · Estás viendo: '+(board.version_context.viewed_scenario_name||board.version_context.viewed_scenario_id)+' · Revisión: '+board.revision+(board.pending?' · Cambios pendientes':'');
      const signature=JSON.stringify([board.revision,board.scenario_id,board.confirmed,board.pending]);
      if(signature!==boardRevision){boardRevision=signature;onBoard(board.revision);win.dispatchEvent(new CustomEvent('yod-shared-board',{detail:{revision:board.revision}}));}
@@ -472,12 +658,10 @@ export function createWorkspace({mountAvatarCard,container,getSelection,transpor
  async function readSources(){
   if(!selected)return;if(readingSources?.generation===generation)return readingSources.promise;
   const own=generation,id=selected.case_id;sourceAttempts++;sourceRetryAt=Date.now()+8000;
-  const promise=(async()=>{try{const raw=await transport.read({case_id:id});if(own!==generation||disposed||getSelection()?.case_id!==id)return;moacModel=nativeMoac(raw,id);paintMoac();conversation=validateWorkspaceSources(raw,id);
-   documentTray?.destroy();documentTray=mountDocumentTray({container:sections.sources,documents:conversation.documents,doc});
-   const receipt=el('section');receipt.className='workspace-source-receipt';receipt.setAttribute('aria-label','Estado de las fuentes');
-   receipt.append(el('h3','Expediente consultado'),el('p',conversation.documents.length+' fuente(s) registradas para '+selected.name+'.'),el('p','Consulta: '+new Date().toLocaleString('es-MX',{timeZone:'America/Hermosillo'})+' · Hermosillo. Esta consulta confirma el índice, no la lectura de cada documento.'),button('Actualizar fuentes',()=>void readSources()));sections.sources.prepend(receipt);
+  const promise=(async()=>{try{const raw=await transport.read({case_id:id});if(own!==generation||disposed||getSelection()?.case_id!==id)return;lastMoacRaw={raw,id};if(tab==='moac'||moacMod)paintMoac();conversation=validateWorkspaceSources(raw,id);
+   if(tab==='sources'||documentTrayMod)void mountSourcesTray();
    paintBrief();mountBoard();onPresentation();
-  }catch(error){if(own!==generation||disposed||getSelection()?.case_id!==id)return;if(!error.sourceMetadata){moacModel={phase:'unavailable',notice:'No se pudo consultar el MOAC ahora. El registro anterior puede haber cambiado; vuelve a consultar.'};paintMoac();}documentTray?.destroy();documentTray=null;const message=workspaceSourceNotice(error);sections.sources.replaceChildren(el('p',message),button('Volver a cargar fuentes',()=>void readSources()));if(!frame){pppNote.textContent=message;boardRetry.hidden=false;}}})();
+  }catch(error){if(own!==generation||disposed||getSelection()?.case_id!==id)return;if(!error.sourceMetadata){lastMoacRaw=null;moacModel={phase:'unavailable',notice:'No se pudo consultar el MOAC ahora. El registro anterior puede haber cambiado; vuelve a consultar.'};if(tab==='moac'||moacMod)paintMoac();}documentTray?.destroy();documentTray=null;const message=workspaceSourceNotice(error);sections.sources.replaceChildren(el('p',message),button('Volver a cargar fuentes',()=>void readSources()));if(!frame){pppNote.textContent=message;boardRetry.hidden=false;}}})();
   readingSources={generation:own,promise};try{await promise;}finally{if(readingSources?.promise===promise)readingSources=null;onPresentation();}
  }
  async function refresh(){
@@ -497,7 +681,7 @@ export function createWorkspace({mountAvatarCard,container,getSelection,transpor
  function setTab(id){if(!WORKSPACE_TABS.some(([k])=>k===id))return;if(tab==='meeting'&&id!=='meeting')meeting.hide();if(tab==='knowledge'&&id!=='knowledge')knowledge.hide();tab=id;root.dataset.workspaceGroup=workspaceGroup(id);root.dataset.workspaceView=id;inspector.hidden=id==='ppp';body.dataset.inspectorOpen=String(id!=='ppp');inspectorTitle.textContent=WORKSPACE_TABS.find(([key])=>key===id)?.[1]||'Detalle';subnav.hidden=id==='ppp';
   for(const [key,section]of Object.entries(sections)){section.hidden=key!=='ppp'&&key!==id;const b=root.querySelector('[data-tab="'+key+'"]');b.setAttribute('aria-pressed',String(Object.hasOwn(WORKSPACE_GROUPS,key)?workspaceGroup(id)===key:key===id));if(b.parentElement===subnav)b.hidden=workspaceGroup(key)!==workspaceGroup(id);}
 
-  if(id==='moac'&&selected){paintMoac();void readSources();}if(id==='avatar'&&selected)void avatarCard.open(selected);if(id==='meeting'&&!meeting.snapshot()){presentationHost.replaceChildren(el('p','Buscando la última entrega preparada…'));void openLatestMeeting();}
+  if(id==='moac'&&selected){paintMoac();void readSources();}if(id==='sources'&&selected&&conversation&&!documentTray){void mountSourcesTray();}if(id==='avatar'&&selected)void avatarCard.open(selected);if(id==='meeting'&&!meeting.snapshot()){presentationHost.replaceChildren(el('p','Buscando la última entrega preparada…'));void openLatestMeeting();}
   if(id==='meeting'&&selected){archive.open(selected.case_id);council.open(selected.case_id);}
   mountBoard();if(id==='activity'){notice.textContent='';paintWorkBoard();workView.refresh();}if(id==='browser')workView.refresh();if(id==='ppp'){notice.textContent='';mountBoard();}if(id==='knowledge'&&selected){notice.textContent='';void knowledge.open(selected.case_id);}void refresh();}
  async function openLatestMeeting(){
@@ -508,8 +692,8 @@ export function createWorkspace({mountAvatarCard,container,getSelection,transpor
   if(goal)meeting.open(goal,id,selected.avatar?.name||selected.name);
   else presentationHost.replaceChildren(el('p','Todavía no hay una entrega preparada para presentar.'),button('Ver pendientes',()=>setTab('tasks')));
  }
- function clear(){council.clear();nativeRecovery.clear();navigation.reset();moacModel={phase:'loading',notice:'Consultando el MOAC del proyecto…'};sections.moac.replaceChildren();archive.clear();documentTray?.destroy();documentTray=null;meeting.clear();avatarCard.clear();workView.clear();generation++;fetching=null;clearBoardHandshake();boardHandshakeTimedOut=false;boardReadingReceived=false;clearTimeout(applyTimer);applyTimer=null;application=null;lastAppliedCalculated=null;lastAppliedSuperseded=false;lastAppliedRejection=false;receipts.clear();receiptRetry.hidden=true;receiptRetry.disabled=false;applyNotice.textContent='';boardSummary.textContent='Todavía no hay una lectura compartida.';boardRetry.hidden=true;focusedGoal=null;workBoard.replaceChildren();knowledge.reset();lastTaskRead=0;goalSnapshot=null;taskModelKey=null;brief.replaceChildren();credential=null;selected=null;board=null;boardRevision=null;conversation=null;readingSources=null;sourceAttempts=0;sourceRetryAt=0;boardLink=null;proposals=[];goalDraft={title:'',instruction:'',criterion:''};for(const input of Object.values(goalInputs))input.value='';newGoal.open=false;frame?.remove();frame=null;image.removeAttribute('src');image.hidden=true;activity.replaceChildren();links.replaceChildren();taskList.replaceChildren();sections.sources.replaceChildren();proposalHost.replaceChildren();pppHost.replaceChildren();pppActions.querySelector('.workspace-external-board')?.remove();goalState={model:null,status:'disconnected',notice:'',pending:null};tasks.hide();notice.textContent='El acceso cambió. Vuelve a abrir tu despacho.';onPresentation();}
+ function clear(){council.clear();nativeRecovery.clear();navigation.reset();lastMoacRaw=null;moacModel={phase:'loading',notice:'Consultando el MOAC del proyecto…'};sections.moac.replaceChildren();archive.clear();documentTray?.destroy();documentTray=null;meeting.clear();avatarCard.clear();workView.clear();generation++;fetching=null;clearBoardHandshake();boardHandshakeTimedOut=false;boardReadingReceived=false;clearTimeout(applyTimer);applyTimer=null;application=null;approving=null;lastAppliedCalculated=null;lastAppliedSuperseded=false;lastAppliedRejection=false;receipts.clear();receiptRetry.hidden=true;receiptRetry.disabled=false;applyNotice.textContent='';boardSummary.textContent='Todavía no hay una lectura compartida.';boardRetry.hidden=true;focusedGoal=null;workBoard.replaceChildren();knowledge.reset();lastTaskRead=0;goalSnapshot=null;taskModelKey=null;brief.replaceChildren();credential=null;selected=null;board=null;boardRevision=null;conversation=null;readingSources=null;sourceAttempts=0;sourceRetryAt=0;boardLink=null;proposals=[];goalDraft={title:'',instruction:'',criterion:''};for(const input of Object.values(goalInputs))input.value='';newGoal.open=false;frame?.remove();frame=null;image.removeAttribute('src');image.hidden=true;activity.replaceChildren();links.replaceChildren();taskList.replaceChildren();sections.sources.replaceChildren();proposalHost.replaceChildren();pppHost.replaceChildren();pppActions.querySelector('.workspace-external-board')?.remove();goalState={model:null,status:'disconnected',notice:'',pending:null};tasks.hide();notice.textContent='El acceso cambió. Vuelve a abrir tu despacho.';onPresentation();}
  function open(selection,target='ppp'){if(selected?.case_id===selection.case_id){selected=selection;active=true;setTab(target);void readSources();return;}clear();selected=selection;if(!selection.goals?.ready)taskList.append(el('p','El seguimiento de objetivos aún no está conectado para este proyecto.'));root.setAttribute('aria-label','Puesto de '+stationIdentity(selection).name);active=true;generation++;notice.textContent='Preparando el puesto de '+selection.name+'…';paintBrief();setTab(target);void readSources();if(!timer)timer=setInterval(()=>void refresh(),tab==='tasks'?12000:4000);}
- win.addEventListener('message',receive);
- return{open,setTab,getTab:()=>tab,interactionContext:()=>navigation.context(),navigateInteraction:value=>navigation.navigate(value),navigateAssisted:value=>navigation.assisted(value),presentationSnapshot:()=>({case_id:selected?.case_id||null,board,goalState,boardLink,selected,active}),reset:clear,setActive(value){if(active===value)return;active=value;if(!value){meeting.hide();knowledge.hide();clearBoardHandshake();}if(value)void refresh();},dispose(){disposed=true;clear();navigation.dispose();workView.dispose();knowledge.dispose();clearInterval(timer);win.removeEventListener('message',receive);root.remove();transport.dispose?.();},root};
+ const offReceive=typeof transport?.onMessage==='function'?transport.onMessage(receive):(win.addEventListener('message',receive),()=>win.removeEventListener('message',receive));
+ return{open,setTab,getTab:()=>tab,interactionContext:()=>navigation.context(),navigateInteraction:value=>navigation.navigate(value),navigateAssisted:value=>navigation.assisted(value),presentationSnapshot:()=>({case_id:selected?.case_id||null,board,goalState,boardLink,selected,active}),reset:clear,setActive(value){if(active===value)return;active=value;if(!value){meeting.hide();knowledge.hide();clearBoardHandshake();}if(value)void refresh();},dispose(){if(disposed)return;disposed=true;clear();navigation.dispose();council.dispose();meeting.dispose();archive.dispose();workView.dispose();knowledge.dispose();avatarCard?.dispose?.();clearInterval(timer);timer=null;offReceive?.();root.remove();if(shouldDisposeTransport)transport.dispose?.();},root};
 }

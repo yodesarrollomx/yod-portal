@@ -7,7 +7,7 @@ const harness='<!doctype html><style>body{margin:0}</style><iframe title="Oficin
 const server=http.createServer((req,res)=>{
  const u=new URL(req.url,'http://local');if(u.pathname==='/harness'){res.setHeader('Content-Type','text/html');res.end(harness);return;}
  const file=path.resolve(root,'.'+u.pathname);if(!file.startsWith(root+path.sep)||!fs.existsSync(file)){res.writeHead(404).end();return;}
- let data=fs.readFileSync(file);if(u.searchParams.has('puesto-test'))data=Buffer.from(data.toString().replace(/<script type="module" src="[^"]+"><\/script>/g,'').replace('</body>','<script type="module" src="resident-boot.mjs?v=132"></script><script type="module" src="live-voice-boot.mjs?v=132"></script></body>').replace('<div id="loading">','<div id="loading" hidden>'));
+ let data=fs.readFileSync(file);if(u.searchParams.has('puesto-test'))data=Buffer.from(data.toString().replace('</head>','<link rel="stylesheet" href="live-voice.css"><link rel="stylesheet" href="agent-workspace.css"><link rel="stylesheet" href="circulo.css"><link rel="stylesheet" href="manus-panel.css"></head>').replace(/<script type="module" src="[^"]+"><\/script>/g,'').replace('</body>','<script type="module" src="resident-boot.mjs?v=132"></script><script type="module" src="live-voice-boot.mjs?v=132"></script></body>').replace('<div id="loading">','<div id="loading" hidden>'));
  res.setHeader('Content-Type',({'.mjs':'text/javascript','.js':'text/javascript','.html':'text/html','.css':'text/css'})[path.extname(file)]||'application/octet-stream');res.end(data);
 });
 (async()=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));const base='http://127.0.0.1:'+server.address().port,browser=await chromium.launch({headless:true,args:['--no-sandbox']});
