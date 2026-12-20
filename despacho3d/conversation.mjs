@@ -720,24 +720,44 @@ export class Conversation {
   if(caseId!==null&&!text(caseId))return false;
   const savedRecovery=this.recoverySnapshot;
   this.close();this.recoverySnapshot=null;this.requestedCaseId=caseId;this.forgetProfile();const epoch=this.epoch;this.busy=true;this.status='loading';this.emit();
-  let step='expediente';
-  try{
+  const retryableOpen=new Set(['transport_busy','lock_busy','session_pending']);
+  const runOnce=async(stepRef)=>{
+   stepRef.step='expediente';
    const rawSel=checked(await this.call('resolveCurrent',this.requestedCaseId?{case_id:this.requestedCaseId}:{}));
    const selection=validateSelection(rawSel);
-   if(epoch!==this.epoch)return false;
+   if(epoch!==this.epoch)return null;
    if(this.requestedCaseId&&selection.case_id!==this.requestedCaseId)throw Error('case_changed');
    this.currentActor=extractActorFromRecord(rawSel);
-   step='historial';
+   stepRef.step='historial';
    const initialLimit=Number.isSafeInteger(options?.pageLimit)?options.pageLimit:null;
    const model=await this.readWithPaginationFallback(selection.case_id,{initialLimit});
-   if(epoch!==this.epoch)return false;
+   if(epoch!==this.epoch)return null;
+   return {selection,model};
+  };
+  const stepRef={step:'expediente'};
+  try{
+   let loaded=null;
+   for(let attempt=0;attempt<2;attempt++){
+    try{loaded=await runOnce(stepRef);break;}
+    catch(err){
+     if(epoch!==this.epoch)return false;
+     if(attempt===0&&retryableOpen.has(diagnosticCode(err))){
+      await new Promise(resolve=>setTimeout(resolve,600));
+      if(epoch!==this.epoch)return false;
+      continue;
+     }
+     throw err;
+    }
+   }
+   if(!loaded||epoch!==this.epoch)return false;
+   const {selection,model}=loaded;
    this.selection=selection;this.model=model;this.stale=false;this.setProfile(selection.avatar);this.pinSession(selection.case_id);this.status=model.processing?'processing':'ready';this.reconcileFast();
    if(savedRecovery)this.applyRecoveryState(savedRecovery);
    await this.syncServerOperations(selection.case_id,epoch);
    if(epoch!==this.epoch)return false;
    this.reconcileStoredPending(selection.case_id);
    if(selection.can_enqueue&&selection.agent_ready)void this.fastClient()?.warm(selection.case_id);return true;
-  }catch(error){if(epoch===this.epoch){const code=diagnosticCode(error);if(['unauthorized','session_changed','case_changed'].includes(code)){if(this.requestedCaseId)this.clearPendingReceipt(this.requestedCaseId);if(this.selection?.case_id)this.clearPendingReceipt(this.selection.case_id);}this.releaseSessionPin();this.selection=null;this.currentActor=null;this.lastSnapshotActor=null;this.model=null;if(!transientCodes.has(code))this.forgetProfile();this.diagnostic={step,code};this.status='unavailable';}return false;}
+  }catch(error){if(epoch===this.epoch){const code=diagnosticCode(error);if(['unauthorized','session_changed','case_changed'].includes(code)){if(this.requestedCaseId)this.clearPendingReceipt(this.requestedCaseId);if(this.selection?.case_id)this.clearPendingReceipt(this.selection.case_id);}this.releaseSessionPin();this.selection=null;this.currentActor=null;this.lastSnapshotActor=null;this.model=null;if(!transientCodes.has(code))this.forgetProfile();this.diagnostic={step:stepRef.step,code};this.status='unavailable';}return false;}
   finally{if(epoch===this.epoch){this.busy=false;this.emit();}}
  }
  async loadMore({limit=DEFAULT_HISTORY_PAGE_LIMIT}={}){

@@ -7,7 +7,42 @@ import {
   formatMicroUsd,
   formatTariffHint,
   computeBudgetMeterModel
-} from '../despacho3d/model-selector.mjs?v=m1801';
+} from '../despacho3d/model-selector.mjs?v=m1802';
+
+const MOTORES_FALLBACK_CSS = `
+.motores-section{padding-bottom:96px}
+.motores-panel{background:var(--card,#fff);border:1px solid var(--hairline,#e5e0d5);border-radius:14px;padding:18px;display:flex;flex-direction:column;gap:16px;color:var(--ink,#17140f)}
+.motores-status-row{display:flex;flex-wrap:wrap;align-items:center;gap:10px;justify-content:space-between}
+.motores-status{margin:0;font-size:13px;color:var(--muted,#6a6258)}
+.motores-block h3,.motores-providers h3{margin:0 0 8px;font-size:14px;color:var(--ink,#17140f)}
+.motores-provider-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px}
+.motores-provider-chip{border:1px solid var(--hairline,#e5e0d5);border-radius:10px;padding:8px 10px;display:flex;flex-direction:column;gap:2px;background:var(--paper,#f6f3ed);color:var(--ink,#17140f)}
+.motores-provider-chip.is-ok{border-color:#2e7d32}
+.motores-provider-chip.is-off{opacity:.72}
+.motores-provider-chip small{font-size:11px;color:var(--muted,#6a6258)}
+.motores-preset-row,.motores-case-row,.motores-budget-row,.motores-passkey-row{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end}
+.motores-lanes-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;margin-bottom:10px}
+.motores-field{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted,#6a6258)}
+.motores-panel select,.motores-panel input,.motores-panel textarea{padding:8px 10px;border-radius:8px;border:1px solid var(--hairline,#d8d1c4);background:var(--card,#fff);color:var(--ink,#17140f);font:inherit;font-size:13px}
+.motores-panel select:focus,.motores-panel input:focus,.motores-panel textarea:focus{outline:2px solid #2b6b58;outline-offset:1px}
+.motores-btn{padding:8px 14px;border-radius:8px;border:1px solid var(--hairline,#d8d1c4);background:var(--paper,#f6f3ed);color:var(--ink,#17140f);cursor:pointer;font-size:13px;font-weight:500}
+.motores-btn.is-active,.motores-btn-primary{background:#2b6b58;color:#fff;border-color:#2b6b58}
+.motores-btn:disabled{opacity:.5;cursor:not-allowed}
+.motores-spend-line{margin:8px 0 0;font-size:12px;color:var(--muted,#6a6258)}
+`;
+
+function ensureMotoresStyles(doc) {
+  if (!doc?.head || typeof doc.querySelector !== 'function') return;
+  if (doc.querySelector('style[data-yod-motores-css]')) return;
+  const style = doc.createElement('style');
+  style.setAttribute('data-yod-motores-css', 'm1802');
+  style.textContent = MOTORES_FALLBACK_CSS;
+  doc.head.append(style);
+}
+
+function isCaseReadyForModels(c) {
+  return Boolean(c && typeof c.case_id === 'string' && c.record_only !== true && c.can_enqueue !== false && c.agent_ready !== false);
+}
 
 export const LANE_LABELS = Object.freeze([
   {id: 'fast_chat', label: 'Chat rápido'},
@@ -63,13 +98,25 @@ export function summarizeProviderHealth(providers = {}) {
 export function mountMotoresPresupuesto({
   container,
   transport = null,
+  getTransport = null,
   clientFactory = null,
   createCredential = null,
   clipboard = null,
   doc = typeof document !== 'undefined' ? document : null
 } = {}) {
   if (!container || !doc) throw new Error('container_required');
+  ensureMotoresStyles(doc);
   let disposed = false;
+  let retryTimer = null;
+  let retryAttempt = 0;
+  const RETRY_DELAYS_MS = [900, 1800, 3000];
+  const resolveTransport = () => (typeof getTransport === 'function' ? getTransport() : null) || transport;
+  const clearRetry = () => {
+    if (retryTimer !== null) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+  };
   const state = {
     cases: [],
     selectedCaseId: null,
@@ -90,7 +137,11 @@ export function mountMotoresPresupuesto({
       ? clientFactory(caseId)
       : createFastLaneClient({
           channel: 'human_ui',
-          mint: p => transport.mintFastSession({case_id: p.case_id, channel: 'human_ui'})
+          mint: p => {
+            const tr = resolveTransport();
+            if (!tr || typeof tr.mintFastSession !== 'function') throw new Error('session_pending');
+            return tr.mintFastSession({case_id: p.case_id, channel: 'human_ui'});
+          }
         });
     clientCache.set(caseId, client);
     return client;
@@ -99,9 +150,21 @@ export function mountMotoresPresupuesto({
   const root = doc.createElement('div');
   root.className = 'motores-panel';
 
+  const statusRow = doc.createElement('div');
+  statusRow.className = 'motores-status-row';
   const statusLine = doc.createElement('p');
   statusLine.className = 'motores-status';
   statusLine.setAttribute('role', 'status');
+  const retryBtn = doc.createElement('button');
+  retryBtn.type = 'button';
+  retryBtn.className = 'motores-btn motores-retry-btn';
+  retryBtn.textContent = 'Reintentar carga de modelos';
+  retryBtn.hidden = true;
+  retryBtn.addEventListener('click', () => {
+    retryAttempt = 0;
+    void refresh();
+  });
+  statusRow.append(statusLine, retryBtn);
 
   const providersBox = doc.createElement('div');
   providersBox.className = 'motores-providers';
@@ -121,7 +184,7 @@ export function mountMotoresPresupuesto({
   const passkeyBox = doc.createElement('div');
   passkeyBox.className = 'motores-block motores-passkey';
 
-  root.append(statusLine, providersBox, presetsBox, lanesBox, caseBox, budgetBox, passkeyBox);
+  root.append(statusRow, providersBox, presetsBox, lanesBox, caseBox, budgetBox, passkeyBox);
   container.replaceChildren(root);
 
   function setStatus(text) {
@@ -279,7 +342,9 @@ export function mountMotoresPresupuesto({
     for (const c of state.cases) {
       const opt = doc.createElement('option');
       opt.value = c.case_id;
-      opt.textContent = c.name || c.case_id;
+      const ready = isCaseReadyForModels(c);
+      opt.textContent = ready ? (c.name || c.case_id) : `${c.name || c.case_id} (sin motor conectado)`;
+      if (!ready) opt.disabled = true;
       caseSel.append(opt);
     }
     caseSel.value = state.selectedCaseId || '';
@@ -570,54 +635,104 @@ export function mountMotoresPresupuesto({
     }
   }
 
+  function scheduleRetry() {
+    if (disposed || retryAttempt >= RETRY_DELAYS_MS.length) return;
+    clearRetry();
+    const delay = RETRY_DELAYS_MS[retryAttempt++];
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      if (!disposed) void refresh({fromRetry: true});
+    }, delay);
+    retryTimer?.unref?.();
+  }
+
   async function loadCase(caseId) {
     if (disposed || !caseId) return false;
     setStatus('Consultando catálogo de motores y consumo…');
+    retryBtn.hidden = true;
     try {
       const client = clientForCase(caseId);
       const res = await client.models(caseId);
       if (disposed) return false;
+      clearRetry();
+      retryAttempt = 0;
+      state.selectedCaseId = caseId;
       state.data = res;
       if (res.billing) state.caseBilling.set(caseId, res.billing);
       setStatus(res.can_modify_policy ? 'Política activa lista para editar (Dirección).' : 'Vista de solo lectura.');
+      retryBtn.hidden = true;
       renderAll();
       return true;
     } catch (err) {
-      setStatus('No se pudo consultar el motor en la nube (' + (err?.code || 'unavailable') + ').');
+      if (disposed) return false;
+      const code = err?.code || 'unavailable';
+      setStatus('No se pudo consultar el motor en la nube (' + code + ').');
+      retryBtn.hidden = Boolean(state.data);
       return false;
     }
   }
 
-  async function refresh() {
+  async function refresh({fromRetry = false} = {}) {
     if (disposed) return false;
-    if (!state.cases.length && transport) {
+    if (!fromRetry) clearRetry();
+    const tr = resolveTransport();
+    if (!state.cases.length && tr) {
       try {
-        if (typeof transport.listAuthorized === 'function') {
-          const listed = await transport.listAuthorized({});
+        if (typeof tr.listAuthorized === 'function') {
+          const listed = await tr.listAuthorized({});
           if (listed?.ok && Array.isArray(listed.cases)) {
-            state.cases = listed.cases.filter(c => c && typeof c.case_id === 'string');
+            const valid = listed.cases.filter(c => c && typeof c.case_id === 'string');
+            const ready = valid.filter(isCaseReadyForModels);
+            const rest = valid.filter(c => !isCaseReadyForModels(c));
+            state.cases = [...ready, ...rest];
           }
         }
-        if (!state.cases.length && typeof transport.resolveCurrent === 'function') {
-          const cur = await transport.resolveCurrent({});
+        if (!state.cases.length && typeof tr.resolveCurrent === 'function') {
+          const cur = await tr.resolveCurrent({});
           if (cur?.ok && typeof cur.case_id === 'string') {
-            state.cases = [{case_id: cur.case_id, name: cur.name || cur.case_id}];
+            state.cases = [{
+              case_id: cur.case_id,
+              name: cur.name || cur.case_id,
+              ...(cur.can_enqueue !== undefined ? {can_enqueue: cur.can_enqueue} : {}),
+              ...(cur.agent_ready !== undefined ? {agent_ready: cur.agent_ready} : {}),
+              ...(cur.record_only !== undefined ? {record_only: cur.record_only} : {})
+            }];
           }
         }
-      } catch { /* fall back gracefully */ }
+      } catch (err) {
+        const msg = err?.message || '';
+        if (['session_pending', 'transport_busy', 'timeout', 'unavailable'].includes(msg)) {
+          setStatus('Esperando conexión de sesión para cargar los modelos…');
+          retryBtn.hidden = false;
+          scheduleRetry();
+          return false;
+        }
+      }
     }
-    if (!state.selectedCaseId && state.cases.length) {
-      state.selectedCaseId = state.cases[0].case_id;
+    const readyCases = state.cases.filter(isCaseReadyForModels);
+    if (!state.selectedCaseId || !readyCases.some(c => c.case_id === state.selectedCaseId)) {
+      state.selectedCaseId = readyCases[0]?.case_id || state.cases[0]?.case_id || null;
     }
     if (!state.selectedCaseId) {
-      setStatus('No hay expedientes autorizados en esta sesión.');
+      setStatus(tr ? 'No hay expedientes autorizados en esta sesión.' : 'Esperando inicio de sesión para consultar modelos…');
+      retryBtn.hidden = false;
+      if (!tr) scheduleRetry();
       return false;
     }
-    return loadCase(state.selectedCaseId);
+    const candidates = [state.selectedCaseId, ...readyCases.map(c => c.case_id).filter(id => id !== state.selectedCaseId)];
+    for (const cid of candidates) {
+      const ok = await loadCase(cid);
+      if (ok) return true;
+      if (disposed) return false;
+    }
+    retryBtn.hidden = Boolean(state.data);
+    if (!state.data) scheduleRetry();
+    return false;
   }
 
   function dispose() {
     disposed = true;
+    clearRetry();
     clientCache.clear();
     root.remove();
   }

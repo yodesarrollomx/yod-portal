@@ -3,7 +3,7 @@
 // Borradores Amarillo (M18-04: Gmail Draft ID + WhatsApp prellenado, 0 envío automático) y Dictámenes de Consejo v2.
 // Si el servidor responde 403 (director_only_forbidden), se oculta limpiamente sin residuos.
 
-import {buildYellowDraftElements, ensureYellowDraftsStyles} from './yellow-drafts-view.mjs';
+import {buildYellowDraftElements, ensureYellowDraftsStyles} from './yellow-drafts-view.mjs?v=m1804';
 
 export const TU_PALABRA_FILTERS = Object.freeze([
   Object.freeze({id: 'all', label: 'Todo'}),
