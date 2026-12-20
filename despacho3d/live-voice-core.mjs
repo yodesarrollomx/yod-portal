@@ -1,4 +1,4 @@
-import {isPuesto2,mountPuestoAgente,presentationLocation} from './puesto-agente.mjs?v=m1705';
+import {isPuesto2,mountPuestoAgente,presentationLocation} from './puesto-agente.mjs?v=m1803';
 import {createAgentInteraction,parseDirectUserCommand,nativeVolumeWrite,workspacePresentationVisible,renderInteractionCards} from './agent-interaction.mjs?v=m1705';
 import {officeFastSessions} from './office-preparation.mjs?v=m1705';
 import {AUTONES_MULTIPLES} from './office-config.mjs?v=m1705';
@@ -12,7 +12,7 @@ import {createWorkspace} from './agent-workspace-core.mjs?v=m1705';
 import {DurableGoals,watchGoals,goalRoadmap,goalDisplay} from './goals.mjs?v=m1705';
 import {createVoiceActionExecutor,coalesceGoalReads} from './voice-actions.mjs?v=m1705';
 import {groupTranscriptFragments} from './live-transcript.mjs?v=m1705';
-import {createModelSelector,formatResponseBadge} from './model-selector.mjs?v=m1802';
+import {createModelSelector,formatResponseBadge} from './model-selector.mjs?v=m1803';
 
 // The presentation supplies its portrait renderer; voice and business protocols stay shared.
 export function mountLiveVoice({mountAvatarCard, mountManus, transport: injectedTransport = null, bindOpenButton = true, registerGlobal = true, onDialogClose = null} = {}) {
@@ -163,7 +163,7 @@ if (open) {
   voiceWorkspaceApi.getVoiceModelSelection=()=>modelSelector.getVoiceSelection();
   voiceWorkspaceApi.startScreenShare=opts=>voice.startScreenShare(opts);
   voiceWorkspaceApi.stopScreenShare=reason=>voice.stopScreenShare(reason);
-  let chatTimer=null,lastChatVoicePhase='idle',stationSubmission=null;const typedTurns=[];
+  let chatTimer=null,lastChatVoicePhase='idle',stationSubmission=null,lastIdleChatPollAt=Date.now();const typedTurns=[];
   function renderChat(state){
     if(!selection||state.selection&&state.selection.case_id!==selection.case_id)return;
     const host=node('station-messages'),messages=state.model?.messages||[];
@@ -216,6 +216,7 @@ if (open) {
       if(sent&&stationMessageContext(own,id)){
         if(inVoice)typedTurns.push({caseId:id,text});
         else if(typeof modelSelector!=='undefined'){modelSelector.consumeTurnOverride();void modelSelector.refresh(id);}
+        lastIdleChatPollAt=Date.now();
         if(node('station-message').value===sentText)node('station-message').value='';renderChat(chat);
       }
       return !!sent;
@@ -223,7 +224,7 @@ if (open) {
     return submission.promise;
   }
   node('station-message-form').addEventListener('submit',sendStationMessage);
-  node('station-refresh').addEventListener('click',()=>{void voice.refresh();void(chat.selection?chat.refresh():chat.open(AUTONES_MULTIPLES?selection?.case_id:null));if(selection?.can_enqueue)void modelSelector.refresh(selection.case_id);});
+  node('station-refresh').addEventListener('click',()=>{lastIdleChatPollAt=Date.now();void voice.refresh();void(chat.selection?chat.refresh():chat.open(AUTONES_MULTIPLES?selection?.case_id:null));if(selection?.can_enqueue)void modelSelector.refresh(selection.case_id);});
   node('station-write').addEventListener('click',async()=>{
     if(!selection||accessPaused)return;const own=generation;suppressEncounter();node('station-write').disabled=true;
     const result=await voice.stop();if(own!==generation||!selection)return;
@@ -231,7 +232,14 @@ if (open) {
     if(!chat.selection)await chat.open(AUTONES_MULTIPLES?selection.case_id:null);
     if(own===generation)node('station-message').focus();
   });
-  chatTimer=setInterval(()=>{if(dialog.open&&!document.hidden&&dialog.querySelector('.station-chat').open&&chat.selection&&!chat.busy&&!active(voice.snapshot())&&!(node('station-message').value.trim()&&chat.canSend))void chat.refresh();},12000);
+  chatTimer=setInterval(()=>{
+    if(!dialog.open||document.hidden||!dialog.querySelector('.station-chat').open||!chat.selection||chat.busy||active(voice.snapshot())||(node('station-message').value.trim()&&chat.canSend))return;
+    const needsFastPoll=Boolean(chat.pending||chat.accepted||chat.model?.processing||chat.status==='reconnecting'||(chat.fastTurns||[]).some(t=>!t.saved));
+    const nowMs=Date.now();
+    if(!needsFastPoll&&nowMs-lastIdleChatPollAt<60000)return;
+    lastIdleChatPollAt=nowMs;
+    void chat.refresh();
+  },12000);
   function receiveStationTranscript(fragment){
       if(selection?.case_id===voiceCaseId){renderTranscript(fragment);
         if(interactionContext()?.ppp_enabled===true&&fragment.role==='user'){

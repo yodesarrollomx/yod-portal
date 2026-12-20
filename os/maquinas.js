@@ -105,7 +105,9 @@
     var anchor = document.getElementById('maquinas');
     if (!anchor || !anchor.parentNode || document.getElementById('motores-presupuesto')) return;
     var sec = document.createElement('section');
-    sec.className = 'section motores-section admin-only' + (anchor.classList.contains('hidden') ? ' hidden' : '');
+    var inicialmenteOculto = anchor.classList.contains('hidden') || anchor.hidden === true;
+    sec.className = 'section motores-section admin-only' + (inicialmenteOculto ? ' hidden' : '');
+    sec.hidden = inicialmenteOculto;
     sec.id = 'motores-presupuesto';
     sec.setAttribute('aria-labelledby', 'motores-title');
 
@@ -152,6 +154,7 @@
       var hash = (typeof location !== 'undefined' && location.hash) ? location.hash : '';
       var enOtraVista = /^#\/(embudo|despacho)(\/|$)/.test(hash);
       var oculto = enOtraVista || anchor.classList.contains('hidden') || anchor.hidden === true;
+      sec.hidden = oculto;
       sec.classList.toggle('hidden', oculto);
       if (oculto) {
         if (controller) { controller.dispose(); controller = null; }

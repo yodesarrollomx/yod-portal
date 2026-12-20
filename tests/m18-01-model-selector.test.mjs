@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {statSync} from 'node:fs';
+import {statSync, readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {dirname, join} from 'node:path';
 
@@ -497,4 +497,17 @@ test('5. Resiliencia carga de modelos: getTransport dinámico, priorización de 
   assert.equal(resB.ok, true);
   assert.ok(mints.filter(x => x === 'caso-a').length >= 2, 'Debe reintentar transport_busy una vez');
   assert.ok(mints.includes('caso-b'), 'Debe emitir token separado para caso-b');
+});
+
+test('6. Puesto 2 (Torre Ruiseñor) conserva visible el selector de modelos, #/embudo mantiene oculto #motores-presupuesto y el polling ocioso no bloquea Enviar', () => {
+  const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
+  const maquinasSrc = readFileSync(join(repoRoot, 'os/maquinas.js'), 'utf8');
+  assert.match(maquinasSrc, /sec\.hidden\s*=\s*oculto/, 'maquinas.js debe aplicar el atributo hidden para resistir el barrido .admin-only de app.js en #/embudo');
+
+  const puestoSrc = readFileSync(join(repoRoot, 'despacho3d/puesto-agente.mjs'), 'utf8');
+  assert.match(puestoSrc, /querySelector\('\.m18-chat-selector-host'\)/, 'puesto-agente.mjs debe mover .m18-chat-selector-host a .puesto-chat-content');
+
+  const liveCoreSrc = readFileSync(join(repoRoot, 'despacho3d/live-voice-core.mjs'), 'utf8');
+  assert.match(liveCoreSrc, /needsFastPoll/, 'chatTimer debe reservar el polling de 12s para trabajo pendiente o en proceso');
+  assert.match(liveCoreSrc, /lastIdleChatPollAt\s*<\s*60000/, 'chatTimer ocioso debe esperar 60s para no bloquear #station-send');
 });
