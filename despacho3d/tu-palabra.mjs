@@ -123,6 +123,7 @@ export function mountTuPalabra({
   canWrite = () => true,
   onOpenPpp = null,
   onOpenCouncil = null,
+  onDecisionSynced = null,
   onCountChange = () => {},
   scope: initialScope = 'case',
   doc = typeof document !== 'undefined' ? document : null,
@@ -387,6 +388,7 @@ export function mountTuPalabra({
         method: 'POST',
         body: {
           request_id: uuid(),
+          ...(item.case_id ? {case_id: item.case_id} : {}),
           item_id: item.item_id,
           decision,
           ...(note ? {note} : {})
@@ -396,6 +398,7 @@ export function mountTuPalabra({
       if (out?.ok !== true) throw Object.assign(new Error(out?.error || 'unavailable'), {code: out?.error || 'unavailable'});
       notice = 'Decisión guardada con recibo durable.';
       busy = false;
+      try { if (typeof onDecisionSynced === 'function') onDecisionSynced(item, decision, out); } catch {}
       await load();
       return true;
     } catch (err) {

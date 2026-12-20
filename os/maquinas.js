@@ -173,7 +173,31 @@
     }
     window.YodMotoresPresupuesto = { abrir: abrir };
   }
+  function asegurarPermisosIframeDespacho() {
+    if (typeof document === 'undefined') return;
+    var allowPolicy = 'fullscreen; microphone; autoplay; display-capture; publickey-credentials-get';
+    function aplicar(rootNode) {
+      var frame = (rootNode && rootNode.id === 'despachoFrame') ? rootNode : document.getElementById('despachoFrame');
+      if (!frame || typeof frame.getAttribute !== 'function') return;
+      var cur = String(frame.getAttribute('allow') || '');
+      if (cur.indexOf('display-capture') === -1 || cur.indexOf('publickey-credentials-get') === -1) {
+        frame.setAttribute('allow', allowPolicy);
+      }
+    }
+    aplicar();
+    var canvas = document.getElementById('despachoCanvas');
+    if (canvas && typeof MutationObserver === 'function') {
+      new MutationObserver(function (mutations) {
+        for (var i = 0; i < mutations.length; i++) {
+          var added = mutations[i].addedNodes || [];
+          for (var j = 0; j < added.length; j++) {
+            if (added[j] && added[j].id === 'despachoFrame') aplicar(added[j]);
+          }
+        }
+      }).observe(canvas, { childList: true });
+    }
+  }
   window.YodMaquinas = { carga: carga, lista: MAQUINAS };
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { carga(false); montarPuertaMotores(); });
-  else { carga(false); montarPuertaMotores(); }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { carga(false); montarPuertaMotores(); asegurarPermisosIframeDespacho(); });
+  else { carga(false); montarPuertaMotores(); asegurarPermisosIframeDespacho(); }
 })();
