@@ -88,7 +88,7 @@ export function mountCouncil({container,request,getCase,canWrite=()=>false,onSta
   const form=el('form'),label=el('label','Tus observaciones'),input=el('textarea');input.maxLength=4000;input.required=true;input.value=draft;input.setAttribute('aria-label','Tus observaciones al consejo');input.oninput=()=>{draft=input.value;};label.append(input);
   const send=el('button',pending?.action==='feedback'?'Comprobar el mismo envío':'Devolver al consejo');send.type='submit';send.disabled=busy||mustRefresh||!canWrite()||canResume||!!pending&&pending.action!=='feedback';input.disabled=!!pending||busy||mustRefresh||canResume;
   form.append(label,send);form.onsubmit=e=>{e.preventDefault();void mutate('feedback',draft);};container.append(form);
-  const accept=button('Aceptar esta entrega',()=>void mutate('accept',''));accept.disabled=busy||mustRefresh||!!pending||!canWrite()||s.state!=='ready';container.append(accept);
+  const accept=button(pending?.action==='accept'?'Comprobar la misma aceptación':'Aceptar esta entrega',()=>void mutate('accept',''));accept.disabled=busy||mustRefresh||Boolean(pending&&pending.action!=='accept')||!canWrite()||(pending?.action!=='accept'&&s.state!=='ready');container.append(accept);
   container.append(el('p','Aceptar esta entrega conserva el expediente y no cambia su etapa comercial.','council-note'));
  }
  async function read(){

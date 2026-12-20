@@ -2,7 +2,7 @@ import {validateAutonStatus} from './auton-status.mjs?v=m1705';
 import {validateObservation,observationCaptureKey,validatedCapture} from './work-observer.mjs?v=m1705';
 // One serial round refreshes the whole authorized roster; the pause is between rounds.
 // This observes persisted work. It never starts execution or changes selected project.
-export function createRoomWork({request,now=Date.now,schedule=setTimeout,cancel=clearTimeout,isVisible=()=>true,intervalMs=5000,maxImageBytes=1800200,observeAutonStatus=false}){
+export function createRoomWork({request,now=Date.now,schedule=setTimeout,cancel=clearTimeout,isVisible=()=>true,intervalMs=5000,maxImageBytes=1800200,observeAutonStatus=false,concurrency=1}){
  const profiles=new Map(),states=new Map(),listeners=new Set(),attempts=new Map();let timer=null,flight=false,disposed=false,epoch=0;
  const snapshot=()=>[...states.values()].map(s=>structuredClone(s));
  function emit(){for(const fn of listeners)fn(snapshot());}
@@ -77,12 +77,17 @@ export function createRoomWork({request,now=Date.now,schedule=setTimeout,cancel=
  async function refresh(){
   if(disposed||flight)return;if(!isVisible()){later();return;}
   if(!profiles.size)return;cancel(timer);timer=null;flight=true;const own=epoch,visited=new Set();
-  try{
+  const limit=Math.max(1,Math.min(8,Number.isInteger(concurrency)?concurrency:1));
+  const worker=async()=>{
    // Reconciliation may add members during a request. Include them in this same round.
    while(!disposed&&own===epoch&&isVisible()){
     const next=[...profiles.entries()].find(([id])=>!visited.has(id));if(!next)break;
     const [id,p]=next;visited.add(id);await observe(id,p.lease,own);
    }
+  };
+  try{
+   if(limit===1)await worker();
+   else await Promise.all(Array.from({length:limit},()=>worker()));
   }finally{flight=false;later();}
  }
  return{reconcile,refresh,snapshot,has:id=>profiles.has(id),subscribe(fn){listeners.add(fn);fn(snapshot());return()=>listeners.delete(fn);},

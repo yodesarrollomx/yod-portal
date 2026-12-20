@@ -7,12 +7,15 @@ import { createRoomWork } from '../room-work.mjs?v=m1705';
 import { OFICINA_ESTADOS_REALES } from '../office-config.mjs?v=m1705';
 
 const UNAVAILABLE_BACKOFF_MS = 60000;
+const POLL_TIMEOUT_MS = 12000;
 
 export function mountRoomWorkRuntime({
   win = window,
   doc = document,
   transport,
   intervalMs = 15000,
+  requestTimeoutMs = POLL_TIMEOUT_MS,
+  concurrency = 3,
   now = Date.now,
   fetchImpl = typeof fetch === 'function' ? fetch.bind(globalThis) : null,
   observeAutonStatus = OFICINA_ESTADOS_REALES
@@ -58,31 +61,52 @@ export function mountRoomWorkRuntime({
     }
 
     if (typeof fetchImpl !== 'function') throw Error('unavailable');
-    const response = await fetchImpl(c.endpoint + path, {
-      method: 'POST',
-      headers: {
-        Authorization: 'Bearer ' + c.token,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify(data),
-      credentials: 'omit',
-      cache: 'no-store',
-      redirect: 'error',
-      signal: AbortSignal.timeout(path === '/fast/auton-status' ? 45000 : 12000)
-    });
+    let response;
+    try {
+      response = await fetchImpl(c.endpoint + path, {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + c.token,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(data),
+        credentials: 'omit',
+        cache: 'no-store',
+        redirect: 'error',
+        signal: AbortSignal.timeout(requestTimeoutMs)
+      });
+    } catch {
+      if (!disposed && room.has(caseId)) {
+        unavailableUntil.set(caseId, now() + UNAVAILABLE_BACKOFF_MS);
+      }
+      throw Error('unavailable');
+    }
     if (disposed || !room.has(caseId) || response.status === 401 || response.status === 403) {
       credentials.delete(caseId);
       officeFastSessions.forget(caseId, 'human_ui');
       throw Error('unauthorized');
     }
-    if (!response.ok) throw Error('unavailable');
-    return response.json();
+    if (!response.ok) {
+      if (response.status >= 500 || response.status === 408 || response.status === 429) {
+        unavailableUntil.set(caseId, now() + UNAVAILABLE_BACKOFF_MS);
+      }
+      throw Error('unavailable');
+    }
+    try {
+      return await response.json();
+    } catch {
+      if (!disposed && room.has(caseId)) {
+        unavailableUntil.set(caseId, now() + UNAVAILABLE_BACKOFF_MS);
+      }
+      throw Error('unavailable');
+    }
   }
 
   const room = createRoomWork({
     request,
     now,
     observeAutonStatus,
+    concurrency,
     isVisible: () => !doc.hidden,
     intervalMs
   });

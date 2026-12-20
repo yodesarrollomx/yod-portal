@@ -284,18 +284,19 @@ export function mountOfficeShell({
     },
     openForCase(caseId, target) {
       activePendingTicket = null;
-      if (circuloRuntime) return circuloRuntime.openForCase?.(caseId, target) || Promise.resolve(false);
+      const opts = arguments[2];
+      if (circuloRuntime) return circuloRuntime.openForCase?.(caseId, target, opts) || Promise.resolve(false);
       return (async () => {
         const token = ++circuloGen;
         circuloOpenWanted = true;
         try {
           const rt = await ensureCirculo();
           if (disposed || token !== circuloGen || !circuloOpenWanted || !rt) return false;
-          return await rt.openForCase?.(caseId, target) || false;
+          return await rt.openForCase?.(caseId, target, opts) || false;
         } catch (err) {
           if (!disposed && token === circuloGen) {
             circuloOpenWanted = false;
-            panelLoader.showFloatingPanelError('circulo', err, () => circuloFacade.openForCase(caseId, target));
+            panelLoader.showFloatingPanelError('circulo', err, () => circuloFacade.openForCase(caseId, target, opts));
           }
           return false;
         }
@@ -475,7 +476,7 @@ export function mountOfficeShell({
         : notices[st.phase];
       if (caseName) caseName.textContent = sel?.name || 'Tu expediente autorizado se prepara al entrar.';
       const operable = !!resident?.getSelection?.();
-      if (talk) talk.disabled = !(operable && sel?.can_enqueue) || active;
+      if (talk) talk.disabled = !(operable && sel?.can_enqueue && sel?.agent_ready !== false && sel?.record_only !== true) || active;
       if (write) write.disabled = !operable;
       if (visitBtn) visitBtn.disabled = !sel?.avatar || !win.despacho;
       if (libraryBtn) libraryBtn.disabled = !(operable && sel?.can_enqueue && sel?.agent_ready);
@@ -507,7 +508,10 @@ export function mountOfficeShell({
             state.resetForSessionChange();
           } else if (st.phase === 'current') {
             void officePreparation.update(st.cases);
-            if (Array.isArray(st.cases) && st.cases.length) void ensureRoomWork();
+            if (Array.isArray(st.cases) && st.cases.length) {
+              void ensureRoomWork();
+              if (!tuPalabraRuntime) setShellTimer(() => maybeBootTuPalabra(resident.getSelection?.() || state.getSelection?.()), 300);
+            }
           }
           for (const fn of authorizedListeners) fn(st.cases.map(c => c.avatar).filter(Boolean));
         }
@@ -515,6 +519,7 @@ export function mountOfficeShell({
       residentApi.subscribeCatalog = fn => { catalogListeners.add(fn); fn(authorized.snapshot()); return () => catalogListeners.delete(fn); };
       residentApi.subscribeAuthorizedProfiles = fn => { authorizedListeners.add(fn); fn(residentApi.getAuthorizedProfiles()); return () => authorizedListeners.delete(fn); };
       residentApi.getAuthorizedProfiles = () => authorized.snapshot().cases.map(c => c.avatar).filter(Boolean);
+      residentApi.getAuthorizedCases = () => authorized.snapshot().cases;
       residentApi.selectCase = async (id, { isCurrent = () => true } = {}) => {
         if (!['idle', 'error'].includes(voicePhase)) return false;
         if (isCurrent() && authorized.snapshot().cases.some(c => c.case_id === id) && win.parent !== win) {
@@ -559,7 +564,10 @@ export function mountOfficeShell({
       paintResident(resident.snapshot());
       win.despacho?.setAgentActivity?.(voicePhase === 'listening' ? 'talk' : 'sit');
     });
-    sceneController.on(win, 'yod-agents-visibility', () => { residentHost.hidden = true; });
+    sceneController.on(win, 'yod-agents-visibility', e => {
+      residentHost.hidden = true;
+      tuPalabraRuntime?.setLauncherHidden?.(Boolean(e?.detail));
+    });
     sceneController.on(win, 'yod-agents-ready', () => paintResident(resident.snapshot()));
     sceneController.on(win, 'yod-office-ready', () => paintResident(resident.snapshot()));
     const refreshOnWake = () => {
@@ -628,16 +636,56 @@ export function mountOfficeShell({
   let tuPalabraLoading = null;
   let tuPalabraGen = 0;
   let tuPalabraAutoCheckedCase = null;
+  function isOperableMotorCase(c) {
+    return Boolean(c?.case_id && c.record_only !== true && c.can_enqueue === true && c.agent_ready !== false);
+  }
+  function listTuPalabraCases() {
+    if (typeof authorized !== 'undefined' && typeof authorized?.snapshot === 'function') {
+      const snap = authorized.snapshot();
+      if (Array.isArray(snap?.cases)) return snap.cases;
+    }
+    const fromApi = residentApi?.getAuthorizedCases?.();
+    if (Array.isArray(fromApi)) return fromApi;
+    const fromState = state.getAuthorizedCases?.();
+    return Array.isArray(fromState) ? fromState : [];
+  }
+  function pickTuPalabraHostCase(preferredCaseId = null) {
+    const cases = listTuPalabraCases();
+    const sel = residentApi?.getSelection?.() || state.getSelection?.();
+    if (preferredCaseId) {
+      if (sel?.case_id === preferredCaseId && isOperableMotorCase(sel)) return sel;
+      const preferred = cases.find(c => c?.case_id === preferredCaseId && isOperableMotorCase(c));
+      if (preferred) return preferred;
+    }
+    if (isOperableMotorCase(sel)) return sel;
+    return cases.find(isOperableMotorCase) || null;
+  }
+  function getTuPalabraCaseLabel(caseId) {
+    if (!caseId) return '';
+    const sel = residentApi?.getSelection?.() || state.getSelection?.();
+    if (sel?.case_id === caseId && sel.name) return sel.name;
+    const match = listTuPalabraCases().find(c => c?.case_id === caseId);
+    return match?.name || match?.avatar?.name || '';
+  }
   function maybeBootTuPalabra(sel) {
-    if (disposed || doc.hidden || !sel?.case_id || sel.can_enqueue !== true) return;
-    if (tuPalabraAutoCheckedCase === sel.case_id && (tuPalabraRuntime || tuPalabraLoading)) return;
-    tuPalabraAutoCheckedCase = sel.case_id;
+    if (disposed || doc.hidden) return;
+    const hostCase = isOperableMotorCase(sel) ? sel : pickTuPalabraHostCase(sel?.case_id);
+    if (!hostCase?.case_id) return;
+    if (sel?.case_id) {
+      if (tuPalabraAutoCheckedCase === sel.case_id && (tuPalabraRuntime || tuPalabraLoading)) return;
+      tuPalabraAutoCheckedCase = sel.case_id;
+    } else {
+      if (tuPalabraAutoCheckedCase === hostCase.case_id && (tuPalabraRuntime || tuPalabraLoading)) return;
+      tuPalabraAutoCheckedCase = hostCase.case_id;
+    }
     void ensureTuPalabra().then(rt => { if (!disposed && rt) void rt.refresh(); }).catch(() => {});
   }
   if (residentApi?.subscribe) {
     const offTp = residentApi.subscribe(st => {
       const sel = st?.selection || residentApi.getSelection?.();
-      if (sel?.case_id && sel.can_enqueue === true && !tuPalabraRuntime && tuPalabraAutoCheckedCase !== sel.case_id) {
+      const hostCase = isOperableMotorCase(sel) ? sel : pickTuPalabraHostCase(sel?.case_id);
+      const checkKey = sel?.case_id || hostCase?.case_id;
+      if (hostCase?.case_id && !tuPalabraRuntime && tuPalabraAutoCheckedCase !== checkKey) {
         setShellTimer(() => maybeBootTuPalabra(residentApi.getSelection?.() || sel), 300);
       }
     });
@@ -651,23 +699,38 @@ export function mountOfficeShell({
     tuPalabraLoading = (async () => {
       const mod = await panelLoader.load('tu-palabra');
       if (disposed || typeof mod?.mountTuPalabraLauncher !== 'function') return null;
-      const rt = mod.mountTuPalabraLauncher({
+      let rt = null;
+      const openItemSurface = async (item, tab) => {
+        rt?.close?.();
+        const cid = item?.case_id || residentApi?.getSelection?.()?.case_id || state.getSelection?.()?.case_id;
+        if (!cid || disposed) return;
+        const currentId = residentApi?.getSelection?.()?.case_id || state.getSelection?.()?.case_id;
+        if (currentId !== cid && typeof residentApi?.openForCase === 'function') {
+          const switched = await residentApi.openForCase(cid);
+          if (!switched || disposed) return;
+          if (tab !== 'ppp') {
+            void win.YodVoiceWorkspace?.openForCase?.(cid, tab);
+          }
+          return;
+        }
+        void win.YodVoiceWorkspace?.openForCase?.(cid, tab);
+      };
+      rt = mod.mountTuPalabraLauncher({
         doc,
         getCase: () => residentApi?.getSelection?.()?.case_id || state.getSelection?.()?.case_id || null,
-        canWrite: () => Boolean(residentApi?.getSelection?.()?.can_enqueue),
-        onOpenPpp: item => {
-          const cid = item?.case_id || residentApi?.getSelection?.()?.case_id;
-          if (cid) void win.YodVoiceWorkspace?.openForCase?.(cid, 'ppp');
-        },
-        onOpenCouncil: item => {
-          const cid = item?.case_id || residentApi?.getSelection?.()?.case_id;
-          if (cid) void win.YodVoiceWorkspace?.openForCase?.(cid, 'meeting');
-        },
+        canWrite: () => Boolean(pickTuPalabraHostCase()),
+        getCaseLabel: getTuPalabraCaseLabel,
+        onOpenPpp: item => { void openItemSurface(item, 'ppp'); },
+        onOpenCouncil: item => { void openItemSurface(item, 'meeting'); },
         request: async (path, opts = {}) => {
-          const sel = residentApi?.getSelection?.() || state.getSelection?.();
-          if (!sel?.case_id || sel.can_enqueue !== true) throw Object.assign(new Error('unavailable'), {code: 'unavailable'});
+          const requestedCaseId = opts?.caseId || opts?.body?.case_id || null;
+          const isMilestone = path === '/council/run-milestone';
+          const hostCase = isMilestone && requestedCaseId ? {case_id: requestedCaseId} : pickTuPalabraHostCase(requestedCaseId);
+          const targetCaseId = hostCase?.case_id || null;
+          if (!targetCaseId) throw Object.assign(new Error('unavailable'), {code: 'unavailable'});
+          const timeoutMs = isMilestone ? 120000 : 30000;
           const doReq = async (retried = false) => {
-            const raw = await officeFastSessions.ensure(sel.case_id, p => transport.mintFastSession(p), {priority: false, channel: 'human_ui'});
+            const raw = await officeFastSessions.ensure(targetCaseId, p => transport.mintFastSession(p), {priority: false, channel: 'human_ui'});
             if (!raw?.ok || !raw.token || !raw.endpoint) throw Object.assign(new Error('unauthorized'), {status: 401, code: 'unauthorized'});
             const method = opts?.method === 'POST' ? 'POST' : 'GET';
             const resp = await fetch(raw.endpoint + path, {
@@ -675,6 +738,7 @@ export function mountOfficeShell({
               cache: 'no-store',
               credentials: 'omit',
               redirect: 'error',
+              signal: AbortSignal.timeout(timeoutMs),
               headers: {
                 Authorization: 'Bearer ' + raw.token,
                 ...(method === 'POST' ? {'Content-Type': 'application/json'} : {})
@@ -682,7 +746,7 @@ export function mountOfficeShell({
               ...(method === 'POST' ? {body: JSON.stringify(opts?.body ?? {})} : {})
             });
             if (resp.status === 401 && !retried) {
-              officeFastSessions.forget(sel.case_id, 'human_ui');
+              officeFastSessions.forget(targetCaseId, 'human_ui');
               return doReq(true);
             }
             let body = null;

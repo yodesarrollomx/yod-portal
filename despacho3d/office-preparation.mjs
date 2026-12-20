@@ -185,10 +185,16 @@ export function createFastSessionPool({now=Date.now,margin=120000,maxCases=DEFAU
   for(const [caseId,hasFlight] of byCase){if(pinCount(caseId)>0||hasFlight)active++;else inactive++;}
   return {size:byCase.size,entries:entries.size,active,inactive,pins:totalPins,maxCases:capacity,evictions};
  }
- function retain(ids){
+ function retain(ids,channel){
   const allowed=new Set(ids);
-  for(const [key,entry] of [...entries.entries()])if(!allowed.has(entry.caseId))dropKey(key);
-  for(const id of [...pins.keys()])if(!allowed.has(id))pins.delete(id);
+  const chan=normalizeChannel(channel);
+  for(const [key,entry] of [...entries.entries()]){
+   if(chan!==undefined&&entry.channel!==chan)continue;
+   if(!allowed.has(entry.caseId))dropKey(key);
+  }
+  if(chan===undefined){
+   for(const id of [...pins.keys()])if(!allowed.has(id))pins.delete(id);
+  }
  }
  return {ensure,acquire,pin,markActive,release,has,stats,forget,retain};
 }
@@ -201,7 +207,11 @@ export function createOfficePreparation({sessions=officeFastSessions,mint,fetchI
  function clear(){generation++;items=[];checked.clear();attempted.clear();sessions.forget();}
  function update(next){
   if(closed)return Promise.resolve(false);
-  items=next.filter(c=>c.can_enqueue);sessions.retain(items.map(c=>c.case_id));
+  const allAuthorized=(next||[]).filter(c=>c&&typeof c.case_id==='string');
+  items=allAuthorized.filter(c=>c.can_enqueue);
+  // Keep human_ui sessions for all authorized cases (including read-only) while retaining voice only for enqueueable cases.
+  sessions.retain(allAuthorized.map(c=>c.case_id));
+  sessions.retain(items.map(c=>c.case_id),'voice');
   for(const id of checked.keys())if(!items.some(c=>c.case_id===id))checked.delete(id);
   if(flight||!visible())return flight||Promise.resolve(false);
   const own=generation,selectedAtStart=getSelectedCase();

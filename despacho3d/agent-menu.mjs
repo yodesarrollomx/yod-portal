@@ -54,17 +54,30 @@ export function createAgentMenuController({win=window,doc=document,bindOpenButto
  }
  function pending(caseId,ticket){return dialog.open&&pendingCase===caseId&&pendingEpoch===ticket;}
 
- async function openForCase(caseId,target='ppp'){
+ function voiceBlockedReason(sel){
+  if(!sel||sel.record_only===true)return 'Expediente de consulta sin motor de voz';
+  const adm=sel.avatar?.auton_status?.admission||sel.auton_status?.admission||null;
+  if(adm==='baja'||sel.avatar?.auton_status?.library_only===true)return 'Autón en baja · solo biblioteca';
+  if(adm==='standby')return 'Autón en stand-by · voz no activa';
+  if(!sel.can_enqueue||sel.agent_ready===false)return 'Voz no habilitada en este puesto';
+  return '';
+ }
+
+ async function openForCase(caseId,target='ppp',{explicitVoice=false}={}){
   const fresh=win.YodResidentAgents?.getSelection?.();
   if(!fresh||fresh.case_id!==caseId)return false;
-  if(target==='conversaciones'&&!fresh.can_enqueue)return false;
+  if(target==='conversaciones'&&voiceBlockedReason(fresh))return false;
   if(typeof win.YodVoiceWorkspace?.openForCase!=='function'){
    if(dialog.open){let notice=dialog.querySelector('.radial-status');if(!notice){notice=el('p','','radial-status');notice.setAttribute('role','status');dialog.append(notice);}notice.textContent='El puesto se está cargando. Vuelve a elegir la opción en un momento.';}
    return false;
   }
   const tabs={ppp:'ppp',pendientes:'tasks',documentos:'sources',conversaciones:'ppp',chat:'ppp',notas:'knowledge',moac:'moac',historial:'knowledge'};
   if(dialog.open)close('transition');
-  const ok=await win.YodVoiceWorkspace?.openForCase(caseId,tabs[target]||target,{startVoice:target==='conversaciones'&&!isPuesto2(fresh,presentationLocation(win)),compactOnly:target==='conversaciones'&&!isPuesto2(fresh,presentationLocation(win))});
+  const puesto2=isPuesto2(fresh,presentationLocation(win));
+  const opts=target==='conversaciones'
+   ?(puesto2?{startVoice:true,compactOnly:false,encounter:false,explicitVoice:true}:{startVoice:true,compactOnly:true,...(explicitVoice?{explicitVoice:true}:{})})
+   :{startVoice:false,compactOnly:false};
+  const ok=await win.YodVoiceWorkspace?.openForCase(caseId,tabs[target]||target,opts);
   if(ok&&target==='chat'&&win.YodResidentAgents?.getSelection?.()?.case_id===caseId){
    const chat=doc.querySelector('.realtime-dialog .station-chat');if(chat){chat.open=true;chat.querySelector('textarea')?.focus();}
   }
@@ -92,9 +105,10 @@ export function createAgentMenuController({win=window,doc=document,bindOpenButto
    sector=id;const label=MENU_SECTORS.find(([k])=>k===id)[1];subtitle.textContent=label;
    buttons.forEach((b,i)=>{const on=MENU_SECTORS[i][0]===id;b.setAttribute('aria-pressed',String(on));paths[i].classList.toggle('selected',on);});
    choices.replaceChildren(...RADIAL_OPTIONS[id].map(([target,label,detail])=>{
-    const b=button('',()=>void openForCase(caseId,target));b.dataset.action=target;
+    const b=button('',()=>void openForCase(caseId,target,{explicitVoice:target==='conversaciones'}));b.dataset.action=target;
     b.append(el('b',label),el('small',detail));
-    if(target==='conversaciones'&&!selection.can_enqueue){b.disabled=true;b.querySelector('small').textContent='Acceso de consulta';}
+    const blocked=target==='conversaciones'?voiceBlockedReason(selection):'';
+    if(blocked){b.disabled=true;b.title=blocked;b.setAttribute('aria-label',label+': '+blocked);b.querySelector('small').textContent=blocked;}
     return b;
    }));
    if(restoreFocus)buttons[MENU_SECTORS.findIndex(([key])=>key===id)].focus({preventScroll:true});

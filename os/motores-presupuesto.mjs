@@ -109,6 +109,7 @@ export function mountMotoresPresupuesto({
   let disposed = false;
   let retryTimer = null;
   let retryAttempt = 0;
+  let loadEpoch = 0;
   const RETRY_DELAYS_MS = [900, 1800, 3000];
   const resolveTransport = () => (typeof getTransport === 'function' ? getTransport() : null) || transport;
   const clearRetry = () => {
@@ -120,6 +121,9 @@ export function mountMotoresPresupuesto({
   const state = {
     cases: [],
     selectedCaseId: null,
+    loadedCaseId: null,
+    pendingCaseId: null,
+    loadError: false,
     data: null,
     caseBilling: new Map(),
     status: 'Listo para consultar.',
@@ -129,6 +133,13 @@ export function mountMotoresPresupuesto({
     passkeyStatus: '',
     passkeyJson: ''
   };
+  const isDataSynced = () => Boolean(
+    state.data
+    && state.selectedCaseId
+    && state.loadedCaseId === state.selectedCaseId
+    && !state.loadError
+    && (!state.pendingCaseId || state.pendingCaseId === state.loadedCaseId)
+  );
 
   const clientCache = new Map();
   function clientForCase(caseId) {
@@ -162,7 +173,11 @@ export function mountMotoresPresupuesto({
   retryBtn.hidden = true;
   retryBtn.addEventListener('click', () => {
     retryAttempt = 0;
-    void refresh();
+    if (state.pendingCaseId) {
+      void loadCase(state.pendingCaseId);
+    } else {
+      void refresh();
+    }
   });
   statusRow.append(statusLine, retryBtn);
 
@@ -217,6 +232,7 @@ export function mountMotoresPresupuesto({
 
     const catalog = Array.isArray(data.catalog) ? data.catalog : [];
     const canModify = data.can_modify_policy === true;
+    const canSave = canModify && !state.saving && isDataSynced();
 
     // 1. Provider health strip
     providersBox.replaceChildren();
@@ -249,7 +265,7 @@ export function mountMotoresPresupuesto({
       btn.className = 'motores-btn' + (currentGlobalPreset === preset.id ? ' is-active' : '');
       btn.dataset.preset = preset.id;
       btn.textContent = preset.label;
-      btn.disabled = !canModify || state.saving;
+      btn.disabled = !canSave;
       btn.addEventListener('click', () => void savePatch({scope: 'global', preset: preset.id}));
       prRow.append(btn);
     }
@@ -272,7 +288,7 @@ export function mountMotoresPresupuesto({
       lbl.textContent = lane.label;
       const sel = doc.createElement('select');
       sel.dataset.lane = lane.id;
-      sel.disabled = !canModify || state.saving;
+      sel.disabled = !canSave;
       populateSelect(sel, catalog, lane.id, data.policy?.effective?.[lane.id]?.primary || '');
       laneSelects.set(lane.id, sel);
       wrap.append(lbl, sel);
@@ -285,7 +301,7 @@ export function mountMotoresPresupuesto({
         delLbl.textContent = 'Voz Live · Modelo delegado';
         voiceDelegatedSelect = doc.createElement('select');
         voiceDelegatedSelect.dataset.lane = 'voice_live_delegated';
-        voiceDelegatedSelect.disabled = !canModify || state.saving;
+        voiceDelegatedSelect.disabled = !canSave;
         populateSelect(voiceDelegatedSelect, catalog, 'fast_chat', data.policy?.effective?.voice_live?.delegated || '');
         delWrap.append(delLbl, voiceDelegatedSelect);
         lnGrid.append(delWrap);
@@ -299,7 +315,7 @@ export function mountMotoresPresupuesto({
       lbl.textContent = role.label;
       const sel = doc.createElement('select');
       sel.dataset.councilRole = role.id;
-      sel.disabled = !canModify || state.saving;
+      sel.disabled = !canSave;
       populateSelect(sel, catalog, 'council', data.policy?.effective?.council?.roles?.[role.id] || '');
       roleSelects.set(role.id, sel);
       wrap.append(lbl, sel);
@@ -310,7 +326,7 @@ export function mountMotoresPresupuesto({
     saveLanesBtn.type = 'button';
     saveLanesBtn.className = 'motores-btn motores-btn-primary';
     saveLanesBtn.textContent = 'Guardar asignación por carriles';
-    saveLanesBtn.disabled = !canModify || state.saving;
+    saveLanesBtn.disabled = !canSave;
     saveLanesBtn.addEventListener('click', () => {
       const lanes = {};
       for (const [laneId, sel] of laneSelects.entries()) {
@@ -347,15 +363,19 @@ export function mountMotoresPresupuesto({
       if (!ready) opt.disabled = true;
       caseSel.append(opt);
     }
-    caseSel.value = state.selectedCaseId || '';
+    caseSel.value = state.pendingCaseId || state.selectedCaseId || '';
     caseSel.addEventListener('change', () => {
-      state.selectedCaseId = caseSel.value;
-      void loadCase(state.selectedCaseId);
+      const nextCaseId = caseSel.value;
+      if (!nextCaseId) return;
+      state.pendingCaseId = nextCaseId;
+      state.loadError = false;
+      renderAll();
+      void loadCase(nextCaseId);
     });
 
     const overridePresetSel = doc.createElement('select');
     overridePresetSel.setAttribute('aria-label', 'Override de preset para este autón');
-    overridePresetSel.disabled = !canModify || state.saving;
+    overridePresetSel.disabled = !canSave;
     const inheritOpt = doc.createElement('option');
     inheritOpt.value = '';
     inheritOpt.textContent = 'Heredar política global';
@@ -372,7 +392,7 @@ export function mountMotoresPresupuesto({
     applyCaseBtn.type = 'button';
     applyCaseBtn.className = 'motores-btn';
     applyCaseBtn.textContent = 'Aplicar al autón';
-    applyCaseBtn.disabled = !canModify || state.saving;
+    applyCaseBtn.disabled = !canSave;
     applyCaseBtn.addEventListener('click', () => {
       if (!overridePresetSel.value) {
         void savePatch({scope: 'case', clear: true});
@@ -387,7 +407,7 @@ export function mountMotoresPresupuesto({
     caseSpendSummary.className = 'motores-spend-line';
     const meter = computeBudgetMeterModel(data.billing, data.can_use_director_reserve);
     caseSpendSummary.textContent = meter
-      ? `Consumo del mes (${state.selectedCaseId}): ${meter.label} · Ordinario ${meter.ordinaryLabel} (${meter.percent}%) · Reserva Dirección ${meter.reserveRemainingLabel} disp.`
+      ? `Consumo del mes (${state.loadedCaseId || state.selectedCaseId}): ${meter.label} · Ordinario ${meter.ordinaryLabel} (${meter.percent}%) · Reserva Dirección ${meter.reserveRemainingLabel} disp.`
       : 'Sin datos de consumo disponibles para este autón.';
 
     caseBox.append(csHead, csRow, caseSpendSummary);
@@ -417,7 +437,7 @@ export function mountMotoresPresupuesto({
     mInput.max = String(bounds.max_monthly_usd);
     mInput.step = '1';
     mInput.value = String(currentMonthly);
-    mInput.disabled = !canModify || state.saving;
+    mInput.disabled = !canSave;
     mLabel.append(mSpan, mInput);
 
     const rLabel = doc.createElement('label');
@@ -430,14 +450,14 @@ export function mountMotoresPresupuesto({
     rInput.max = String(bounds.max_monthly_usd);
     rInput.step = '1';
     rInput.value = String(currentReserve);
-    rInput.disabled = !canModify || state.saving;
+    rInput.disabled = !canSave;
     rLabel.append(rSpan, rInput);
 
     const saveBudgetBtn = doc.createElement('button');
     saveBudgetBtn.type = 'button';
     saveBudgetBtn.className = 'motores-btn';
     saveBudgetBtn.textContent = 'Guardar presupuesto';
-    saveBudgetBtn.disabled = !canModify || state.saving;
+    saveBudgetBtn.disabled = !canSave;
     saveBudgetBtn.addEventListener('click', () => {
       void savePatch({
         scope: 'global',
@@ -482,7 +502,7 @@ export function mountMotoresPresupuesto({
     enrollBtn.textContent = state.enrolling
       ? 'Registrando llave…'
       : 'Registrar este dispositivo (Chromebook / celular)';
-    enrollBtn.disabled = !canModify || state.saving || state.enrolling;
+    enrollBtn.disabled = !canSave || state.enrolling;
     enrollBtn.addEventListener('click', () => void enrollPasskey());
 
     pkRow.append(labelWrap, enrollBtn);
@@ -607,14 +627,15 @@ export function mountMotoresPresupuesto({
   }
 
   async function savePatch(patch) {
-    if (disposed || !state.selectedCaseId) return false;
+    if (disposed || !state.selectedCaseId || !isDataSynced()) return false;
     state.saving = true;
     setStatus('Guardando política de motores…');
     renderAll();
     try {
-      const client = clientForCase(state.selectedCaseId);
-      const res = await client.saveModelPolicy(state.selectedCaseId, patch);
-      if (disposed) return false;
+      const targetCaseId = state.selectedCaseId;
+      const client = clientForCase(targetCaseId);
+      const res = await client.saveModelPolicy(targetCaseId, patch);
+      if (disposed || state.loadedCaseId !== targetCaseId) return false;
       state.data = {
         ...state.data,
         catalog: res.catalog || state.data?.catalog,
@@ -648,15 +669,22 @@ export function mountMotoresPresupuesto({
 
   async function loadCase(caseId) {
     if (disposed || !caseId) return false;
+    const ownEpoch = ++loadEpoch;
+    state.pendingCaseId = caseId;
+    state.loadError = false;
     setStatus('Consultando catálogo de motores y consumo…');
     retryBtn.hidden = true;
+    if (state.data) renderAll();
     try {
       const client = clientForCase(caseId);
       const res = await client.models(caseId);
-      if (disposed) return false;
+      if (disposed || ownEpoch !== loadEpoch) return false;
       clearRetry();
       retryAttempt = 0;
       state.selectedCaseId = caseId;
+      state.loadedCaseId = caseId;
+      state.pendingCaseId = null;
+      state.loadError = false;
       state.data = res;
       if (res.billing) state.caseBilling.set(caseId, res.billing);
       setStatus(res.can_modify_policy ? 'Política activa lista para editar (Dirección).' : 'Vista de solo lectura.');
@@ -664,10 +692,12 @@ export function mountMotoresPresupuesto({
       renderAll();
       return true;
     } catch (err) {
-      if (disposed) return false;
+      if (disposed || ownEpoch !== loadEpoch) return false;
       const code = err?.code || 'unavailable';
+      state.loadError = true;
       setStatus('No se pudo consultar el motor en la nube (' + code + ').');
-      retryBtn.hidden = Boolean(state.data);
+      retryBtn.hidden = false;
+      if (state.data) renderAll();
       return false;
     }
   }
@@ -710,32 +740,33 @@ export function mountMotoresPresupuesto({
       }
     }
     const readyCases = state.cases.filter(isCaseReadyForModels);
-    if (!state.selectedCaseId || !readyCases.some(c => c.case_id === state.selectedCaseId)) {
-      state.selectedCaseId = readyCases[0]?.case_id || state.cases[0]?.case_id || null;
-    }
-    if (!state.selectedCaseId) {
+    const preferredCaseId = (state.selectedCaseId && readyCases.some(c => c.case_id === state.selectedCaseId))
+      ? state.selectedCaseId
+      : (readyCases[0]?.case_id || state.cases[0]?.case_id || null);
+    if (!preferredCaseId) {
       setStatus(tr ? 'No hay expedientes autorizados en esta sesión.' : 'Esperando inicio de sesión para consultar modelos…');
       retryBtn.hidden = false;
       if (!tr) scheduleRetry();
       return false;
     }
-    const candidates = [state.selectedCaseId, ...readyCases.map(c => c.case_id).filter(id => id !== state.selectedCaseId)];
+    const candidates = [preferredCaseId, ...readyCases.map(c => c.case_id).filter(id => id !== preferredCaseId)];
     for (const cid of candidates) {
       const ok = await loadCase(cid);
       if (ok) return true;
       if (disposed) return false;
     }
-    retryBtn.hidden = Boolean(state.data);
+    retryBtn.hidden = false;
     if (!state.data) scheduleRetry();
     return false;
   }
 
   function dispose() {
     disposed = true;
+    loadEpoch++;
     clearRetry();
     clientCache.clear();
     root.remove();
   }
 
-  return {refresh, dispose, getState: () => structuredClone({cases: state.cases, selectedCaseId: state.selectedCaseId, status: state.status})};
+  return {refresh, dispose, getState: () => structuredClone({cases: state.cases, selectedCaseId: state.selectedCaseId, loadedCaseId: state.loadedCaseId, pendingCaseId: state.pendingCaseId, loadError: state.loadError, status: state.status})};
 }

@@ -261,6 +261,21 @@ export function mountYellowDraftsView({
     container.append(panel);
   }
 
+  const isForbiddenError = err => Boolean(
+    err && (err.status === 403
+      || err.code === 'director_only_forbidden'
+      || err.code === 'forbidden'
+      || err.message === 'director_only_forbidden'
+      || err.message === 'forbidden')
+  );
+
+  function hideForbidden() {
+    drafts = [];
+    notice = '';
+    container.replaceChildren();
+    container.hidden = true;
+  }
+
   async function load() {
     if (disposed) return false;
     const own = ++epoch;
@@ -278,6 +293,10 @@ export function mountYellowDraftsView({
       return true;
     } catch (err) {
       if (disposed || own !== epoch) return false;
+      if (isForbiddenError(err)) {
+        hideForbidden();
+        return false;
+      }
       notice = (err?.code || err?.message) === 'human_ui_required'
         ? 'Los borradores Amarillo se revisan desde el puesto en pantalla.'
         : 'No se pudieron consultar los borradores ahora.';
@@ -285,7 +304,7 @@ export function mountYellowDraftsView({
     } finally {
       if (!disposed && own === epoch) {
         busy = false;
-        paint();
+        if (!container.hidden) paint();
       }
     }
   }
@@ -306,6 +325,7 @@ export function mountYellowDraftsView({
     canWrite,
     clear() {
       epoch++;
+      busy = false;
       drafts = [];
       notice = '';
       container.replaceChildren();
@@ -315,6 +335,7 @@ export function mountYellowDraftsView({
       if (disposed) return;
       disposed = true;
       epoch++;
+      busy = false;
       drafts = [];
       container.replaceChildren();
       container.hidden = true;

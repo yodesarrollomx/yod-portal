@@ -129,7 +129,7 @@ export function createVoiceController({
 
   // O06 / R2-03 / R3-02: Strict singleton guard with real singleflight, clean A->B switching,
   // internal dialog close sync, and zero fake sessions on rejection.
-  async function startSession({ caseId = null, tab = null, encounter = false, compactOnly = false, sessionFactory = null } = {}) {
+  async function startSession({ caseId = null, tab = null, encounter = false, compactOnly = false, explicitVoice = false, sessionFactory = null } = {}) {
     if (disposed) return null;
     const targetCaseId = caseId || state?.getActiveCaseId?.() || win?.YodResidentAgents?.getSelection?.()?.case_id || null;
     if (tab && state) state.setActiveTab(tab);
@@ -152,6 +152,12 @@ export function createVoiceController({
 
     // 3) Reuse genuinely open active session for the same case without duplicating!
     if (activeSession && activeSession.status !== 'closed' && (activeSession.case_id === targetCaseId || !targetCaseId)) {
+      if (explicitVoice && !sessionFactory && runtime && typeof runtime.openForCase === 'function' && runtime.isVoiceActive?.() === false) {
+        await runtime.openForCase(targetCaseId, tab || state?.getActiveTab?.() || 'ppp', {
+          startVoice: true, encounter: false, compactOnly, explicitVoice: true
+        });
+        return activeSession;
+      }
       duplicateAttemptsBlocked++;
       return activeSession;
     }
@@ -192,7 +198,7 @@ export function createVoiceController({
         } else if (rt && typeof rt.openForCase === 'function') {
           if (targetCaseId) {
             handle = await rt.openForCase(targetCaseId, tab || state?.getActiveTab?.() || 'ppp', {
-              startVoice: true, encounter, compactOnly
+              startVoice: true, encounter, compactOnly, ...(explicitVoice ? { explicitVoice: true } : {})
             });
             opened = Boolean(handle) && handle !== false;
           } else {
@@ -277,7 +283,8 @@ export function createVoiceController({
           caseId,
           tab,
           encounter: Boolean(opts.encounter),
-          compactOnly: Boolean(opts.compactOnly)
+          compactOnly: Boolean(opts.compactOnly),
+          explicitVoice: Boolean(opts.explicitVoice)
         });
         return Boolean(sess);
       } catch (error) {
@@ -337,7 +344,7 @@ export function createVoiceController({
     if (voiceBtn) {
       voiceBtn.addEventListener('click', () => {
         const id = state?.getActiveCaseId?.() || win?.YodResidentAgents?.getSelection?.()?.case_id;
-        void openForCase(id, state?.getActiveTab?.() || 'ppp', { startVoice: true, compactOnly: true });
+        void openForCase(id, state?.getActiveTab?.() || 'ppp', { startVoice: true, compactOnly: true, explicitVoice: true });
       }, { signal: abortController.signal });
     }
     const compBtn = doc.getElementById('computer-open');
