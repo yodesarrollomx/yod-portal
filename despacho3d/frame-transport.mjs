@@ -9,6 +9,19 @@ export const FRAME_DIAGNOSTIC_CODES = new Set([
   'billing_unavailable', 'reverse_rpc_retired'
 ]);
 
+const PORTERO_SESSION_KEY = 'pyod_clave_v1';
+
+// Reads the same-origin Portero session token strictly for fail-closed postMessage handoff to bridged PPP iframes.
+export function readPorteroSessionToken(win = typeof window !== 'undefined' ? window : null) {
+  let raw = null;
+  try {
+    raw = win?.localStorage?.getItem(PORTERO_SESSION_KEY) ?? null;
+  } catch {
+    return null;
+  }
+  return typeof raw === 'string' && raw.length >= 16 && raw.length <= 512 && !/[\s\u0000-\u001f]/.test(raw) ? raw : null;
+}
+
 export function createFrameTransport(win, timeout = 55000) {
   let alive = true;
   const waiting = new Map();

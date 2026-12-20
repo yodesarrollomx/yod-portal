@@ -1,7 +1,7 @@
 import {validateSelection,safeDocumentUrl} from './selection-contract.mjs?v=m1705';
 export {validateSelection,safeDocumentUrl};
 import {createFastLaneClient} from './fast-lane.mjs?v=m1705';
-export {createFrameTransport} from './frame-transport.mjs?v=m1705';
+export {createFrameTransport,readPorteroSessionToken} from './frame-transport.mjs?v=m1705';
 
 export const MAX_PAGE_MODEL_BYTES=1048576;
 export const MAX_ASSEMBLED_HISTORY_ITEMS=50000;

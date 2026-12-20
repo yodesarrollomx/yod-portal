@@ -3,7 +3,7 @@ import {isPuesto2,presentationLocation} from './puesto-agente.mjs?v=m1705';
 import {officeFastSessions} from './office-preparation.mjs?v=m1705';
 import {PROFILE_WORK_LANES,profileWorkView,nextRecordedTask} from './profile-work.mjs?v=m1705';
 import {registeredBoard,resolveBoard,stationIdentity,nativeBoardState,nativeVolumeCapability,nativeVolumeProposal,nativeVolumeReceipt,nativeVolumeReconciliation,proposalDiscardPayload,nativeVolumeRejection,proposalCanonicalPayload,computeProposalPayloadHash,isValidHumanApproval,isValidHumanReceipt} from './project-station.mjs?v=m1705';
-import {createFrameTransport,validateWorkspaceSources,workspaceSourceNotice} from './conversation.mjs?v=m1705';
+import {createFrameTransport,readPorteroSessionToken,validateWorkspaceSources,workspaceSourceNotice} from './conversation.mjs?v=m1705';
 import {validateFastSession} from './fast-lane.mjs?v=m1705';
 import {DurableGoals,goalDisplay,taskDisplay,goalReviewActions,goalRoadmap,orderedGoals,goalReadView,shouldPollGoals} from './goals.mjs?v=m1705';
 export {taskDisplay} from './goals.mjs?v=m1705';
@@ -628,6 +628,16 @@ export function createWorkspace({mountAvatarCard,container,getSelection,transpor
   return !!requestId&&(!data.receipt||data.receipt.request_id===requestId);
  }
  let boardQueue=Promise.resolve();
+ function handleEmbeddedSessionRequest(e){
+  if(disposed||!selected||getSelection()?.case_id!==selected.case_id||!boardLink?.bridge||!frame?.contentWindow||e.origin!==boardLink.origin||e.source!==frame.contentWindow)return false;
+  const data=e.data;
+  if(!data||typeof data!=='object'||data.type!=='yod:ppp:session-request'||data.version!==1)return false;
+  if(typeof data.nonce!=='string'||!/^[A-Za-z0-9_.:-]{8,128}$/.test(data.nonce))return true;
+  const rawToken=typeof readPorteroSessionToken==='function'?readPorteroSessionToken(win):null;
+  const token=typeof rawToken==='string'&&rawToken.length>=16&&rawToken.length<=512&&!/[\s\u0000-\u001f]/.test(rawToken)?rawToken:null;
+  try{frame.contentWindow.postMessage({type:'yod:ppp:session-grant',version:1,nonce:data.nonce,token},boardLink.origin);}catch{}
+  return true;
+ }
  function handleVerifyApprovalRpc(e){
   if(disposed||!boardLink?.bridge||!frame?.contentWindow||e.origin!==boardLink.origin||e.source!==frame.contentWindow)return false;
   const data=e.data;
@@ -677,6 +687,7 @@ export function createWorkspace({mountAvatarCard,container,getSelection,transpor
   return true;
  }
  function receive(e){
+  if(handleEmbeddedSessionRequest(e))return;
   if(handleVerifyApprovalRpc(e))return;
   if(disposed||!acceptsBoardState(e.data||{})||!boardLink?.bridge||e.origin!==boardLink.origin||e.source!==frame?.contentWindow||e.data?.type!=='yod:ppp:state'||e.data?.version!==1||e.data.nonce!==nonce)return;
   const data=e.data,own=generation;
@@ -744,6 +755,7 @@ export function createWorkspace({mountAvatarCard,container,getSelection,transpor
   readingSources={generation:own,promise};try{await promise;}finally{if(readingSources?.promise===promise)readingSources=null;onPresentation();}
  }
  async function refresh(){
+  const fromTabChange=Boolean(refresh._fromTabChange);refresh._fromTabChange=false;
   if(disposed||!active||fetching||doc.hidden||!selected)return;const own=generation,token={generation:own};fetching=token;
   if(selected.goals?.ready&&!tasks.busy&&shouldPollGoals(tasks.state())&&Date.now()-lastTaskRead>=12000){
    lastTaskRead=Date.now();void tasks.read({background:true}).finally(()=>{if(own===generation)lastTaskRead=Date.now();});
@@ -753,26 +765,28 @@ export function createWorkspace({mountAvatarCard,container,getSelection,transpor
    if(!frame&&!readingSources&&sourceAttempts<3&&Date.now()>=sourceRetryAt)void readSources();
    if(tab==='meeting'&&!(council._lastOpenAt&&Date.now()-council._lastOpenAt<1000))void council.refresh();
    if(tab==='browser')paintBrowser(await request('/computer/state'));
-   if(boardLink?.bridge){startBoardHandshake();postBoard(board?'yod:ppp:read':'yod:ppp:hello');if(selected.record_only!==true){const r=await request('/board/state');proposals=r.proposals||[];nativeRecovery.observe(proposals,{serverAt:r.server_at});paintProposals();dispatchRequested();}}
+   const skipBoardForTab=fromTabChange&&tab!=='ppp'&&refresh._lastBoardRefreshAt>0&&Date.now()-refresh._lastBoardRefreshAt<4000;
+   if(boardLink?.bridge&&!skipBoardForTab){refresh._lastBoardRefreshAt=Date.now();startBoardHandshake();postBoard(board?'yod:ppp:read':'yod:ppp:hello');if(selected.record_only!==true){const r=await request('/board/state');if(own===generation&&!disposed)refresh._lastBoardRefreshAt=Date.now();proposals=r.proposals||[];nativeRecovery.observe(proposals,{serverAt:r.server_at});paintProposals();dispatchRequested();}}
   }catch{if(own===generation)notice.textContent='El puesto no respondió. Reintentando; la conversación puede continuar.';}
   finally{if(fetching===token)fetching=null;}
  }
  function setTab(id){if(!WORKSPACE_TABS.some(([k])=>k===id))return;if(tab==='meeting'&&id!=='meeting')meeting.hide();if(tab==='knowledge'&&id!=='knowledge')knowledge.hide();tab=id;root.dataset.workspaceGroup=workspaceGroup(id);root.dataset.workspaceView=id;inspector.hidden=id==='ppp';body.dataset.inspectorOpen=String(id!=='ppp');inspectorTitle.textContent=WORKSPACE_TABS.find(([key])=>key===id)?.[1]||'Detalle';subnav.hidden=id==='ppp';
   for(const [key,section]of Object.entries(sections)){section.hidden=key!=='ppp'&&key!==id;const b=root.querySelector('[data-tab="'+key+'"]');b.setAttribute('aria-pressed',String(Object.hasOwn(WORKSPACE_GROUPS,key)?workspaceGroup(id)===key:key===id));if(b.parentElement===subnav)b.hidden=workspaceGroup(key)!==workspaceGroup(id);}
 
-  if(id==='moac'&&selected){paintMoac();void readSources();}if(id==='sources'&&selected&&conversation&&!documentTray){void mountSourcesTray();}if(id==='avatar'&&selected)void avatarCard.open(selected);if(id==='meeting'&&!meeting.snapshot()){presentationHost.replaceChildren(el('p','Buscando la última entrega preparada…'));void openLatestMeeting();}
+  if(id==='moac'&&selected){paintMoac();void readSources();}if(id==='sources'&&selected&&conversation&&!documentTray){void mountSourcesTray();}if(id==='avatar'&&selected)void avatarCard.open(selected);if(id==='meeting'&&!meeting.snapshot()){presentationHost.replaceChildren(el('p','Buscando la última entrega preparada…'));if(selected)lastTaskRead=Date.now();void openLatestMeeting();}
   if(id==='meeting'&&selected){archive.open(selected.case_id);council._lastOpenAt=Date.now();council.open(selected.case_id);tuPalabra.open(selected.case_id);yellowDrafts.open(selected.case_id);}
-  mountBoard();if(id==='activity'){notice.textContent='';paintWorkBoard();workView.refresh();}if(id==='browser'){workView.refresh();if(selected)void computerUse.open(selected.case_id);}if(id==='ppp'){notice.textContent='';mountBoard();}if(id==='knowledge'&&selected){notice.textContent='';void knowledge.open(selected.case_id);}void refresh();}
+  mountBoard();if(id==='activity'){notice.textContent='';paintWorkBoard();workView.refresh();}if(id==='browser'){workView.refresh();if(selected)void computerUse.open(selected.case_id);}if(id==='ppp'){notice.textContent='';mountBoard();}if(id==='knowledge'&&selected){notice.textContent='';void knowledge.open(selected.case_id);}refresh._fromTabChange=true;void refresh();}
  async function openLatestMeeting(){
   const own=generation,id=selected?.case_id;if(!id)return;
   presentationHost.replaceChildren(el('p','Buscando la última entrega preparada…'));
-  const read=await tasks.read();if(own!==generation||getSelection()?.case_id!==id||tab!=='meeting')return;
+  lastTaskRead=Date.now();
+  const read=await tasks.read();if(own===generation)lastTaskRead=Date.now();if(own!==generation||getSelection()?.case_id!==id||tab!=='meeting')return;
   if(!read||!tasks.model){presentationHost.replaceChildren(el('p','No se pudo consultar la última entrega. Esto no significa que no exista. Tu trabajo guardado se conserva.'),button('Volver a consultar',()=>void openLatestMeeting()));return;}
   const goal=(tasks.model?.goals||[]).filter(g=>['ready_for_review','completed','awaiting_data'].includes(g.status)).sort((a,b)=>Date.parse(b.updated_at)-Date.parse(a.updated_at))[0];
   if(goal)meeting.open(goal,id,selected.avatar?.name||selected.name);
   else presentationHost.replaceChildren(el('p','Todavía no hay una entrega preparada para presentar.'),button('Ver pendientes',()=>setTab('tasks')));
  }
- function clear(){fenceBoardClaims({all:true});council.clear();tuPalabra.clear();yellowDrafts.clear();computerUse.clear();nativeRecovery.clear();navigation.reset();lastMoacRaw=null;moacModel={phase:'loading',notice:'Consultando el MOAC del proyecto…'};sections.moac.replaceChildren();archive.clear();documentTray?.destroy();documentTray=null;meeting.clear();avatarCard.clear();workView.clear();generation++;fetching=null;clearBoardHandshake();boardHandshakeTimedOut=false;boardReadingReceived=false;clearTimeout(applyTimer);applyTimer=null;application=null;approving=null;lastAppliedCalculated=null;lastAppliedSuperseded=false;lastAppliedRejection=false;receipts.clear();receiptRetry.hidden=true;receiptRetry.disabled=false;applyNotice.textContent='';boardSummary.textContent='Todavía no hay una lectura compartida.';boardRetry.hidden=true;focusedGoal=null;workBoard.replaceChildren();knowledge.reset();lastTaskRead=0;goalSnapshot=null;taskModelKey=null;brief.replaceChildren();credential=null;selected=null;board=null;boardRevision=null;conversation=null;readingSources=null;sourceAttempts=0;sourceRetryAt=0;boardLink=null;proposals=[];goalDraft={title:'',instruction:'',criterion:''};for(const input of Object.values(goalInputs))input.value='';newGoal.open=false;frame?.remove();frame=null;image.removeAttribute('src');image.hidden=true;activity.replaceChildren();links.replaceChildren();taskList.replaceChildren();sections.sources.replaceChildren();proposalHost.replaceChildren();pppHost.replaceChildren();pppActions.querySelector('.workspace-external-board')?.remove();goalState={model:null,status:'disconnected',notice:'',pending:null};tasks.hide();notice.textContent='El acceso cambió. Vuelve a abrir tu despacho.';onPresentation();}
+ function clear(){fenceBoardClaims({all:true});council.clear();tuPalabra.clear();yellowDrafts.clear();computerUse.clear();nativeRecovery.clear();navigation.reset();lastMoacRaw=null;moacModel={phase:'loading',notice:'Consultando el MOAC del proyecto…'};sections.moac.replaceChildren();archive.clear();documentTray?.destroy();documentTray=null;meeting.clear();avatarCard.clear();workView.clear();generation++;fetching=null;refresh._lastBoardRefreshAt=0;refresh._fromTabChange=false;clearBoardHandshake();boardHandshakeTimedOut=false;boardReadingReceived=false;clearTimeout(applyTimer);applyTimer=null;application=null;approving=null;lastAppliedCalculated=null;lastAppliedSuperseded=false;lastAppliedRejection=false;receipts.clear();receiptRetry.hidden=true;receiptRetry.disabled=false;applyNotice.textContent='';boardSummary.textContent='Todavía no hay una lectura compartida.';boardRetry.hidden=true;focusedGoal=null;workBoard.replaceChildren();knowledge.reset();lastTaskRead=0;goalSnapshot=null;taskModelKey=null;brief.replaceChildren();credential=null;selected=null;board=null;boardRevision=null;conversation=null;readingSources=null;sourceAttempts=0;sourceRetryAt=0;boardLink=null;proposals=[];goalDraft={title:'',instruction:'',criterion:''};for(const input of Object.values(goalInputs))input.value='';newGoal.open=false;frame?.remove();frame=null;image.removeAttribute('src');image.hidden=true;activity.replaceChildren();links.replaceChildren();taskList.replaceChildren();sections.sources.replaceChildren();proposalHost.replaceChildren();pppHost.replaceChildren();pppActions.querySelector('.workspace-external-board')?.remove();goalState={model:null,status:'disconnected',notice:'',pending:null};tasks.hide();notice.textContent='El acceso cambió. Vuelve a abrir tu despacho.';onPresentation();}
  function open(selection,target='ppp'){if(selected?.case_id===selection.case_id){selected=selection;active=true;setTab(target);void readSources();return;}clear();selected=selection;if(!selection.goals?.ready)taskList.append(el('p','El seguimiento de objetivos aún no está conectado para este proyecto.'));root.setAttribute('aria-label','Puesto de '+stationIdentity(selection).name);active=true;generation++;notice.textContent='Preparando el puesto de '+selection.name+'…';paintBrief();setTab(target);void readSources();if(!timer)timer=setInterval(()=>void refresh(),tab==='tasks'?12000:4000);}
  const offReceive=typeof transport?.onMessage==='function'?transport.onMessage(receive):(win.addEventListener('message',receive),()=>win.removeEventListener('message',receive));
  return{open,setTab,getTab:()=>tab,interactionContext:()=>navigation.context(),navigateInteraction:value=>navigation.navigate(value),navigateAssisted:value=>navigation.assisted(value),presentationSnapshot:()=>({case_id:selected?.case_id||null,board,goalState,boardLink,selected,active}),reset:clear,setActive(value){if(active===value)return;active=value;if(!value){meeting.hide();knowledge.hide();clearBoardHandshake();}if(value)void refresh();},dispose(){if(disposed)return;disposed=true;clear();navigation.dispose();council.dispose();tuPalabra.dispose();yellowDrafts.dispose();computerUse.dispose();meeting.dispose();archive.dispose();workView.dispose();knowledge.dispose();avatarCard?.dispose?.();clearInterval(timer);timer=null;offReceive?.();root.remove();if(shouldDisposeTransport)transport.dispose?.();},root};
