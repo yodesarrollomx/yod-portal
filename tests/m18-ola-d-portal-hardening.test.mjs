@@ -136,7 +136,7 @@ function makeDom() {
 test('Ola D #4: live-voice-core.mjs catches up after open() and refresh() with same revision, never rewinds to Page 1 and never loops on error', async () => {
   const src = readRepoFile('despacho3d/live-voice-core.mjs');
   assert.doesNotMatch(src, /_lastAutoPagedRevision/, 'Must remove legacy chat._lastAutoPagedRevision');
-  assert.match(src, /let lastAutoPagedModel\s*=\s*null;/, 'Must declare closure let lastAutoPagedModel = null');
+  assert.match(src, /chat\._lastAutoPagedModel/, 'Must track exact state.model reference on chat._lastAutoPagedModel');
   assert.match(src, /chatTimer=setInterval\([^\n]+/, 'Single-line chatTimer contract must remain intact');
 
   // Extract production catchUpPaginatedHistory + renderChat directly from live-voice-core.mjs
@@ -207,6 +207,7 @@ test('Ola D #4: live-voice-core.mjs catches up after open() and refresh() with s
   let chatRef = null;
   const api = vm.runInNewContext(`(function(){
     let selection = initialSelection;
+    let generation = 1;
     let accessPaused = false;
     let discussionDraftCase = null;
     const chat = makeChat(state => renderChat(state));
@@ -214,8 +215,8 @@ test('Ola D #4: live-voice-core.mjs catches up after open() and refresh() with s
     return {
       chat,
       renderChat,
-      resetAutoPage(){ historyPageEpoch++; autoPagingHistory = false; lastAutoPagedModel = null; },
-      getLastAutoPagedModel: () => lastAutoPagedModel
+      resetAutoPage(){ generation++; chat._autoPagingHistory = false; chat._lastAutoPagedModel = null; },
+      getLastAutoPagedModel: () => chat._lastAutoPagedModel
     };
   })()`, {
     initialSelection: CASE,

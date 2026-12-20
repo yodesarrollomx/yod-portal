@@ -163,24 +163,22 @@ if (open) {
   voiceWorkspaceApi.getVoiceModelSelection=()=>modelSelector.getVoiceSelection();
   voiceWorkspaceApi.startScreenShare=opts=>voice.startScreenShare(opts);
   voiceWorkspaceApi.stopScreenShare=reason=>voice.stopScreenShare(reason);
-  let chatTimer=null,lastChatVoicePhase='idle',stationSubmission=null,historyPageEpoch=0,autoPagingHistory=false;
-  let lastAutoPagedModel = null;
-  const typedTurns=[];
+  let chatTimer=null,lastChatVoicePhase='idle',stationSubmission=null,historyPageEpoch=0;const typedTurns=[];
   async function catchUpPaginatedHistory(model){
     const id=selection?.case_id;
-    if(autoPagingHistory||!id||!chat.selection||chat.selection.case_id!==id||!chat.hasMoreHistory||chat.busy||!model||chat.model!==model||lastAutoPagedModel===model)return;
-    const own=++historyPageEpoch;
-    autoPagingHistory=true;
-    lastAutoPagedModel=model;
+    if(chat._autoPagingHistory||!id||!chat.selection||chat.selection.case_id!==id||!chat.hasMoreHistory||chat.busy||!model||chat.model!==model||chat._lastAutoPagedModel===model)return;
+    const own=++historyPageEpoch,ownGen=generation;
+    chat._autoPagingHistory=true;
+    chat._lastAutoPagedModel=model;
     try{
       await chat.loadAllPages({limit:100,maxPages:40});
     }finally{
-      if(own===historyPageEpoch){
-        autoPagingHistory=false;
-        if(chat.model)lastAutoPagedModel=chat.model;
+      if(own===historyPageEpoch&&ownGen===generation){
+        chat._autoPagingHistory=false;
+        if(chat.model)chat._lastAutoPagedModel=chat.model;
       }
     }
-    if(own!==historyPageEpoch||selection?.case_id!==id)return;
+    if(own!==historyPageEpoch||ownGen!==generation||selection?.case_id!==id)return;
     renderChat(chat);
   }
   function renderChat(state){
@@ -195,7 +193,7 @@ if (open) {
       more.textContent=state.busy?'Cargando historial reciente…':'Cargar mensajes siguientes';
       more.addEventListener('click',()=>{if(!chat.busy&&chat.hasMoreHistory)void chat.loadAllPages({limit:100,maxPages:40});});
       host.append(more);
-      if(!state.busy&&state.status!=='unavailable'&&!autoPagingHistory&&state.model&&lastAutoPagedModel!==state.model){
+      if(!state.busy&&state.status!=='unavailable'&&!chat._autoPagingHistory&&state.model&&chat._lastAutoPagedModel!==state.model){
         const targetModel=state.model;
         queueMicrotask(()=>void catchUpPaginatedHistory(targetModel));
       }
@@ -380,7 +378,7 @@ if (open) {
       if (current !== generation || !dialog.open || caseId&&fresh.case_id!==caseId) return false;
       if(pilot(fresh)){startVoice=false;compactOnly=false;encounter=false;present(false);}
       selection = fresh;puesto?.setSelection(fresh);interaction?.observe();node('voice-audio').muted=false; node('voice-case').textContent = fresh.name;
-      if(transcriptCase!==fresh.case_id){void voice?.stopScreenShare?.('case_switch');discussionDraftCase=null;fragments.length=0;node('voice-transcript').replaceChildren();node('voice-download').disabled=true;node('voice-previous').hidden=true;node('station-message').value='';node('station-messages').replaceChildren();historyPageEpoch++;autoPagingHistory=false;lastAutoPagedModel=null;chat.close();modelSelector.reset();transcriptCase=fresh.case_id;}
+      if(transcriptCase!==fresh.case_id){void voice?.stopScreenShare?.('case_switch');discussionDraftCase=null;fragments.length=0;node('voice-transcript').replaceChildren();node('voice-download').disabled=true;node('voice-previous').hidden=true;node('station-message').value='';node('station-messages').replaceChildren();chat._lastAutoPagedModel=null;chat._autoPagingHistory=false;chat.close();modelSelector.reset();transcriptCase=fresh.case_id;}
       dialog.querySelector('.voice-transcript-details').hidden=false;
       if(!compactVoice){workspace.open(fresh,tab);if(pilot(fresh)&&tab!=='ppp')puesto?.showView(tab);void portrait.open(fresh);}else workspace.setActive(false);
       if(!fresh.goals?.ready)node('voice-work').textContent='El seguimiento de objetivos aún no está conectado para este proyecto.';
@@ -462,7 +460,7 @@ if (open) {
     await voice?.stopScreenShare?.('panel_closed');
     const wasLive = active(voice.snapshot()), result = await voice.stop();
     if (wasLive && (result?.incomplete || result?.pending)) {dismissing = false; return;}
-    generation++; historyPageEpoch++; autoPagingHistory = false; lastAutoPagedModel = null; selection = null;puesto?.setSelection(null);interaction?.observe();stopWatching?.();stopWatching=null;goalReader.hide();workspace.setActive(false);dialog.close();visibility(false);previousFocus?.focus?.(); dismissing = false;
+    generation++; if(typeof chat==='object'&&chat){chat._lastAutoPagedModel=null;chat._autoPagingHistory=false;} selection = null;puesto?.setSelection(null);interaction?.observe();stopWatching?.();stopWatching=null;goalReader.hide();workspace.setActive(false);dialog.close();visibility(false);previousFocus?.focus?.(); dismissing = false;
   }
   dialog.querySelector('.voice-close').addEventListener('click', () => {if(active(voice.snapshot())&&!pilot(selection)){present(true);stopWatching?.();stopWatching=null;}else void dismiss();});
   dialog.addEventListener('cancel', event => {event.preventDefault();if(!compactVoice&&active(voice.snapshot())&&!pilot(selection))present(true);else void dismiss();});
@@ -511,7 +509,7 @@ if (open) {
         workspace.setActive(dialog.open&&!compactVoice);renderVoiceState(voice.snapshot());
       }
       if(access==='lost'){
-        entrance.clear();generation++;historyPageEpoch++;autoPagingHistory=false;lastAutoPagedModel=null;selection=null;puesto?.setSelection(null);interaction?.observe();encounterNeedsMic=false;stopWatching?.();stopWatching=null;goalReader.hide();chat.close();modelSelector.reset();workspace.reset();portrait.clear();workspace.setActive(false);
+        entrance.clear();generation++;chat._lastAutoPagedModel=null;chat._autoPagingHistory=false;selection=null;puesto?.setSelection(null);interaction?.observe();encounterNeedsMic=false;stopWatching?.();stopWatching=null;goalReader.hide();chat.close();modelSelector.reset();workspace.reset();portrait.clear();workspace.setActive(false);
         fragments.length=0;freshTranscript=false;node('voice-transcript').replaceChildren();node('voice-work').replaceChildren();node('voice-task').textContent='';
         node('voice-download').disabled=true;node('voice-start').disabled=true;node('voice-previous').hidden=true;node('voice-audio').muted=true;
         setText('voice-case','El acceso al expediente cambió.');setText('voice-title','Tu autón');discussionDraftCase=null;node('station-message').value='';node('station-messages').replaceChildren();
@@ -538,9 +536,8 @@ if (open) {
     stopWatching?.();stopWatching=null;
     goalReader.hide();
     interaction?.dispose?.();
-    historyPageEpoch++;
-    autoPagingHistory=false;
-    lastAutoPagedModel=null;
+    chat._lastAutoPagedModel=null;
+    chat._autoPagingHistory=false;
     chat.close();
     modelSelector.dispose();
     void voice.stopScreenShare('panel_closed');
