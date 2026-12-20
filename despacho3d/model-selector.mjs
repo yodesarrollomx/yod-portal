@@ -372,6 +372,17 @@ export function createModelSelector({
   }
 
   if (doc && host) {
+    if (doc.head && typeof doc.querySelector === 'function' && !doc.querySelector('style[data-yod-model-selector-puesto-css]')) {
+      const style = doc.createElement('style');
+      style.setAttribute('data-yod-model-selector-puesto-css', 'm1803');
+      style.textContent =
+        '.realtime-dialog.has-workspace.puesto2 .m18-chat-selector-host{flex:none;padding:6px 28px 0;background:#f3f2ec}' +
+        '.realtime-dialog.has-workspace.puesto2 .m18-chat-selector-host .m18-model-bar{margin:0}' +
+        '.realtime-dialog.has-workspace.puesto2 .m18-chat-selector-host .m18-model-panel{max-height:42vh;overflow:auto}' +
+        '.realtime-dialog.has-workspace.puesto2[data-puesto-screen]:not([data-puesto-screen="conversation"]) .m18-chat-selector-host{padding:4px 12px 0}' +
+        '@media(max-width:760px){.realtime-dialog.has-workspace.puesto2 .m18-chat-selector-host{padding:4px 14px 0}.realtime-dialog.has-workspace.puesto2[data-puesto-screen]:not([data-puesto-screen="conversation"]) .m18-chat-selector-host{padding:3px 10px 0}}';
+      doc.head.append(style);
+    }
     rootEl = doc.createElement('div');
     rootEl.className = 'm18-model-bar';
 

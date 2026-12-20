@@ -15,6 +15,14 @@ export function mountCouncil({container,request,getCase,canWrite=()=>false,onSta
   container.append(title,roster);
   const status=el('p',notice,'council-notice');status.setAttribute('role','status');container.append(status);
   const refresh=button(busy?'Consultando…':'Actualizar consejo',()=>void read());refresh.disabled=busy;container.append(refresh);
+  const archivableCount=model?(model.sessions||[]).filter(x=>['accepted','interrupted'].includes(x.state)).length:0;
+  if(model&&(archivableCount>0||(model.sessions||[]).length>=10)){
+   const archBtn=button(archivableCount>0?'Archivar cerradas ('+archivableCount+')':'Archivar sesiones cerradas',()=>void archiveClosed());
+   archBtn.className='council-archive-btn';
+   archBtn.setAttribute('data-council-archive','true');
+   archBtn.disabled=busy||mustRefresh||!!pending||!canWrite()||archivableCount===0;
+   container.append(archBtn);
+  }
   if(!model)return;
   const life=model.lifecycle;
   const timeline=el('section',undefined,'council-lifecycle');timeline.setAttribute('aria-label','Historia del autón');
@@ -101,7 +109,26 @@ export function mountCouncil({container,request,getCase,canWrite=()=>false,onSta
   }catch(e){
    if(own===epoch){
     if(isForbiddenError(e)){hideForbidden();return false;}
-    notice=e?.message==='privacy_tier_blocked'?'Un modelo elegido para el Consejo no cumple privacidad para expediente privado. Revisa Motores y Presupuesto.':'No se pudo completar el Consejo en paralelo. Tus revisiones anteriores se conservan.';
+    notice=e?.message==='privacy_tier_blocked'?'Un modelo elegido para el Consejo no cumple privacidad para expediente privado. Revisa Motores y Presupuesto.':e?.message==='archive_required'?'Se alcanzó el límite de 15 sesiones activas del Consejo. Pulsa «Archivar cerradas» para liberar espacio.':'No se pudo completar el Consejo en paralelo. Tus revisiones anteriores se conservan.';
+   }
+   return false;
+  }finally{if(own===epoch){busy=false;if(!hiddenForActor)paint();}}
+ }
+ async function archiveClosed(){
+  if(busy||mustRefresh||!!pending||!current()||!canWrite())return false;
+  const own=epoch;busy=true;notice='Archivando sesiones cerradas del consejo…';paint();
+  try{
+   const out=await request('/council/archive',{request_id:uuid()});
+   if(own!==epoch||!current())return false;
+   model=validateCouncil(out,caseId);
+   const n=Number.isInteger(out.archived_count)?out.archived_count:0;
+   notice=n>0?`Se archivaron ${n} sesión(es) cerrada(s) conservando su historial.`:'No había sesiones cerradas pendientes de archivar.';
+   onState(model.sessions.at(-1)||null);
+   return true;
+  }catch(e){
+   if(own===epoch){
+    if(isForbiddenError(e)){hideForbidden();return false;}
+    notice='No se pudieron archivar las sesiones ahora. Tu historial se conserva.';
    }
    return false;
   }finally{if(own===epoch){busy=false;if(!hiddenForActor)paint();}}

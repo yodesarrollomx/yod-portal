@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {statSync} from 'node:fs';
+import {statSync, readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {dirname, join} from 'node:path';
 
@@ -497,4 +497,26 @@ test('5. Resiliencia carga de modelos: getTransport dinámico, priorización de 
   assert.equal(resB.ok, true);
   assert.ok(mints.filter(x => x === 'caso-a').length >= 2, 'Debe reintentar transport_busy una vez');
   assert.ok(mints.includes('caso-b'), 'Debe emitir token separado para caso-b');
+});
+
+test('6. Ola A Portal: Puesto 2 conserva selector de modelos, #/embudo oculta #motores, polling ocioso 60s, allow display-capture/WebAuthn, referrerPolicy PPP y archivo de Consejo', () => {
+  const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
+  const maquinasSrc = readFileSync(join(repoRoot, 'os/maquinas.js'), 'utf8');
+  assert.match(maquinasSrc, /sec\.hidden\s*=\s*oculto/, 'maquinas.js debe aplicar el atributo hidden para resistir el barrido .admin-only de app.js en #/embudo');
+  assert.match(maquinasSrc, /display-capture;\s*publickey-credentials-get/, 'maquinas.js debe asegurar display-capture y publickey-credentials-get en #despachoFrame');
+
+  const puestoSrc = readFileSync(join(repoRoot, 'despacho3d/puesto-agente.mjs'), 'utf8');
+  assert.match(puestoSrc, /querySelector\('\.m18-chat-selector-host'\)/, 'puesto-agente.mjs debe mover .m18-chat-selector-host a .puesto-chat-content');
+
+  const liveCoreSrc = readFileSync(join(repoRoot, 'despacho3d/live-voice-core.mjs'), 'utf8');
+  assert.match(liveCoreSrc, /_lastIdlePollAt.*60000/, 'chatTimer ocioso debe esperar 60s para no bloquear #station-send');
+
+  const wsSrc = readFileSync(join(repoRoot, 'despacho3d/agent-workspace-core.mjs'), 'utf8');
+  assert.match(wsSrc, /referrerPolicy=boardLink\.bridge\?'strict-origin-when-cross-origin':'no-referrer'/, 'PPP iframe debe enviar strict-origin-when-cross-origin para Cloudflare Pages');
+
+  const tpSrc = readFileSync(join(repoRoot, 'despacho3d/tu-palabra.mjs'), 'utf8');
+  assert.match(tpSrc, /case_id:\s*item\.case_id/, 'Tu Palabra debe enviar case_id en /tu-palabra/decide');
+
+  const cvSrc = readFileSync(join(repoRoot, 'despacho3d/council-view.mjs'), 'utf8');
+  assert.match(cvSrc, /\/council\/archive/, 'council-view.mjs debe exponer el botón de archivo de sesiones cerradas');
 });

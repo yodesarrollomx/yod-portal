@@ -79,6 +79,7 @@ export function mountPuestoAgente({dialog,sidebar,workspaceHost,workspace,getSel
   // The original disclosure remains open for the existing history lifecycle.
   const chatContent=element('div',undefined,'puesto-chat-content');sidebar.append(chatContent);
   const thread=element('div',undefined,'puesto-thread');thread.setAttribute('aria-label','Conversación e historial');chatContent.append(thread);move(byId('station-messages'),thread);move(dialog.querySelector('.voice-transcript-details'),thread);
+  const modelSelectorHost=dialog.querySelector('.m18-chat-selector-host');if(modelSelectorHost)move(modelSelectorHost,chatContent);
   move(form,chatContent);move(byId('station-message-status'),chatContent);move(byId('station-write'),chatContent);
   const composerTools=element('div',undefined,'puesto-composer-tools');form.append(composerTools);for(const id of ['voice-start','voice-interrupt','voice-stop','voice-play','station-send'])move(byId(id),composerTools);
   const prompts=element('div',undefined,'puesto-prompts');prompts.setAttribute('aria-label','Ideas para conversar');for(const label of ['¿Qué sigue?','Resumen del caso','¿Qué cambió?'])prompts.append(button(label,()=>{if(!valid())return;byId('station-message').value=label;byId('station-message').focus();}));chatContent.insertBefore(prompts,form);

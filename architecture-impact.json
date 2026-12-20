@@ -1,7 +1,7 @@
 {
   "model_revision": "2026-12-19.m18-v2.1",
   "proposal_id": "CHG-M18-V2-PORTAL-20261219",
-  "summary": "Resiliencia y reparación de carga de modelos e historial en El Despacho y Motores y Presupuesto: resuelve transporte dinámico getTransport y priorización/respaldo de autones conectados + estilos autónomos en os/motores-presupuesto.mjs y os/maquinas.js; elimina colisión transport_busy usando officeFastSessions en office-shell.mjs y carril independiente para resolveCurrent en os/despacho-conversation.js; aísla mints concurrentes por caseId en fast-lane.mjs; evita selects de voz vacíos y añade reintento automático y botón Reintentar en model-selector.mjs y live-voice-core.mjs; añade reintento 401 único en agent-workspace-core.mjs y reintento transitorio en conversation.mjs. 0/22 archivos PR #398 tocados y despacho3d/agents.js = 470 B intacto.",
+  "summary": "Ola A M18 v2 (Portal): expone el selector de modelos en Puesto 2 (Torre Ruiseñor) vía despacho3d/puesto-agente.mjs y model-selector.mjs; reduce el polling ocioso de chatTimer a 60s en live-voice-core.mjs manteniendo compatibilidad con chat-draft-polling; fija sec.hidden en os/maquinas.js para mantener #motores-presupuesto oculto en #/embudo y agrega allow=display-capture;publickey-credentials-get en #despachoFrame sin tocar os/despacho-section.js; actualiza referrerPolicy a strict-origin-when-cross-origin en agent-workspace-core.mjs para el puente PPP en Cloudflare Pages; envía case_id y refresca Consejo desde tu-palabra.mjs y agrega el botón Archivar cerradas (/council/archive) en council-view.mjs. 0/22 archivos PR #398 tocados y despacho3d/agents.js = 470 B intacto.",
   "components": [
     "EXT-DRIVE",
     "GAS-PORTERO",
