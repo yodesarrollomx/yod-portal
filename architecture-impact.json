@@ -1,7 +1,7 @@
 {
   "model_revision": "2026-12-19.m18-v2.1",
   "proposal_id": "CHG-M18-V2-PORTAL-20261219",
-  "summary": "Meta M18 v2 (Portal · Olas 1-3 + remediación R09): selector multi-modelo y presupuesto $40/$8 en Máquinas (os/motores-presupuesto.mjs), pantalla compartida read-only K=1 RAM y audio bidireccional Gemini Live WS en despacho3d/live-voice.mjs y screen-share.mjs, paneles diferidos Tu Palabra, Consejo v2, Borradores Amarillos (0 envíos automáticos) y Navegador Inteligente N1/N2, puente parent RPC WebAuthn L2 (yod:ppp:verify-approval/fence-claim) con preservación de metadatos de congelamiento PPP en project-station.mjs, y 0 cambios en los 16 archivos funcionales de Sala de Edición (PR #398) ni en despacho3d/agents.js (470 B).",
+  "summary": "Ajuste visual y de usabilidad en Motores y Presupuesto (os/styles.css, os/motores-presupuesto.mjs, os/maquinas.js): corrige contraste de selects/inputs en modo claro (usa --paper/--card/--ink en vez de --bg inexistente), añade margen inferior para que la barra flotante no tape Registrar Passkey, evita etiquetar privacidad bloqueada en proveedores enterprise_zero_retention sin clave (Gemini/Claude) y oculta Motores y Presupuesto fuera de Inicio (#/embudo, #/despacho). 0/16 archivos PR #398 tocados y despacho3d/agents.js = 470 B intacto.",
   "components": [
     "GAS-PORTERO",
     "SVC-AUTON-CLOUD",

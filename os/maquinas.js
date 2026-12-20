@@ -147,16 +147,25 @@
     }
     toggleBtn.addEventListener('click', function () { void abrir(); });
 
+    function syncVisibilidad() {
+      var hash = (typeof location !== 'undefined' && location.hash) ? location.hash : '';
+      var enOtraVista = /^#\/(embudo|despacho)(\/|$)/.test(hash);
+      var oculto = enOtraVista || anchor.classList.contains('hidden') || anchor.hidden === true;
+      sec.classList.toggle('hidden', oculto);
+      if (oculto) {
+        if (controller) { controller.dispose(); controller = null; }
+        host.hidden = true;
+        toggleBtn.textContent = 'Abrir configuración';
+      } else if (hash === '#motores' || hash === '#motores-presupuesto') {
+        void abrir();
+      }
+    }
+    syncVisibilidad();
     if (typeof MutationObserver === 'function') {
-      new MutationObserver(function () {
-        var oculto = anchor.classList.contains('hidden');
-        sec.classList.toggle('hidden', oculto);
-        if (oculto) {
-          if (controller) { controller.dispose(); controller = null; }
-          host.hidden = true;
-          toggleBtn.textContent = 'Abrir configuración';
-        }
-      }).observe(anchor, { attributes: true, attributeFilter: ['class'] });
+      new MutationObserver(syncVisibilidad).observe(anchor, { attributes: true, attributeFilter: ['class', 'hidden', 'style'] });
+    }
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('hashchange', syncVisibilidad);
     }
     window.YodMotoresPresupuesto = { abrir: abrir };
   }
