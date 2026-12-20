@@ -286,23 +286,23 @@ test('2. live-voice.mjs: envía selección M18-01 en /voice/session, soporta Web
   assert.equal(voice.snapshot().phase, 'listening');
   assert.equal(voice.snapshot().transport_type, 'webrtc');
 
-  // Start screen share -> attaches video track to WebRTC peer + posts /voice/screen-frame
+  // Start screen share -> sends JPEG frames via /voice/screen-frame without orphaned mid-call peer.addTrack() (no broken SDP renegotiation)
   assert.equal(await voice.startScreenShare(), true);
   await tick();
   assert.equal(voice.snapshot().screen_share_active, true);
-  assert.equal(peer.addedTracks.some(s => s.track === screenTrack), true, 'WebRTC video track attached');
+  assert.equal(peer.addedTracks.some(s => s.track === screenTrack), false, 'Screen share travels via /voice/screen-frame without unnegotiated WebRTC addTrack');
   const frameCall = calls.find(c => c.url.endsWith('/voice/screen-frame'));
   assert.ok(frameCall, 'POST /voice/screen-frame sent');
   assert.equal(frameCall.body.session_id, 'live-m18-webrtc');
   assert.equal(frameCall.body.mime_type, 'image/jpeg');
 
-  // Stop voice call -> auto-stops screen share, detaches video track & posts /voice/screen-stop
+  // Stop voice call -> auto-stops screen share & posts /voice/screen-stop (no zombie WebRTC video sender to remove)
   const stopping = voice.stop();
   await tick();
   peer.channel.onmessage({data: JSON.stringify({type: 'session.closed'})});
   await stopping;
   assert.equal(voice.snapshot().screen_share_active, false);
-  assert.equal(peer.removedSenders.length, 1, 'WebRTC video track detached on stop');
+  assert.equal(peer.removedSenders.length, 0, 'No orphaned WebRTC video sender was attached');
   const screenStopCall = calls.find(c => c.url.endsWith('/voice/screen-stop'));
   assert.ok(screenStopCall, 'POST /voice/screen-stop called on call_ended');
   assert.equal(screenStopCall.body.reason, 'call_ended');

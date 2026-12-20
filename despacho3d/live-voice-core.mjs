@@ -30,7 +30,7 @@ if (open) {
     '<p class="voice-eyebrow">Puesto del proyecto</p><h1 id="voice-title">Tu autón</h1><p id="voice-case">Comprobando proyecto…</p>' +
     '<section class="station-activity" aria-label="Trabajo actual"><small>AHORA</small><div id="voice-work">Consultando actividad…</div><p id="voice-task" role="status"></p><button id="voice-view-tasks">Ver pendientes</button><button id="voice-retry-actions" hidden>Comprobar acción pendiente</button></section>' +
     '<section class="voice-state-card" aria-labelledby="voice-connection-label"><h2 id="voice-connection-label">Conversación</h2><strong id="voice-phase">Disponible</strong><p id="voice-status" role="status">Habla cuando quieras.</p>' +
-    '<p id="voice-input" role="status"></p><p id="voice-experimental-note" class="voice-note m18-experimental-note" role="note" hidden></p><audio id="voice-audio" autoplay aria-label="Voz del autón"></audio><button id="voice-play" hidden>Activar sonido</button>' +
+    '<p id="voice-input" role="status"></p><p id="voice-experimental-note" class="voice-note m18-experimental-note" role="note" hidden></p><audio id="voice-audio" autoplay aria-label="Voz del autón"></audio><button id="voice-play" type="button" hidden>Reactivar audio</button>' +
     '<div class="voice-actions"><button id="voice-start" disabled>Hablar</button><button id="voice-interrupt" hidden>Escúchame</button><button id="voice-screen-share" type="button" disabled>Compartir pestaña (Ver contigo)</button><button id="voice-stop" hidden disabled>Finalizar</button></div>' +
     '<details class="voice-options"><summary>Audio y conexión</summary><button id="voice-mute" disabled>Silenciar micrófono</button><p class="voice-note">Voz generada por IA.</p>' +
     '<p id="voice-timing" class="voice-note"></p><p id="voice-context" role="status">El expediente se comprueba al conectar.</p><button id="voice-retry-context" hidden>Recuperar expediente</button></details></section>' +
@@ -41,7 +41,7 @@ if (open) {
   layout.className='voice-layout';sidebar.className='voice-sidebar';workspaceHost.className='voice-workspace';
   while(dialog.firstChild)sidebar.append(dialog.firstChild);layout.append(sidebar,workspaceHost);dialog.append(layout);
   const capsule=document.createElement('div');capsule.className='voice-capsule';
-  capsule.innerHTML='<button id="compact-mic" aria-label="Hablar"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8"/></svg></button><button id="compact-expand" aria-label="Abrir plan de potencial"><b id="compact-name">Tu autón</b><small id="compact-phase">Preparando voz…</small><span aria-hidden="true">↗</span></button><button id="compact-interrupt" hidden aria-label="Escúchame">Escúchame</button><button id="compact-stop" aria-label="Finalizar conversación">×</button><p id="compact-notice" role="status" hidden></p>';
+  capsule.innerHTML='<button id="compact-mic" aria-label="Hablar"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8"/></svg></button><button id="compact-expand" aria-label="Abrir plan de potencial"><b id="compact-name">Tu autón</b><small id="compact-phase">Preparando voz…</small><span aria-hidden="true">↗</span></button><button id="compact-interrupt" hidden aria-label="Escúchame">Escúchame</button><button id="compact-stop" aria-label="Finalizar conversación">×</button><button id="compact-play" type="button" hidden aria-label="Reactivar audio">Reactivar audio</button><p id="compact-notice" role="status" hidden></p>';
   const screenPill=document.createElement('div');screenPill.id='voice-screen-pill';screenPill.className='voice-screen-pill';screenPill.setAttribute('role','status');screenPill.setAttribute('aria-live','assertive');screenPill.hidden=true;
   const screenStopBtn=document.createElement('button');screenStopBtn.id='voice-screen-stop';screenStopBtn.type='button';screenStopBtn.className='voice-screen-stop-btn';screenStopBtn.textContent='AUTÓN VIENDO ESTA PESTAÑA · DETENER';
   screenPill.append(screenStopBtn);
@@ -271,7 +271,7 @@ if (open) {
         }
       }
   }
-  const voice = createLiveVoice({canOperate:()=>!accessPaused&&!!selection,actions:actionExecutor,sessions:officeFastSessions,audio: node('voice-audio'), forgetCredential:id=>officeFastSessions.forget(id,'voice'), mint: value => officeFastSessions.ensure(value.case_id,p=>transport.mintFastSession(p),{priority:true,channel:'voice'}),
+  const voice = createLiveVoice({canOperate:()=>!accessPaused&&!!selection,actions:actionExecutor,sessions:officeFastSessions,audio: node('voice-audio'), win: window, doc: document, forgetCredential:id=>officeFastSessions.forget(id,'voice'), mint: value => officeFastSessions.ensure(value.case_id,p=>transport.mintFastSession(p),{priority:true,channel:'voice'}),
     getVoiceModelSelection: () => modelSelector.getVoiceSelection(),
     onChange: renderVoiceState,
     onTranscript: receiveStationTranscript});
@@ -288,7 +288,7 @@ if (open) {
       setText('voice-transcript-label',freshTranscript&&fragments.length?'Transcripción anterior · se conserva mientras conectas':'Transcripción de esta conversación');
       setText('voice-phase',view.title);
       if(dialog.open&&!compactVoice&&selection?.goals?.ready&&!stopWatching)stopWatching=watchGoals(goalReader,{visible:()=>dialog.open&&!document.hidden&&!voice.snapshot().actions_pending});
-      const connectionNotice=state.screen_share_error|| (state.credential_pending?'La voz continúa. Recuperando la autorización antes de que venza.':state.session_ending?'Esta conversación se acerca al límite de duración. El puesto seguirá abierto para continuar.':state.notice);
+      const connectionNotice=state.screen_share_error|| (view.audioBlocked?'El navegador pausó el sonido. Toca «Reactivar audio» para escucharlo.':state.credential_pending?'La voz continúa. Recuperando la autorización antes de que venza.':state.session_ending?'Esta conversación se acerca al límite de duración. El puesto seguirá abierto para continuar.':state.notice);
       setText('voice-status',connectionNotice);
       setText('voice-input',state.phase!=='listening'?'':state.muted?'Micrófono en pausa.':state.local_speaking?'Te escucho.':state.input_received?'Tu voz está llegando a la conversación.':state.input_detected?'Tu micrófono detecta sonido. Aún no recibimos palabras.':'Micrófono abierto. Aún no recibimos palabras.');
       const selVoice = modelSelector.getVoiceSelection();
@@ -311,6 +311,7 @@ if (open) {
       node('voice-retry-context').hidden=!view.retryContext;
       node('voice-retry-context').disabled=state.context_retry_pending===true;
       node('voice-play').hidden=!view.audioBlocked;
+      node('compact-play').hidden=!view.audioBlocked;
       node('voice-start').hidden=live;
       node('voice-start').disabled=live||accessPaused||!selection?.can_enqueue||view.startDisabled;
       setText('voice-start',view.startDisabled?view.startLabel:state.phase==='error'?'Volver a intentar':'Hablar');
@@ -339,7 +340,7 @@ if (open) {
       node('compact-stop').setAttribute('aria-label',state.phase==='starting'?'Cancelar conexión':'Finalizar conversación');
       const warning=encounterNeedsMic||state.credential_pending||state.session_ending||state.phase==='error'||state.ended_remotely||state.interruption_error||state.playback_blocked||state.incomplete||state.pending||accessPaused;
       node('compact-notice').hidden=!warning;
-      setText('compact-notice',accessPaused?node('station-access').textContent:encounterNeedsMic?micConsentNotice:state.playback_blocked?'Pulsa el micrófono para activar el sonido.':state.incomplete||state.pending?view.history:connectionNotice);
+      setText('compact-notice',accessPaused?node('station-access').textContent:encounterNeedsMic?micConsentNotice:state.playback_blocked?'El navegador pausó el audio. Toca «Reactivar audio».':state.incomplete||state.pending?view.history:connectionNotice);
       puesto?.renderState({...state,accessPaused});
       interaction?.observe();
   }
@@ -438,6 +439,7 @@ if (open) {
   node('compact-interrupt').addEventListener('click',listen);
   node('station-menu').addEventListener('click',()=>window.YodAgentMenu?.showRadial(selection?.case_id));
   node('voice-play').addEventListener('click',()=>{void voice.playAudio();});
+  node('compact-play').addEventListener('click',()=>{void voice.playAudio();});
   node('voice-download').addEventListener('click',()=>{
     if(!fragments.length)return;
     const content=groupTranscriptFragments(fragments).map(g=>
@@ -541,7 +543,7 @@ if (open) {
     chat.close();
     modelSelector.dispose();
     void voice.stopScreenShare('panel_closed');
-    voice.abandon();
+    if (typeof voice.dispose === 'function') voice.dispose(); else voice.abandon();
     puesto?.dispose?.();
     workspace.dispose();
     portrait?.dispose?.();
