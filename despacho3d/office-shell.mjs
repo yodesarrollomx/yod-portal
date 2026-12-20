@@ -244,6 +244,7 @@ export function mountOfficeShell({
       } catch (err) {
         if (disposed || token !== circuloGen) return;
         circuloOpenWanted = false;
+        activePendingTicket = null;
         panelLoader.showFloatingPanelError('circulo', err, retryFn, {
           onClose: () => { circuloFacade.close('dismiss'); }
         });
@@ -255,6 +256,7 @@ export function mountOfficeShell({
   const circuloFacade = {
     __isLazyFacade: true,
     showRadial(caseId, opts) {
+      activePendingTicket = null;
       return invokeCirculo(rt => rt.showRadial?.(caseId, opts), () => circuloFacade.showRadial(caseId, opts));
     },
     showPending(caseId, opts) {
@@ -281,6 +283,7 @@ export function mountOfficeShell({
       return ticket;
     },
     openForCase(caseId, target) {
+      activePendingTicket = null;
       if (circuloRuntime) return circuloRuntime.openForCase?.(caseId, target) || Promise.resolve(false);
       return (async () => {
         const token = ++circuloGen;
@@ -321,6 +324,7 @@ export function mountOfficeShell({
   const circuloBtn = doc.getElementById('circulo-open');
   if (circuloBtn) {
     sceneController.on(circuloBtn, 'click', () => {
+      activePendingTicket = null;
       invokeCirculo(rt => rt.open?.(), () => circuloBtn.click());
     });
   }
@@ -603,7 +607,7 @@ export function mountOfficeShell({
   let tuPalabraAutoCheckedCase = null;
   function maybeBootTuPalabra(sel) {
     if (disposed || doc.hidden || !sel?.case_id || sel.can_enqueue !== true) return;
-    if (tuPalabraAutoCheckedCase === sel.case_id && tuPalabraRuntime) return;
+    if (tuPalabraAutoCheckedCase === sel.case_id && (tuPalabraRuntime || tuPalabraLoading)) return;
     tuPalabraAutoCheckedCase = sel.case_id;
     void ensureTuPalabra().then(rt => { if (!disposed && rt) void rt.refresh(); }).catch(() => {});
   }

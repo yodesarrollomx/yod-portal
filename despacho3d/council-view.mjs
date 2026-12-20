@@ -1,11 +1,11 @@
 import {COUNCIL_ROLES,AUTON_STAGES,STAGE_LABELS,COUNCIL_STATES,councilRoleName,validateCouncil} from './council-model.mjs?v=m1705';
 const isForbiddenError=e=>e?.status===403||['director_only_forbidden','forbidden'].includes(e?.code||e?.message);
 export function mountCouncil({container,request,getCase,canWrite=()=>false,onState=()=>{},doc=document,uuid=()=>crypto.randomUUID()}){
- let epoch=0,caseId=null,model=null,selected=null,pending=null,busy=false,reading=false,mustRefresh=false,hiddenForActor=false,notice='',draft='';
+ let epoch=0,caseId=null,model=null,selected=null,pending=null,busy=false,reading=false,mustRefresh=false,archiveRequired=false,hiddenForActor=false,notice='',draft='';
  const el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
  const button=(label,fn)=>{const b=el('button',label);b.type='button';b.onclick=fn;return b;};
  const current=()=>caseId&&caseId===getCase();
- function hideForbidden(){hiddenForActor=true;model=null;pending=null;notice='';container.replaceChildren();container.hidden=true;onState(null);}
+ function hideForbidden(){hiddenForActor=true;model=null;pending=null;archiveRequired=false;notice='';container.replaceChildren();container.hidden=true;onState(null);}
  function paint(){
   container.replaceChildren();if(!current()||hiddenForActor)return;
   container.hidden=false;
@@ -15,12 +15,20 @@ export function mountCouncil({container,request,getCase,canWrite=()=>false,onSta
   container.append(title,roster);
   const status=el('p',notice,'council-notice');status.setAttribute('role','status');container.append(status);
   const refresh=button(busy?'Consultando…':'Actualizar consejo',()=>void read());refresh.disabled=busy;container.append(refresh);
-  const archivableCount=model?(model.sessions||[]).filter(x=>['accepted','interrupted'].includes(x.state)).length:0;
-  if(model&&(archivableCount>0||(model.sessions||[]).length>=10)){
-   const archBtn=button(archivableCount>0?'Archivar cerradas ('+archivableCount+')':'Archivar sesiones cerradas',()=>void archiveClosed());
+  const sessions=model?(model.sessions||[]):[];
+  const archivableCount=sessions.filter(x=>['accepted','interrupted'].includes(x.state)).length;
+  const inactiveCount=sessions.filter(x=>!['queued','reviewing','correcting'].includes(x.state)).length;
+  const allowInactiveArchive=archivableCount===0&&(archiveRequired||sessions.length>=15);
+  const inactiveTargetCount=inactiveCount>0?inactiveCount:(allowInactiveArchive?sessions.length:0);
+  if(model&&(archivableCount>0||archiveRequired||sessions.length>=10)){
+   const label=archivableCount>0
+    ?'Archivar cerradas ('+archivableCount+')'
+    :(allowInactiveArchive&&inactiveTargetCount>0?'Archivar inactivas ('+inactiveTargetCount+')':'Archivar sesiones cerradas');
+   const archBtn=button(label,()=>void archiveClosed({includeInactive:allowInactiveArchive}));
    archBtn.className='council-archive-btn';
    archBtn.setAttribute('data-council-archive','true');
-   archBtn.disabled=busy||mustRefresh||!!pending||!canWrite()||archivableCount===0;
+   archBtn.setAttribute('data-council-archive-mode',allowInactiveArchive?'inactive':'closed');
+   archBtn.disabled=busy||mustRefresh||!!pending||!canWrite()||(allowInactiveArchive?inactiveTargetCount===0:archivableCount===0);
    container.append(archBtn);
   }
   if(!model)return;
@@ -85,7 +93,7 @@ export function mountCouncil({container,request,getCase,canWrite=()=>false,onSta
  }
  async function read(){
   if(busy||!current())return false;const own=epoch;busy=true;reading=true;notice='Consultando el registro del consejo…';paint();
-  try{const v=validateCouncil(await request('/council/read',{}),caseId);if(own!==epoch||!current())return false;hiddenForActor=false;model=v;mustRefresh=false;notice=pending?'Hay un envío sin confirmar. Comprueba la misma solicitud.':'';onState(model.sessions.at(-1)||null);return true;}
+  try{const v=validateCouncil(await request('/council/read',{}),caseId);if(own!==epoch||!current())return false;hiddenForActor=false;model=v;if((v.sessions||[]).length<15)archiveRequired=false;mustRefresh=false;notice=pending?'Hay un envío sin confirmar. Comprueba la misma solicitud.':'';onState(model.sessions.at(-1)||null);return true;}
   catch(e){
    if(own===epoch){
     if(isForbiddenError(e)){hideForbidden();return false;}
@@ -103,26 +111,39 @@ export function mountCouncil({container,request,getCase,canWrite=()=>false,onSta
    const out=await request('/council/run-milestone',{request_id:uuid(),session_id:s.id});
    if(own!==epoch||!current())return false;
    model=validateCouncil(out,caseId);
+   archiveRequired=false;
    notice='Consejo completo (3 modelos en paralelo) listo.';
    onState(model.sessions.at(-1)||null);
    return true;
   }catch(e){
    if(own===epoch){
     if(isForbiddenError(e)){hideForbidden();return false;}
-    notice=e?.message==='privacy_tier_blocked'?'Un modelo elegido para el Consejo no cumple privacidad para expediente privado. Revisa Motores y Presupuesto.':e?.message==='archive_required'?'Se alcanzó el límite de 15 sesiones activas del Consejo. Pulsa «Archivar cerradas» para liberar espacio.':'No se pudo completar el Consejo en paralelo. Tus revisiones anteriores se conservan.';
+    const code=e?.code||e?.message;
+    if(code==='archive_required'){
+     archiveRequired=true;
+     const closed=(model?.sessions||[]).filter(x=>['accepted','interrupted'].includes(x.state)).length;
+     notice=closed>0
+      ?'Se alcanzó el límite de 15 sesiones activas del Consejo. Pulsa «Archivar cerradas» para liberar espacio.'
+      :'Se alcanzó el límite de 15 sesiones activas del Consejo. Pulsa «Archivar inactivas» para liberar espacio.';
+    }else{
+     notice=code==='privacy_tier_blocked'?'Un modelo elegido para el Consejo no cumple privacidad para expediente privado. Revisa Motores y Presupuesto.':'No se pudo completar el Consejo en paralelo. Tus revisiones anteriores se conservan.';
+    }
    }
    return false;
   }finally{if(own===epoch){busy=false;if(!hiddenForActor)paint();}}
  }
- async function archiveClosed(){
+ async function archiveClosed({includeInactive=false}={}){
   if(busy||mustRefresh||!!pending||!current()||!canWrite())return false;
-  const own=epoch;busy=true;notice='Archivando sesiones cerradas del consejo…';paint();
+  const own=epoch;busy=true;notice=includeInactive?'Archivando sesiones inactivas del consejo…':'Archivando sesiones cerradas del consejo…';paint();
   try{
-   const out=await request('/council/archive',{request_id:uuid()});
+   const out=await request('/council/archive',{request_id:uuid(),...(includeInactive?{include_inactive:true}:{})});
    if(own!==epoch||!current())return false;
    model=validateCouncil(out,caseId);
+   archiveRequired=false;
    const n=Number.isInteger(out.archived_count)?out.archived_count:0;
-   notice=n>0?`Se archivaron ${n} sesión(es) cerrada(s) conservando su historial.`:'No había sesiones cerradas pendientes de archivar.';
+   notice=n>0
+    ?(includeInactive?`Se archivaron ${n} sesión(es) inactiva(s) conservando su historial.`:`Se archivaron ${n} sesión(es) cerrada(s) conservando su historial.`)
+    :(includeInactive?'No había sesiones inactivas pendientes de archivar.':'No había sesiones cerradas pendientes de archivar.');
    onState(model.sessions.at(-1)||null);
    return true;
   }catch(e){
@@ -154,6 +175,6 @@ export function mountCouncil({container,request,getCase,canWrite=()=>false,onSta
   if(model&&!model.sessions.some(x=>['queued','reviewing','correcting'].includes(x.state)))return false;
   return read();
  }
- return {open(id){if(id!==getCase())return false;if(caseId!==id){this.clear();caseId=id;}hiddenForActor=false;paint();void read();return true;},refresh,runMilestone,isHidden:()=>hiddenForActor,clear(){epoch++;caseId=null;model=null;selected=null;pending=null;busy=false;reading=false;mustRefresh=false;hiddenForActor=false;draft='';container.replaceChildren();onState(null);}};
+ return {open(id){if(id!==getCase())return false;if(caseId!==id){this.clear();caseId=id;}hiddenForActor=false;paint();void read();return true;},refresh,runMilestone,isHidden:()=>hiddenForActor,clear(){epoch++;caseId=null;model=null;selected=null;pending=null;busy=false;reading=false;mustRefresh=false;archiveRequired=false;hiddenForActor=false;draft='';container.replaceChildren();onState(null);}};
 }
 
