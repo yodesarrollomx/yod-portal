@@ -130,7 +130,7 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
   let inputMonitor = null, remoteSpeechObserved = false, automaticInterruptionId = null;
   let credentialRenewal = null, credentialRetryAt = 0, sessionPinRelease = null;
   let closeReceipt = null, receiptTimer = null, leaving = false;
-  let transportType = 'webrtc', screenShare = null, screenVideoSender = null;
+  let transportType = 'webrtc', screenShare = null;
   let gestureRecoveryCleanup = null, visibilityRecoveryCleanup = null;
   let geminiStreamAbort = null, geminiCaptureAbort = null, geminiCaptureCtx = null, geminiCaptureSource = null, geminiCaptureNode = null, geminiCaptureWorkletUrl = null;
   let geminiPlaybackCtx = null, geminiNextPlayTime = 0, geminiAudioSendInFlight = false;
@@ -166,9 +166,9 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
   }
   function needsAudioRecovery() {
     if (!isAudioSessionActive()) return false;
-    if (state.playback_blocked === true) return true;
+    if (!state.output_paused && state.playback_blocked === true) return true;
     if (transportType === 'websocket') {
-      if (geminiPlaybackCtx && geminiPlaybackCtx.state === 'suspended') return true;
+      if (!state.output_paused && geminiPlaybackCtx && geminiPlaybackCtx.state === 'suspended') return true;
       if (geminiCaptureCtx && geminiCaptureCtx.state === 'suspended') return true;
     }
     return false;
@@ -222,7 +222,7 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
       detachAudioRecoveryListeners();
       return false;
     }
-    if (state.playback_blocked === true || (transportType === 'websocket' && geminiPlaybackCtx && geminiPlaybackCtx.state === 'suspended')) {
+    if (!state.output_paused && (state.playback_blocked === true || (transportType === 'websocket' && geminiPlaybackCtx && geminiPlaybackCtx.state === 'suspended'))) {
       const ok = await playAudio();
       if (!ok) stillBlocked = true;
     }
@@ -237,6 +237,7 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
     detachGestureRecovery();
     return true;
   }
+  const GESTURE_IGNORE_SELECTOR = '#voice-stop, #compact-stop, .voice-close, #voice-interrupt, #compact-interrupt, #voice-mute, #voice-play, #compact-play';
   function ensureGestureRecovery() {
     if (gestureRecoveryCleanup || !isAudioSessionActive()) return;
     const target = (win && typeof win.addEventListener === 'function')
@@ -244,7 +245,9 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
       : (doc && typeof doc.addEventListener === 'function' ? doc : null);
     if (!target) return;
     const ownEpoch = epoch;
-    const onGesture = () => {
+    const onGesture = ev => {
+      if (ev?.type === 'keydown' && ev.key === 'Escape') return;
+      if (ev?.target?.closest?.(GESTURE_IGNORE_SELECTOR)) return;
       detachGestureRecovery();
       void attemptAudioAutoRecovery(ownEpoch);
     };
@@ -286,14 +289,7 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
     }
     return value;
   }
-  function detachScreenTrack() {
-    if (screenVideoSender && peer && typeof peer.removeTrack === 'function') {
-      try { peer.removeTrack(screenVideoSender); } catch {}
-    }
-    screenVideoSender = null;
-  }
   async function stopScreenShare(reason = 'user_stopped') {
-    detachScreenTrack();
     const ctrl = screenShare;
     screenShare = null;
     if (ctrl) {
@@ -355,7 +351,6 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
       },
       onStop: async (reason) => {
         if (screenShare === ctrl) screenShare = null;
-        detachScreenTrack();
         publish({screen_share_active: false, screen_share_reason: reason});
         if (!stopNotified && boundSid && credential && ownEpoch === epoch) {
           stopNotified = true;
@@ -376,7 +371,6 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
       return true;
     } catch (error) {
       if (screenShare === ctrl) screenShare = null;
-      detachScreenTrack();
       const msg = error?.name === 'NotAllowedError'
         ? 'Compartir pestaña fue cancelado.'
         : (error?.message === 'screen_share_unavailable'
@@ -909,7 +903,6 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
     detachAudioRecoveryListeners();
     sessionPinRelease?.(); sessionPinRelease = null;
     interactionSent.clear();
-    detachScreenTrack();
     stopGeminiAudio();
     if (screenShare) { const sc = screenShare; screenShare = null; void sc.stop('call_ended'); }
     inputMonitor?.close();inputMonitor=null;

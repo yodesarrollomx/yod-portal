@@ -274,6 +274,10 @@ test('Ola E #7: startScreenShare en WebRTC usa /voice/screen-frame sin peer.addT
   await stopping;
   assert.equal(peer.removedSenders.length, 0);
   assert.ok(calls.some(c => c.url.endsWith('/voice/screen-stop')));
+
+  // Audit #3 (BAJO #7): dead code screenVideoSender / detachScreenTrack completely removed
+  const liveVoiceSrc = fs.readFileSync(path.join(ROOT, 'despacho3d/live-voice.mjs'), 'utf8');
+  assert.doesNotMatch(liveVoiceSrc, /\bscreenVideoSender\b|\bdetachScreenTrack\b/, 'Código muerto WebRTC screenVideoSender/detachScreenTrack debe eliminarse');
 });
 
 // ============================================================================
@@ -505,14 +509,133 @@ test('Ola E #12 (Gemini WS + UI): AudioContext suspendido se recupera en pointer
   assert.equal(doc.count('visibilitychange'), 0);
   assert.equal(win.count('pointerdown'), 0);
 
-  // UI contract in live-voice-core.mjs: visible Reactivar audio button bound to playAudio()
+  // UI contract in live-voice-core.mjs & live-voice.css:
+  // Audit #1 (ALTO #12): #compact-play spans full grid row (grid-column:1/-1; min-height:40px; padding:8px 12px)
+  // and sits AFTER #compact-stop so #compact-stop (×) never gets pushed to a second row on 390px viewports.
   const coreSrc = fs.readFileSync(path.join(ROOT, 'despacho3d/live-voice-core.mjs'), 'utf8');
   assert.match(coreSrc, /<button id="voice-play" type="button" hidden>Reactivar audio<\/button>/);
-  assert.match(coreSrc, /<button id="compact-play" type="button" hidden aria-label="Reactivar audio">Reactivar audio<\/button>/);
+  assert.match(coreSrc, /<button id="compact-stop"[^>]*>×<\/button><button id="compact-play" type="button" hidden aria-label="Reactivar audio">Reactivar audio<\/button>/);
   assert.match(coreSrc, /node\('voice-play'\)\.hidden=!view\.audioBlocked;/);
   assert.match(coreSrc, /node\('compact-play'\)\.hidden=!view\.audioBlocked;/);
   assert.match(coreSrc, /node\('voice-play'\)\.addEventListener\('click',\(\)=>\{void voice\.playAudio\(\);\}\);/);
   assert.match(coreSrc, /node\('compact-play'\)\.addEventListener\('click',\(\)=>\{void voice\.playAudio\(\);\}\);/);
+
+  const cssSrc = fs.readFileSync(path.join(ROOT, 'despacho3d/live-voice.css'), 'utf8');
+  const compactPlayRule = cssSrc.match(/#compact-play\{[^}]+\}/)?.[0] || '';
+  assert.match(compactPlayRule, /grid-column:\s*1\s*\/\s*-1/);
+  assert.match(compactPlayRule, /min-height:\s*40px/);
+  assert.match(compactPlayRule, /padding:\s*8px 12px/);
+});
+
+test('Ola E #12 (Audit #2 MEDIO): onGesture ignora Escape y controles de voz, y attemptAudioAutoRecovery respeta output_paused', async () => {
+  const {createLiveVoice} = await import('../despacho3d/live-voice.mjs');
+  const win = makeEventTarget();
+  const doc = makeEventTarget();
+  doc.visibilityState = 'visible';
+
+  const audioTrack = {kind: 'audio', enabled: true, stops: 0, stop() { this.stops++; }};
+  const audioStream = {getTracks: () => [audioTrack], getAudioTracks: () => [audioTrack]};
+  let peer;
+  class FakePeer {
+    constructor() {
+      peer = this;
+      this.connectionState = 'connected';
+      this.iceGatheringState = 'complete';
+      this.channel = {readyState: 'open', send() {}, close() {}};
+    }
+    createDataChannel() { return this.channel; }
+    addTrack() {}
+    async createOffer() { return {type: 'offer', sdp: 'v=0\r\noffer'}; }
+    async setLocalDescription(v) { this.localDescription = v; }
+    async setRemoteDescription(v) { this.remoteDescription = v; }
+    close() {}
+  }
+
+  let allowPlay = false;
+  let playCalls = 0;
+  const audio = {
+    srcObject: null,
+    muted: false,
+    pause() {},
+    async play() {
+      playCalls++;
+      if (!allowPlay) throw Object.assign(new Error('NotAllowedError'), {name: 'NotAllowedError'});
+    }
+  };
+
+  const voice = createLiveVoice({
+    audio,
+    Peer: FakePeer,
+    win,
+    doc,
+    media: {getUserMedia: async () => audioStream},
+    schedule: () => 99,
+    cancel: () => {},
+    mint: async ({case_id}) => ({
+      ok: true, case_id, token: 'D'.repeat(30) + '.' + 'd'.repeat(64),
+      endpoint: CLOUD_ENDPOINT, expires_at: Date.now() + 600_000
+    }),
+    fetchImpl: async url => {
+      if (url.endsWith('/voice/session')) return {ok: true, json: async () => ({ok: true, mode: 'basic', session: {id: 'live-audit-2'}, transport: {type: 'webrtc', sdp: 'v=0\r\nanswer'}})};
+      if (url.endsWith('/voice/close')) return {ok: true, json: async () => ({ok: true, active: false, finalized: true, fragments: 0, blocks: 0, saved: 0, pending: 0, incomplete: false})};
+      return {ok: true, json: async () => ({ok: true, active: true, started: true, context_ready: true, expires_at: Date.now() + 600_000, fragments: 0, blocks: 0, saved: 0, pending: 0})};
+    }
+  });
+
+  assert.equal(await voice.start('case-audit-2'), true);
+  peer.channel.onmessage({data: JSON.stringify({type: 'session.started'})});
+  await tick();
+
+  peer.ontrack({streams: [{id: 'remote-audit-2'}]});
+  await tick();
+  assert.equal(voice.snapshot().playback_blocked, true);
+  assert.equal(win.count('pointerdown'), 1);
+
+  allowPlay = true;
+  const beforeIgnored = playCalls;
+
+  // 1) Escape keydown must be ignored (no phantom playAudio, listener remains armed)
+  win.dispatch('keydown', {type: 'keydown', key: 'Escape'});
+  await tick();
+  assert.equal(playCalls, beforeIgnored, 'Escape jamás dispara playAudio()');
+  assert.equal(win.count('keydown'), 1);
+
+  // 2) pointerdown on any voice control button must be ignored (prevents phantom audio & double playAudio)
+  for (const sel of ['#voice-stop', '#compact-stop', '.voice-close', '#voice-interrupt', '#compact-interrupt', '#voice-mute', '#voice-play', '#compact-play']) {
+    const target = {closest: s => (s.includes(sel) ? {matched: sel} : null)};
+    win.dispatch('pointerdown', {type: 'pointerdown', target});
+  }
+  await tick();
+  assert.equal(playCalls, beforeIgnored, 'pointerdown en controles de voz no debe disparar playAudio() antes del click');
+  assert.equal(win.count('pointerdown'), 1);
+
+  // 3) When output_paused === true (after interrupt()), neither pointerdown nor visibilitychange may call playAudio()
+  assert.equal(voice.interrupt(), true);
+  assert.equal(voice.snapshot().output_paused, true);
+  const neutralTarget = {closest: () => null};
+  win.dispatch('pointerdown', {type: 'pointerdown', target: neutralTarget});
+  doc.visibilityState = 'visible';
+  doc.dispatch('visibilitychange');
+  await tick();
+  assert.equal(playCalls, beforeIgnored, 'Con output_paused=true jamás se reproduce audio fantasma');
+
+  // 4) Unpausing via resumeAudio() resumes normally; blocking again & tapping neutral element recovers cleanly
+  allowPlay = false;
+  assert.equal(voice.resumeAudio(), true);
+  await tick();
+  assert.equal(voice.snapshot().output_paused, false);
+  assert.equal(voice.snapshot().playback_blocked, true);
+  assert.equal(win.count('pointerdown'), 1);
+
+  allowPlay = true;
+  const beforeRealTap = playCalls;
+  win.dispatch('pointerdown', {type: 'pointerdown', target: neutralTarget});
+  await tick();
+  assert.equal(playCalls, beforeRealTap + 1, 'Toque fuera de controles sí dispara recuperación automática');
+  assert.equal(voice.snapshot().playback_blocked, false);
+  assert.equal(win.count('pointerdown'), 0);
+
+  voice.dispose();
 });
 
 // ============================================================================

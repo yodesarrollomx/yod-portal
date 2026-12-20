@@ -11,7 +11,7 @@
 .voice-state-card #voice-save{font-weight:400}
 .voice-state-card button,#voice-download,#voice-view-tasks,#voice-retry-actions{font:inherit;font-size:14px;border:1px solid #b6c4be;border-radius:10px;padding:10px 12px;background:#fff;color:#20343c;cursor:pointer}
 #voice-play{width:100%;margin-top:10px;background:#20343c;color:#fff}
-#compact-play{border:0;border-radius:999px;padding:0 12px;background:#20343c;color:#fff;font:inherit;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap}
+#compact-play{grid-column:1/-1;min-height:40px;border:0;border-radius:999px;padding:8px 12px;background:#20343c;color:#fff;font:inherit;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap}
 .voice-actions{margin:12px 0 0}
 .voice-actions button{flex:1 1 auto}
 #voice-stop{border-color:#9f5348}
