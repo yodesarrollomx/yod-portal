@@ -136,9 +136,11 @@ export function mountMotoresPresupuesto({
       const opt = doc.createElement('option');
       opt.value = entry.canonical_id;
       const hint = formatTariffHint(entry.tariff);
-      const flags = [!entry.configured ? 'sin clave' : '', entry.eligible_for_private_case === false ? 'privacidad bloqueada' : ''].filter(Boolean).join(', ');
+      const privacyBlocked = entry.privacy_tier === 'public_free_tier'
+        || (entry.configured && entry.eligible_for_private_case === false);
+      const flags = [!entry.configured ? 'sin clave' : '', privacyBlocked ? 'privacidad bloqueada' : ''].filter(Boolean).join(', ');
       opt.textContent = `${PROVIDER_LABELS[entry.provider] || entry.provider} · ${entry.model}${hint ? ' (' + hint + ')' : ''}${flags ? ' [' + flags + ']' : ''}`;
-      if (!entry.configured || entry.eligible_for_private_case === false) opt.disabled = true;
+      if (!entry.configured || privacyBlocked) opt.disabled = true;
       selectEl.append(opt);
     }
     if (currentValue) selectEl.value = currentValue;

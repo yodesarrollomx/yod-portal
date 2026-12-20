@@ -212,19 +212,22 @@ body[data-workspace-route="despacho"] .chn-pastilla{bottom:calc(196px + env(safe
 @media(max-width:680px){body[data-workspace-route="despacho"]{--despacho-topbar-height:calc(60px + env(safe-area-inset-top))}}
 
 /* M18-01 · Panel Motores y Presupuesto (Dirección, carga diferida) */
-.motores-panel{display:flex;flex-direction:column;gap:16px;padding:16px;border:1px solid var(--line,rgba(255,255,255,.12));border-radius:14px;background:var(--surface,rgba(255,255,255,.03))}
-.motores-status{margin:0;font-size:13px;color:var(--muted,#9ea8a4)}
-.motores-block h3,.motores-providers h3{margin:0 0 8px;font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted,#9ea8a4)}
+.motores-section{padding-bottom:96px}
+.motores-panel{display:flex;flex-direction:column;gap:16px;padding:20px;border:1px solid var(--line,#e1dacb);border-radius:14px;background:var(--card,#fff);color:var(--ink,#17140f);box-shadow:var(--shadow,0 12px 32px rgba(23,20,15,.06))}
+.motores-status{margin:0;font-size:13px;color:var(--muted,#5f594e)}
+.motores-block h3,.motores-providers h3{margin:0 0 8px;font-size:12px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted,#5f594e)}
 .motores-provider-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px}
-.motores-provider-chip{padding:8px 10px;border-radius:10px;border:1px solid var(--line,rgba(255,255,255,.12));display:flex;flex-direction:column;gap:2px}
-.motores-provider-chip.is-ok{border-color:rgba(46,160,104,.55)}
-.motores-provider-chip.is-off{opacity:.65}
-.motores-provider-chip small{font-size:11px;color:var(--muted,#9ea8a4)}
+.motores-provider-chip{padding:9px 11px;border-radius:10px;border:1px solid var(--line,#e1dacb);background:var(--paper,#f6f3ed);color:var(--ink,#17140f);display:flex;flex-direction:column;gap:2px}
+.motores-provider-chip.is-ok{border-color:rgba(57,116,75,.55);background:rgba(57,116,75,.07)}
+.motores-provider-chip.is-off{opacity:.72}
+.motores-provider-chip small{font-size:11px;color:var(--muted,#5f594e)}
 .motores-preset-row,.motores-case-row,.motores-budget-row{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end}
 .motores-lanes-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px;margin-bottom:10px}
-.motores-field{display:flex;flex-direction:column;gap:4px;font-size:12px}
-.motores-field select,.motores-field input,.motores-case-row select{padding:7px 9px;border-radius:8px;border:1px solid var(--line,rgba(255,255,255,.18));background:var(--bg,#111417);color:inherit;font:inherit}
-.motores-btn{padding:7px 12px;border-radius:8px;border:1px solid var(--line,rgba(255,255,255,.2));background:transparent;color:inherit;font:inherit;font-size:13px;cursor:pointer}
+.motores-field{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--ink,#17140f)}
+.motores-field select,.motores-field input,.motores-case-row select{padding:8px 10px;border-radius:8px;border:1px solid var(--line,#d6cebe);background:var(--paper,#f6f3ed);color:var(--ink,#17140f);font:inherit;min-height:38px}
+.motores-field select option,.motores-case-row select option{background:var(--card,#fff);color:var(--ink,#17140f)}
+.motores-btn{padding:8px 13px;border-radius:8px;border:1px solid var(--line,#d6cebe);background:var(--paper,#f6f3ed);color:var(--ink,#17140f);font:inherit;font-size:13px;min-height:38px;cursor:pointer}
+.motores-btn:hover:not(:disabled){border-color:var(--gold,#9a7b3f)}
 .motores-btn.is-active,.motores-btn-primary{background:#2d6a4f;border-color:#2d6a4f;color:#fff}
 .motores-btn:disabled{opacity:.45;cursor:default}
-.motores-spend-line{margin:8px 0 0;font-size:13px;font-variant-numeric:tabular-nums}
+.motores-spend-line{margin:8px 0 0;font-size:13px;font-variant-numeric:tabular-nums;color:var(--ink,#17140f)}
