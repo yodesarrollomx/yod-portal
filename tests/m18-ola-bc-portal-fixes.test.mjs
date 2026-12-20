@@ -156,6 +156,6 @@ test('Ola C #15, #16, #27, #28, #31: source contracts in office-shell, agent-wor
   assert.match(shellSrc, /activePendingTicket/);
   assert.match(shellSrc, /maybeBootTuPalabra/);
   assert.match(wsSrc, /\/council\/run-milestone.*\/computer\/research.*120000/);
-  assert.match(wsSrc, /refresh\(\{skipCouncil:id==='meeting'\}\)/);
+  assert.match(wsSrc, /council\._lastOpenAt=Date\.now\(\)/);
   assert.match(officeSrc, /webglcontextrestored[\s\S]{0,220}fallback[\s\S]{0,120}view = '3d'/);
 });
