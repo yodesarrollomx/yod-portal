@@ -501,7 +501,7 @@ export function mountMotoresPresupuesto({
       const outWrap = doc.createElement('div');
       outWrap.className = 'motores-passkey-output';
       const outLabel = doc.createElement('p');
-      outLabel.textContent = 'Copia este JSON público en Render → YOD_HUMAN_WEBAUTHN_CREDENTIALS_JSON:';
+      outLabel.textContent = 'Copia este JSON público en Render → YOD_HUMAN_WEBAUTHN_CREDENTIALS_JSON (incluye las llaves previas configuradas en el servidor; si usas otro dominio como github.io, enrola ahí también para sumar ambas llaves):';
       const outArea = doc.createElement('textarea');
       outArea.readOnly = true;
       outArea.rows = 8;

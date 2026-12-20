@@ -555,7 +555,10 @@ function release(e, cancel = false) {
     win.dispatchEvent(new CustomEvent('yod-office-view-unavailable'));
   });
   on(renderer.domElement, 'webglcontextrestored', () => {
-    rendererLost = false; shadowBaked = false; renderer.shadowMap.needsUpdate = true; dirty = true; last = performance.now(); syncFrameBudget();
+    rendererLost = false; shadowBaked = false; renderer.shadowMap.needsUpdate = true; dirty = true; last = performance.now();
+    if ($('#fallback')) $('#fallback').hidden = true;
+    if (win.despacho) win.despacho.view = '3d';
+    syncFrameBudget();
   });
 
   const api = {
