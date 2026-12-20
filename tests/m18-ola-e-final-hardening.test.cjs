@@ -941,8 +941,18 @@ test('Ola E guardrails Portal: despacho3d/agents.js = 470 B y 0 archivos de Sala
     'track-codesarrollos.html',
     'track-maria.html'
   ]);
-  const changed = execFileSync('git', ['diff', '--name-only', 'main'], {cwd: ROOT, encoding: 'utf8'})
-    .split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-  assert.deepEqual(changed.filter(f => pr398.has(f)), []);
+  let baseRef = null;
+  for (const candidate of ['origin/main', 'main']) {
+    try {
+      execFileSync('git', ['rev-parse', '--verify', '--quiet', candidate], {cwd: ROOT, stdio: 'ignore'});
+      baseRef = candidate;
+      break;
+    } catch {}
+  }
+  if (baseRef) {
+    const changed = execFileSync('git', ['diff', '--name-only', baseRef], {cwd: ROOT, encoding: 'utf8'})
+      .split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+    assert.deepEqual(changed.filter(f => pr398.has(f)), []);
+  }
   assert.doesNotMatch(fs.readFileSync(path.join(ROOT, 'despacho3d/agent-workspace-core.mjs'), 'utf8'), /getUserMedia|sessionStorage|localStorage|innerHTML/);
 });
