@@ -1295,12 +1295,58 @@ test('Menores M2, M3, M4: agent-menu consulta YodRoomWork, room-work-runtime aí
     officeFastSessions.forget();
   }
 
-  // M4: agent-workspace-core re-verifies own !== generation || disposed after await r.json() on 403; mobile CSS bounds voice-state-card
+  // M4 + R2: agent-workspace-core re-verifies own !== generation || disposed after await r.json() on 403; mobile CSS bounds voice-state-card and uses position:fixed on .voice-options[open] so overflow-y:auto never clips Audio y conexión
   const wsSrc = fs.readFileSync(path.join(ROOT, 'despacho3d/agent-workspace-core.mjs'), 'utf8');
   assert.match(wsSrc, /if\(r\.status===403\)\{[\s\S]*?await r\.json\(\)[\s\S]*?if\(own!==generation\|\|disposed\)throw Error\('session_changed'\);/);
   const wsCss = fs.readFileSync(path.join(ROOT, 'despacho3d/agent-workspace.css'), 'utf8');
   const mobSection = wsCss.slice(wsCss.indexOf('@media(max-width:850px){'));
   assert.match(mobSection, /\.voice-sidebar \.voice-state-card\{[^}]*max-height:\s*132px;[^}]*overflow-y:\s*auto/);
+  assert.match(mobSection, /\.voice-sidebar \.voice-options\[open\]\{[^}]*position:\s*fixed;[^}]*bottom:\s*136px/);
+
+  // R1: reopening same case with open(selection, 'ppp') stays silent so Puesto 2 (Ruiseñor) lands in conversation instead of jumping to PPP
+  {
+    const {createWorkspace} = await import('../despacho3d/agent-workspace-core.mjs');
+    const {doc} = makeMiniDom();
+    const container = doc.createElement('div');
+    doc.body.append(container);
+    const sel = {
+      case_id: 'torre-ruisenor',
+      name: 'Torre Ruiseñor',
+      can_enqueue: true,
+      agent_ready: true,
+      goals: {ready: false},
+      ppp: {case_id: 'torre-ruisenor', board_case_id: 'b-rui', url: 'https://yodesarrollomx.github.io/potenciales-yod/mixto.html?open=b-rui'}
+    };
+    const viewEvents = [];
+    const win = {
+      location: {href: 'https://yod-portal.pages.dev/despacho3d/', origin: 'https://yod-portal.pages.dev'},
+      crypto: globalThis.crypto,
+      CustomEvent: function(t, o) { this.type = t; this.detail = o?.detail; },
+      fetch: async () => Response.json({ok: true, server_at: new Date().toISOString(), tablero: null, proposals: [], sessions: [], items: [], drafts: []}),
+      addEventListener() {},
+      removeEventListener() {},
+      dispatchEvent(ev) { if (ev?.type === 'yod-workspace-view') viewEvents.push(ev.detail); }
+    };
+    const prevCE = global.CustomEvent; global.CustomEvent = win.CustomEvent;
+    const transport = {
+      async read({case_id}) { return {ok: true, case_id, source_revision: 'sr-1', state: {case_id, revision: 'sr-1', active_job_id: '', updated_at: '2026-12-20T12:00:00.000Z'}, context: {identity: {case_id, name: sel.name}, documents: []}}; },
+      async mintFastSession({case_id}) { return {ok: true, case_id, endpoint: CLOUD_ENDPOINT, token: makeFastToken(case_id), expires_at: Date.now() + 300_000, channel: 'human_ui'}; },
+      onMessage() { return () => {}; },
+      dispose() {}
+    };
+    try {
+      const ws = createWorkspace({mountAvatarCard: () => ({open() {}, clear() {}, dispose() {}}), container, getSelection: () => sel, transport, ownsTransport: false, win, doc});
+      t.after(() => ws.dispose());
+      ws.open(sel, 'ppp');
+      ws.setActive(false);
+      ws.open(sel, 'ppp');
+      assert.deepEqual(viewEvents, [], 'Reabrir el mismo caso con open(sel, "ppp") NO debe despachar yod-workspace-view para no sacar a Ruiseñor de Conversación');
+      ws.setTab('ppp');
+      assert.deepEqual(viewEvents, [{case_id: 'torre-ruisenor', tab: 'ppp'}], 'Un cambio explícito setTab("ppp") SÍ despacha yod-workspace-view');
+    } finally {
+      if (prevCE === undefined) delete global.CustomEvent; else global.CustomEvent = prevCE;
+    }
+  }
 });
 
 // ============================================================================

@@ -98,7 +98,7 @@ const TU_PALABRA_CSS = `
 .tp-btn-milestone{background:#fff8eb;border-color:#b78a53;color:#6e4b16;font-weight:600}
 .tp-btn[disabled]{opacity:.55;cursor:not-allowed}
 .tp-fab{position:fixed;right:24px;top:148px;bottom:auto;z-index:8;display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:8px 14px;border:1px solid #234f4a;border-radius:999px;background:#234f4a;color:#fff;font:600 13px/1.2 system-ui,-apple-system,sans-serif;box-shadow:0 6px 20px rgba(0,0,0,.22);cursor:pointer;max-width:calc(100vw - 32px)}
-.tp-drawer{position:fixed;right:24px;top:200px;bottom:auto;z-index:8;width:min(480px,calc(100vw - 24px));max-height:min(62dvh,calc(100dvh - 280px));overflow-y:auto;overflow-x:hidden;background:#fbfaf5;border:1px solid #c6cbc0;border-radius:18px;box-shadow:0 16px 40px rgba(0,0,0,.28);padding:12px}
+.tp-drawer{position:fixed;right:24px;top:200px;bottom:auto;z-index:8;width:min(480px,calc(100vw - 24px));max-height:min(62dvh,calc(100dvh - 332px));overflow-y:auto;overflow-x:hidden;background:#fbfaf5;border:1px solid #c6cbc0;border-radius:18px;box-shadow:0 16px 40px rgba(0,0,0,.28);padding:12px}
 @media(max-width:700px){
   .tp-fab{right:10px;top:216px;bottom:auto;padding:8px 12px}
   .tp-drawer{right:8px;left:8px;top:264px;bottom:auto;width:auto;max-height:calc(100dvh - 340px);padding:10px}

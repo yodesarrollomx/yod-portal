@@ -159,7 +159,7 @@
  .voice-sidebar .voice-actions button{flex:1 1 auto;font-size:12px;min-height:40px;padding:8px 11px;width:auto}
  .voice-sidebar .voice-options{position:absolute;right:12px;top:6px;bottom:auto;margin:0;padding:0;border:0;max-width:calc(100vw - 24px)}
  .voice-sidebar .voice-options>summary{font-size:10px;min-height:24px;padding:4px 8px;text-align:right}
- .voice-sidebar .voice-options[open]{top:auto;bottom:100%;z-index:12;width:280px;background:#fffdf8;border:1px solid #d8ded3;border-radius:14px;padding:12px;box-shadow:0 12px 32px #12372b20;max-height:55dvh;overflow:auto}
+ .voice-sidebar .voice-options[open]{position:fixed;right:12px;top:auto;bottom:136px;z-index:12;width:min(280px,calc(100vw - 24px));background:#fffdf8;border:1px solid #d8ded3;border-radius:14px;padding:12px;box-shadow:0 12px 32px #12372b20;max-height:55dvh;overflow:auto}
  .voice-sidebar .station-chat{position:absolute;left:12px;right:12px;bottom:142px;margin:0;padding:0 14px;background:#fffdf8;border:1px solid #d8ded3;border-radius:14px;z-index:7;box-shadow:0 4px 20px #12372b10;font-size:12px}
  .voice-sidebar .station-chat>summary{padding:10px 0;box-sizing:border-box;min-height:42px}
  .voice-sidebar .station-chat[open]{max-height:60dvh;overflow:auto;overscroll-behavior:contain;padding-bottom:14px;box-shadow:0 12px 36px #12372b30}
