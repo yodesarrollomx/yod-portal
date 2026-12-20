@@ -126,7 +126,7 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
   schedule = setInterval, cancel = clearInterval, closeTimeout = 20000, disconnectGrace = 12000, maxStatusFailures = 3, startTimeout = 60000, signallingTimeout = 90000,
   captureReadyTimeout = 1500, audioQueueMaxBytes = 262144, audioPostMaxRetries = 1, audioPostRetryDelayMs = 40,
   getVoiceModelSelection = null, screenShareFactory = createScreenShareController, screenShareOptions = {}} = {}) {
-  let typedMessage = null, typing = false;
+  let typedMessage = null, typing = false, textSendSeq = 0;
   let inputMonitor = null, remoteSpeechObserved = false, automaticInterruptionId = null;
   let credentialRenewal = null, credentialRetryAt = 0, sessionPinRelease = null;
   let closeReceipt = null, receiptTimer = null, leaving = false;
@@ -902,7 +902,7 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
   function release() {
     detachAudioRecoveryListeners();
     sessionPinRelease?.(); sessionPinRelease = null;
-    typedMessage = null; typing = false;
+    typedMessage = null; typing = false; textSendSeq++;
     interactionSent.clear();
     stopGeminiAudio();
     if (screenShare) { const sc = screenShare; screenShare = null; void sc.stop('call_ended'); }
@@ -1033,7 +1033,7 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
     if (!stream && !sessionId && state.phase !== 'starting') return Promise.resolve(state);
     void stopScreenShare('call_ended');
     inputMonitor?.close();inputMonitor=null;
-    typedMessage=null;typing=false;
+    typedMessage=null;typing=false;textSendSeq++;
     publish({phase: 'closing', local_speaking:false, screen_share_active: false, text_pending: false, text_sending: false, text_notice: '', notice: 'Finalizando conversación y comprobando el historial…'});
     // Silence immediately; keep transport and transcripts alive until finalization.
     if(audio)audio.muted=true;
@@ -1482,29 +1482,33 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
       if(!started||closing||state.phase!=='listening'||!credential||!sessionId)return false;
       typedMessage={caseId:activeCaseId,session_id:sessionId,request_id:'voice-text-'+crypto.randomUUID(),message,credential};
     }
-    const pending=typedMessage;typing=true;publish({text_pending:true,text_sending:true,text_notice:'Enviando a esta conversación…'});
+    const pending=typedMessage;const sendSeq=++textSendSeq;typing=true;publish({text_pending:true,text_sending:true,text_notice:'Enviando a esta conversación…'});
     try{
       const result=await post('/voice/message',{session_id:pending.session_id,request_id:pending.request_id,message:pending.message},pending.credential,AbortSignal.timeout(12000));
-      if(typedMessage!==pending)return false;
+      if(typedMessage!==pending||sendSeq!==textSendSeq)return false;
       if(result.request_id!==pending.request_id||!['accepted','pending','rejected'].includes(result.status))throw Error('invalid_receipt');
       if(result.status==='accepted'){typedMessage=null;publish({text_pending:false,text_notice:'Mensaje recibido en la conversación de voz.'});return true;}
       if(result.status==='rejected'){typedMessage=null;publish({text_pending:false,text_notice:'El servicio rechazó el mensaje. El borrador se conserva.'});return false;}
       publish({text_notice:'Recepción pendiente. Pulsa Comprobar envío; no se repetirá el mensaje.'});return false;
     }catch(error){
-      if(typedMessage===pending){
+      if(typedMessage===pending&&sendSeq===textSendSeq){
         const code=error?.code||error?.message;
         const statusCode=Number(error?.status||0);
         const terminal=['session_unavailable','unauthorized','forbidden'].includes(code)||statusCode===401||statusCode===403||statusCode===404||closing||!sessionId||['idle','error','closing'].includes(state.phase);
         if(terminal){
           typedMessage=null;
+          typing=false;
           publish({text_pending:false,text_sending:false,text_notice:'La sesión de voz ya no está activa. Tu borrador se conserva para enviarlo por chat.'});
+          if(!closing&&(sessionId||['starting','listening','reconnecting'].includes(state.phase))){
+            void stop('La sesión de voz terminó. Puedes continuar por chat.');
+          }
         }else{
           publish({text_notice:'Envío sin confirmar. Conservamos el texto y su identificador para comprobarlo.'});
         }
       }
       return false;
     }
-    finally{typing=false;publish({text_sending:false});}
+    finally{if(sendSeq===textSendSeq){typing=false;publish({text_sending:false});}}
   }
   function presentSlide(value){
     if(!value||value.case_id!==activeCaseId||typeof value.script!=='string'||value.script.length>5000||

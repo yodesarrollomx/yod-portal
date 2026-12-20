@@ -708,12 +708,11 @@ export function mountOfficeShell({
         if (currentId !== cid && typeof residentApi?.openForCase === 'function') {
           const switched = await residentApi.openForCase(cid);
           if (!switched || disposed) return;
-          if (tab !== 'ppp') {
-            void win.YodVoiceWorkspace?.openForCase?.(cid, tab);
-          }
-          return;
+        } else {
+          const opened = await win.YodVoiceWorkspace?.openForCase?.(cid, tab);
+          if (opened === false || disposed) return;
         }
-        void win.YodVoiceWorkspace?.openForCase?.(cid, tab);
+        win.YodVoiceWorkspace?.show?.(tab);
       };
       rt = mod.mountTuPalabraLauncher({
         doc,

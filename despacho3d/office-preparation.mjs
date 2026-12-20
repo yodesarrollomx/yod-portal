@@ -202,12 +202,13 @@ export const officeFastSessions=createFastSessionPool();
 
 export function createOfficePreparation({sessions=officeFastSessions,mint,fetchImpl=(...args)=>fetch(...args),now=Date.now,
  visible=()=>true,selectedOnly=false,getSelectedCase=()=>null,onResult=()=>{}}={}){
- let generation=0,items=[],flight=null,closed=false;
+ let generation=0,authorizedCases=[],items=[],flight=null,closed=false;
  const checked=new Map(),attempted=new Map();
- function clear(){generation++;items=[];checked.clear();attempted.clear();sessions.forget();}
+ function clear(){generation++;authorizedCases=[];items=[];checked.clear();attempted.clear();sessions.forget();}
  function update(next){
   if(closed)return Promise.resolve(false);
   const allAuthorized=(next||[]).filter(c=>c&&typeof c.case_id==='string');
+  authorizedCases=allAuthorized;
   items=allAuthorized.filter(c=>c.can_enqueue);
   // Keep human_ui sessions for all authorized cases (including read-only) while retaining voice only for enqueueable cases.
   sessions.retain(allAuthorized.map(c=>c.case_id));
@@ -237,7 +238,7 @@ export function createOfficePreparation({sessions=officeFastSessions,mint,fetchI
    }
    return true;
   })();flight=run;
-  void run.finally(()=>{if(flight===run){flight=null;if(selectedOnly&&getSelectedCase()!==selectedAtStart)void update(items);}});return run;
+  void run.finally(()=>{if(flight===run){flight=null;if(selectedOnly&&getSelectedCase()!==selectedAtStart)void update(authorizedCases);}});return run;
  }
  return {update,clear,close(){closed=true;clear();}};
 }

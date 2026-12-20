@@ -32,8 +32,11 @@ export function mountRoomWorkRuntime({
   async function request(path, data, caseId) {
     if (disposed || !room.has(caseId)) throw Error('unauthorized');
     const currentNow = now();
-    const waitUntil = unavailableUntil.get(caseId) || 0;
-    if (waitUntil > currentNow) throw Error('unavailable');
+    const mintBackoffKey = 'mint:' + caseId;
+    const pathBackoffKey = path + ':' + caseId;
+    if ((unavailableUntil.get(mintBackoffKey) || 0) > currentNow || (unavailableUntil.get(pathBackoffKey) || 0) > currentNow) {
+      throw Error('unavailable');
+    }
 
     let c = credentials.get(caseId);
     if (!c || c.expires_at - currentNow < 45000) {
@@ -51,12 +54,12 @@ export function mountRoomWorkRuntime({
       } catch (err) {
         const msg = String(err?.message || '');
         if (!['unauthorized', 'forbidden', 'session_changed'].includes(msg)) {
-          unavailableUntil.set(caseId, now() + UNAVAILABLE_BACKOFF_MS);
+          unavailableUntil.set(mintBackoffKey, now() + UNAVAILABLE_BACKOFF_MS);
         }
         throw err;
       }
       if (disposed || !room.has(caseId)) throw Error('unauthorized');
-      unavailableUntil.delete(caseId);
+      unavailableUntil.delete(mintBackoffKey);
       credentials.set(caseId, c);
     }
 
@@ -77,18 +80,32 @@ export function mountRoomWorkRuntime({
       });
     } catch {
       if (!disposed && room.has(caseId)) {
-        unavailableUntil.set(caseId, now() + UNAVAILABLE_BACKOFF_MS);
+        unavailableUntil.set(pathBackoffKey, now() + UNAVAILABLE_BACKOFF_MS);
       }
       throw Error('unavailable');
     }
-    if (disposed || !room.has(caseId) || response.status === 401 || response.status === 403) {
+    if (disposed || !room.has(caseId) || response.status === 401) {
       credentials.delete(caseId);
       officeFastSessions.forget(caseId, 'human_ui');
       throw Error('unauthorized');
     }
+    if (response.status === 403) {
+      let body = null;
+      try { body = await response.json(); } catch {}
+      const code = typeof body?.error === 'string' ? body.error : '';
+      if (code === 'unauthorized' || code === 'session_revoked') {
+        credentials.delete(caseId);
+        officeFastSessions.forget(caseId, 'human_ui');
+        throw Error('unauthorized');
+      }
+      if (!disposed && room.has(caseId)) {
+        unavailableUntil.set(pathBackoffKey, now() + UNAVAILABLE_BACKOFF_MS);
+      }
+      throw Error('unavailable');
+    }
     if (!response.ok) {
       if (response.status >= 500 || response.status === 408 || response.status === 429) {
-        unavailableUntil.set(caseId, now() + UNAVAILABLE_BACKOFF_MS);
+        unavailableUntil.set(pathBackoffKey, now() + UNAVAILABLE_BACKOFF_MS);
       }
       throw Error('unavailable');
     }
@@ -96,7 +113,7 @@ export function mountRoomWorkRuntime({
       return await response.json();
     } catch {
       if (!disposed && room.has(caseId)) {
-        unavailableUntil.set(caseId, now() + UNAVAILABLE_BACKOFF_MS);
+        unavailableUntil.set(pathBackoffKey, now() + UNAVAILABLE_BACKOFF_MS);
       }
       throw Error('unavailable');
     }
@@ -125,7 +142,10 @@ export function mountRoomWorkRuntime({
       if (disposed) return;
       room.reconcile(profiles);
       for (const id of credentials.keys()) if (!room.has(id)) credentials.delete(id);
-      for (const id of unavailableUntil.keys()) if (!room.has(id)) unavailableUntil.delete(id);
+      for (const key of [...unavailableUntil.keys()]) {
+        const cid = key.slice(key.indexOf(':') + 1);
+        if (!room.has(cid)) unavailableUntil.delete(key);
+      }
     };
     stop = api?.subscribeAuthorizedProfiles
       ? api.subscribeAuthorizedProfiles(receive)

@@ -398,22 +398,75 @@ test('G3: live-voice limpia text_pending en stop/release/error terminal y aísla
   assert.equal(voice.stateForCase('case-b').text_sending, false);
   assert.equal(voice.stateForCase('case-b').text_notice, '');
 
-  // 2) Terminal error (session_unavailable / 404) clears text_pending immediately (no permanent deadlock!)
-  textReply = {status: 404, body: {ok: false, error: 'session_unavailable'}};
-  assert.equal(await voice.sendText('Hola'), false);
-  assert.equal(voice.snapshot().text_pending, false, 'Error terminal session_unavailable debe limpiar text_pending');
-  assert.equal(voice.stateForCase('case-a').text_pending, false);
-
-  // 3) Transient failure followed by stop() also clears text_pending/text_notice cleanly
-  textReply = {status: 503, body: {ok: false, error: 'unavailable'}};
-  assert.equal(await voice.sendText('Segundo mensaje'), false);
-  assert.equal(voice.snapshot().text_pending, true);
-  const stopping = voice.stop();
+  // 2) Transient failure followed by stop() clears text_pending/text_notice cleanly
+  const stopping1 = voice.stop();
   assert.equal(voice.snapshot().text_pending, false, 'stop() limpia text_pending de inmediato');
   assert.equal(voice.snapshot().text_notice, '');
   await tick();
   peer.channel.onmessage({data: JSON.stringify({type: 'session.closed'})});
-  await stopping;
+  await stopping1;
+
+  // 3) Terminal error (session_unavailable / 404) clears text_pending AND calls stop() immediately (Minor 1)
+  assert.equal(await voice.start('case-a'), true);
+  peer.channel.onmessage({data: JSON.stringify({type: 'session.started'})});
+  await tick();
+  textReply = {status: 404, body: {ok: false, error: 'session_unavailable'}};
+  assert.equal(await voice.sendText('Hola'), false);
+  assert.equal(voice.snapshot().text_pending, false, 'Error terminal session_unavailable debe limpiar text_pending');
+  assert.equal(voice.stateForCase('case-a').text_pending, false);
+  assert.equal(voice.snapshot().phase, 'closing', 'Error terminal en sendText dispara stop() inmediato sin esperar 2 s al poll');
+  await tick();
+  peer.channel.onmessage({data: JSON.stringify({type: 'session.closed'})});
+  await tick();
+  await tick();
+  assert.equal(voice.snapshot().phase, 'idle');
+
+  // 4) textSendSeq race guard (Minor 1): stale in-flight sendText from session 1 CANNOT clear text_sending of session 2
+  let resolveSlowMsg;
+  const voice2 = createLiveVoice({
+    audio: {srcObject: null, muted: false, pause() {}, play: async () => {}},
+    Peer: FakePeer,
+    media: {getUserMedia: async () => ({getTracks: () => [audioTrack], getAudioTracks: () => [audioTrack]})},
+    schedule: () => 99,
+    cancel: () => {},
+    mint: async ({case_id}) => ({
+      ok: true, case_id, token: 'E'.repeat(30) + '.' + 'e'.repeat(64),
+      endpoint: CLOUD_ENDPOINT, expires_at: Date.now() + 600_000
+    }),
+    fetchImpl: async url => {
+      if (url.endsWith('/voice/session')) return {ok: true, json: async () => ({ok: true, mode: 'basic', session: {id: 'live-seq'}, transport: {type: 'webrtc', sdp: 'v=0\r\nanswer'}})};
+      if (url.endsWith('/voice/message')) return new Promise(r => { resolveSlowMsg = r; });
+      if (url.endsWith('/voice/close')) return {ok: true, json: async () => ({ok: true, active: false, finalized: true, fragments: 0, blocks: 0, saved: 0, pending: 0, incomplete: false})};
+      return {ok: true, json: async () => ({ok: true, active: true, started: true, context_ready: true, expires_at: Date.now() + 600_000, fragments: 0, blocks: 0, saved: 0, pending: 0})};
+    }
+  });
+  assert.equal(await voice2.start('case-a'), true);
+  peer.channel.onmessage({data: JSON.stringify({type: 'session.started'})});
+  await tick();
+  const slowSend1 = voice2.sendText('Mensaje lento 1');
+  const firstResolve = resolveSlowMsg;
+  const stopping2 = voice2.stop();
+  await tick();
+  peer.channel.onmessage({data: JSON.stringify({type: 'session.closed'})});
+  await stopping2;
+  assert.equal(await voice2.start('case-a'), true);
+  peer.channel.onmessage({data: JSON.stringify({type: 'session.started'})});
+  await tick();
+  const slowSend2 = voice2.sendText('Mensaje lento 2');
+  const secondResolve = resolveSlowMsg;
+  assert.equal(voice2.snapshot().text_sending, true);
+  // Old slowSend1 settles now — MUST NOT clear text_sending of active slowSend2!
+  firstResolve({ok: true, status: 200, json: async () => ({ok: true, request_id: 'old', status: 'accepted'})});
+  await slowSend1;
+  assert.equal(voice2.snapshot().text_sending, true, 'finally de un envío viejo jamás debe limpiar text_sending del envío vigente');
+  secondResolve({ok: false, status: 503, json: async () => ({ok: false, error: 'unavailable'})});
+  await slowSend2;
+  assert.equal(voice2.snapshot().text_sending, false);
+  const stopping3 = voice2.stop();
+  await tick();
+  peer.channel.onmessage({data: JSON.stringify({type: 'session.closed'})});
+  await stopping3;
+  voice2.dispose();
   voice.dispose();
 });
 
@@ -910,6 +963,344 @@ test('G10: os/motores-presupuesto no muta selectedCaseId antes de cargar, descar
   assert.equal(panel.getState().loadedCaseId, 'case-a', 'Respuesta fuera de orden de época vieja debe descartarse');
 
   panel.dispose();
+});
+
+// ============================================================================
+// Audit Round 2: Explicit regression tests for Blockers 1, 2, 3, 6 and Minors 2, 3, 4
+// ============================================================================
+test('Bloqueante 1 [G5]: office-preparation conserva sesiones human_ui de casos solo-lectura cuando cambia el proyecto mientras /voice/ready está en vuelo', async () => {
+  const {createFastSessionPool, createOfficePreparation} = await import('../despacho3d/office-preparation.mjs');
+  let now = 5_000;
+  let selected = 'motor-a';
+  let mintCountRo = 0;
+  let resolveReady;
+  const sessions = createFastSessionPool({now: () => now});
+  const mint = async ({case_id, channel}) => {
+    if (case_id === 'ro-c' && channel === 'human_ui') mintCountRo++;
+    return {ok: true, case_id, channel, endpoint: CLOUD_ENDPOINT, token: makeFastToken(case_id, channel), expires_at: now + 300_000};
+  };
+
+  // Pre-warm human_ui session for read-only case ro-c
+  await sessions.ensure('ro-c', mint, {channel: 'human_ui'});
+  assert.equal(mintCountRo, 1);
+
+  const authorized = [
+    {case_id: 'motor-a', can_enqueue: true},
+    {case_id: 'motor-b', can_enqueue: true},
+    {case_id: 'ro-c', can_enqueue: false, record_only: true}
+  ];
+  let fetchN = 0;
+  const prep = createOfficePreparation({
+    sessions, mint, now: () => now, selectedOnly: true,
+    getSelectedCase: () => selected,
+    fetchImpl: async () => {
+      fetchN++;
+      if (fetchN === 1) {
+        return new Promise(r => {
+          resolveReady = () => r({ok: true, status: 200, json: async () => ({ok: true, available: true})});
+        });
+      }
+      return {ok: true, status: 200, json: async () => ({ok: true, available: true})};
+    }
+  });
+
+  const firstRun = prep.update(authorized);
+  await tick();
+  await tick();
+  // Alejandro switches from motor-a to motor-b while /voice/ready for motor-a is still in flight
+  selected = 'motor-b';
+  resolveReady();
+  await firstRun;
+  await new Promise(r => setTimeout(r, 20));
+
+  // Verify .finally() called update(authorizedCases), NOT update(items) -> ro-c human_ui MUST survive!
+  assert.equal(sessions.has('ro-c', 'human_ui'), true, 'Sesión human_ui de caso solo-lectura sobrevive al cambio de proyecto en vuelo');
+  await sessions.ensure('ro-c', mint, {channel: 'human_ui'});
+  assert.equal(mintCountRo, 1, 'No provoca re-mint de human_ui tras cambio de caso');
+  prep.close();
+});
+
+test('Bloqueante 2 [G7]: Ir al PPP desde Tu Palabra actualiza data-puesto-screen="ppp" en Ruiseñor y no deja panel en blanco ni aterriza en Conversación', async t => {
+  const {createWorkspace} = await import('../despacho3d/agent-workspace-core.mjs');
+  const {mountPuestoAgente} = await import('../despacho3d/puesto-agente.mjs');
+  const {createDOM} = require('./helpers/puesto-dom.cjs');
+
+  const {doc, win} = createDOM();
+  win.location = {href: 'https://yod-portal.pages.dev/despacho3d/', origin: 'https://yod-portal.pages.dev'};
+  win.crypto = globalThis.crypto;
+  win.fetch = async () => Response.json({ok: true, server_at: new Date().toISOString(), tablero: null, proposals: [], sessions: [], items: [], drafts: []});
+
+  const make = (tag, cls, id) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (id) n.id = id; return n; };
+  const dialog = make('dialog', 'realtime-dialog has-workspace');
+  const layout = make('div', 'voice-layout');
+  const sidebar = make('div', 'voice-sidebar');
+  const workspaceHost = make('div', 'voice-workspace');
+  doc.body.append(dialog); dialog.append(layout); layout.append(sidebar, workspaceHost);
+  const heading = make('div', 'station-heading'); heading.append(make('button', 'voice-close'), make('button', null, 'station-menu')); sidebar.append(heading);
+  for (const id of ['station-access', 'voice-title', 'voice-case', 'station-message-status']) sidebar.append(make('p', null, id));
+  doc.getElementById('station-access').hidden = true;
+  sidebar.append(make('div', 'station-profile-portrait'));
+  const voiceCard = make('section', 'voice-state-card'); voiceCard.append(make('details', 'voice-options')); sidebar.append(voiceCard);
+  for (const id of ['voice-start', 'voice-stop', 'voice-interrupt', 'voice-screen-share', 'voice-play', 'voice-save', 'voice-previous']) {
+    voiceCard.append(make(id === 'voice-save' ? 'p' : 'button', null, id));
+  }
+  const chat = make('details', 'station-chat');
+  const form = make('form', null, 'station-message-form');
+  form.append(make('textarea', null, 'station-message'), make('button', null, 'station-send'));
+  const tr = make('section', 'voice-transcript-details'); tr.append(make('div', null, 'voice-transcript'), make('button', null, 'voice-download'));
+  chat.append(make('summary'), make('div', null, 'station-messages'), tr, form, make('button', null, 'station-refresh'), make('details', 'station-details'));
+  sidebar.append(chat);
+
+  const pilot = {
+    case_id: 'torre-ruisenor', name: 'Torre Ruiseñor',
+    avatar: {case_id: 'torre-ruisenor', name: 'Ruiseñor'},
+    can_enqueue: true, agent_ready: true, goals: {ready: false},
+    ppp: {case_id: 'torre-ruisenor', board_case_id: 'b-rui', url: 'https://yodesarrollomx.github.io/potenciales-yod/mixto.html?open=b-rui'}
+  };
+  const transport = {
+    async read({case_id}) {
+      return {ok: true, case_id, source_revision: 'sr-1', state: {case_id, revision: 'sr-1', active_job_id: '', updated_at: '2026-12-20T12:00:00.000Z'}, context: {identity: {case_id, name: pilot.name}, documents: []}};
+    },
+    async mintFastSession({case_id}) {
+      return {ok: true, case_id, endpoint: CLOUD_ENDPOINT, token: makeFastToken(case_id), expires_at: Date.now() + 300_000, channel: 'human_ui'};
+    },
+    onMessage() { return () => {}; },
+    dispose() {}
+  };
+
+  const prevCE = global.CustomEvent;
+  global.CustomEvent = win.CustomEvent;
+  t.after(() => { if (prevCE === undefined) delete global.CustomEvent; else global.CustomEvent = prevCE; });
+
+  const ws = createWorkspace({
+    mountAvatarCard: () => ({open() {}, clear() {}, dispose() {}}),
+    container: workspaceHost, getSelection: () => pilot, transport, ownsTransport: false, win, doc
+  });
+  t.after(() => ws.dispose());
+
+  const puesto = mountPuestoAgente({
+    dialog, sidebar, workspaceHost, workspace: ws, getSelection: () => pilot, doc, win
+  });
+  t.after(() => puesto.dispose());
+
+  // 1) Initial entry into Ruiseñor lands on conversation (silent initial setTab('ppp'))
+  puesto.setSelection(pilot);
+  ws.open(pilot, 'ppp');
+  assert.equal(dialog.dataset.puestoScreen, 'conversation', 'Apertura normal en Ruiseñor sigue aterrizando en Conversación');
+
+  // 2) Navigate to meeting tab -> puesto screen becomes 'meeting'
+  ws.setTab('meeting');
+  assert.equal(dialog.dataset.puestoScreen, 'meeting');
+
+  // 3) Explicit setTab('ppp') (as triggered by Ir al PPP from Tu Palabra) MUST dispatch yod-workspace-view and switch to 'ppp'!
+  ws.setTab('ppp');
+  assert.equal(dialog.dataset.puestoScreen, 'ppp', 'Ir al PPP en Ruiseñor desde meeting debe cambiar data-puesto-screen a ppp (no panel en blanco)');
+
+  // 4) Static contract: office-shell openItemSurface & agent-workspace-core openTuPalabraTarget always call show(tab) including 'ppp'
+  const shellSrc = fs.readFileSync(path.join(ROOT, 'despacho3d/office-shell.mjs'), 'utf8');
+  const wsSrc = fs.readFileSync(path.join(ROOT, 'despacho3d/agent-workspace-core.mjs'), 'utf8');
+  const liveCoreSrc = fs.readFileSync(path.join(ROOT, 'despacho3d/live-voice-core.mjs'), 'utf8');
+  assert.doesNotMatch(shellSrc, /if\s*\(tab\s*!==\s*'ppp'\)\s*win\.YodVoiceWorkspace\?\.show/);
+  assert.doesNotMatch(wsSrc, /if\s*\(targetTab\s*!==\s*'ppp'\)\s*win\?\.YodVoiceWorkspace\?\.show/);
+  assert.match(shellSrc, /win\.YodVoiceWorkspace\?\.show\?\.\(tab\)/);
+  assert.match(wsSrc, /win\?\.YodVoiceWorkspace\?\.show\?\.\(targetTab\)/);
+  assert.match(liveCoreSrc, /show:\s*tab\s*=>\s*\{const ok=openBoard\(tab\);/);
+});
+
+test('Bloqueante 3 [G7]: Tu Palabra FAB y drawer no solapan .view-switch, #office-entry, #case-open, #scrim ni .sheet en desktop y móvil 390–700px', () => {
+  const tpSrc = fs.readFileSync(path.join(ROOT, 'despacho3d/tu-palabra.mjs'), 'utf8');
+  // Desktop: top >= 148px (clears .view-switch at y=136px) and z-index: 8 (< #scrim:9 and .sheet:10)
+  assert.match(tpSrc, /\.tp-fab\{[^}]*right:24px;top:148px;bottom:auto;z-index:8;/);
+  assert.match(tpSrc, /\.tp-drawer\{[^}]*right:24px;top:200px;bottom:auto;z-index:8;/);
+  // Mobile + narrow tablet (<=700px, covering 390px and 481-700px): clears #office-entry/#case-open (y=132..208px)
+  assert.match(tpSrc, /@media\(max-width:700px\)\{[\s\S]*?\.tp-fab\{right:10px;top:216px;[^}]*\}[\s\S]*?\.tp-drawer\{right:8px;left:8px;top:264px;[^}]*max-height:calc\(100dvh - 340px\);[^}]*\}/);
+});
+
+test('Bloqueante 6 [G10]: motores-presupuesto recupera refresh() cuando todos los candidatos fallan inicialmente y aborta el bucle si el usuario cambia caso', async () => {
+  const {mountMotoresPresupuesto} = await import('../os/motores-presupuesto.mjs');
+
+  const payload = cid => ({
+    ok: true, schema: 2, case_id: cid, can_modify_policy: true, can_use_director_reserve: true,
+    providers: {openai: {provider: 'openai', configured: true, privacy_tier: 'enterprise_zero_retention'}},
+    catalog: [{canonical_id: 'openai:gpt-6.2-sol', provider: 'openai', model: 'gpt-6.2-sol', lanes: ['fast_chat'], configured: true, eligible_for_private_case: true}],
+    policy: {global: {preset: 'equilibrado', lanes: {}}, case_override: null, effective: {}},
+    budget_bounds: {min_monthly_usd: 5, max_monthly_usd: 250, default_monthly_usd: 40, default_director_reserve_usd: 8},
+    billing: {policy: {total_cap_micro_usd: 40_000_000, ordinary_cap_micro_usd: 32_000_000, director_reserve_micro_usd: 8_000_000}, ordinary: {cap_micro_usd: 32_000_000, effective_micro_usd: 0}, director_reserve: {cap_micro_usd: 8_000_000, effective_micro_usd: 0, remaining_micro_usd: 8_000_000}, total_effective_micro_usd: 0}
+  });
+
+  // 6a: Initial refresh fails on BOTH candidates -> pendingCaseId resets to null, clicking retryBtn runs refresh() and succeeds on case-a
+  {
+    const {doc} = makeMiniDom();
+    const container = doc.createElement('div'); doc.body.append(container);
+    let failAll = true;
+    const requested = [];
+    const panel = mountMotoresPresupuesto({
+      container, doc,
+      transport: {
+        listAuthorized: async () => ({
+          ok: true,
+          cases: [
+            {case_id: 'case-a', name: 'Proyecto A', can_enqueue: true, agent_ready: true},
+            {case_id: 'case-b', name: 'Proyecto B', can_enqueue: true, agent_ready: true}
+          ]
+        })
+      },
+      clientFactory: () => ({
+        models: async id => {
+          requested.push(id);
+          if (failAll || id === 'case-b') throw Object.assign(new Error('unavailable'), {code: 'unavailable'});
+          return payload(id);
+        },
+        saveModelPolicy: async () => ({ok: true})
+      })
+    });
+
+    assert.equal(await panel.refresh(), false);
+    assert.equal(panel.getState().loadedCaseId, null);
+    assert.equal(panel.getState().pendingCaseId, null, 'Si refresh inicial falla en todos los candidatos, pendingCaseId debe limpiarse');
+    const retryBtn = container.findAll(el => el.className.includes('motores-retry-btn'))[0];
+    assert.equal(retryBtn.hidden, false);
+
+    // Backend recovers ONLY on case-a (case-b still fails) -> retryBtn MUST run refresh() and load case-a!
+    failAll = false;
+    requested.length = 0;
+    retryBtn.click();
+    await tick(); await tick(); await tick();
+    assert.equal(requested[0], 'case-a', 'retryBtn sin datos previos debe re-ejecutar refresh() probando desde case-a');
+    assert.equal(panel.getState().loadedCaseId, 'case-a');
+    assert.equal(panel.getState().selectedCaseId, 'case-a');
+    panel.dispose();
+  }
+
+  // 6b: External loadCase initiated mid-refresh() aborts the candidate loop immediately via loadEpoch
+  {
+    const {doc} = makeMiniDom();
+    const container = doc.createElement('div'); doc.body.append(container);
+    let rejectSlowA = null;
+    let armSlowA = false;
+    const requested = [];
+    const panel = mountMotoresPresupuesto({
+      container, doc,
+      transport: {
+        listAuthorized: async () => ({
+          ok: true,
+          cases: [
+            {case_id: 'case-a', name: 'Proyecto A', can_enqueue: true, agent_ready: true},
+            {case_id: 'case-b', name: 'Proyecto B', can_enqueue: true, agent_ready: true},
+            {case_id: 'case-c', name: 'Proyecto C', can_enqueue: true, agent_ready: true}
+          ]
+        })
+      },
+      clientFactory: () => ({
+        models: async id => {
+          requested.push(id);
+          if (id === 'case-a' && armSlowA) return new Promise((_, rej) => { rejectSlowA = () => rej(new Error('slow_fail')); });
+          return payload(id);
+        },
+        saveModelPolicy: async () => ({ok: true})
+      })
+    });
+
+    // Initial load succeeds on case-a so caseSel is mounted
+    assert.equal(await panel.refresh(), true);
+    assert.equal(panel.getState().loadedCaseId, 'case-a');
+
+    // Start a second refresh() where case-a hangs and will fail
+    armSlowA = true;
+    requested.length = 0;
+    const refreshPromise = panel.refresh();
+    await tick(); await tick();
+    // User switches explicitly to case-b while refresh() is awaiting case-a
+    const caseSel = container.findAll(el => el.tagName === 'SELECT' && el.getAttribute('aria-label') === 'Seleccionar autón')[0];
+    assert.ok(caseSel);
+    caseSel.value = 'case-b';
+    caseSel.dispatch('change');
+    await tick(); await tick();
+    assert.equal(panel.getState().loadedCaseId, 'case-b');
+
+    // Now case-a fails; refresh() loop MUST abort without trying case-c or overwriting case-b!
+    rejectSlowA();
+    await refreshPromise;
+    await tick();
+    assert.equal(panel.getState().loadedCaseId, 'case-b');
+    assert.equal(requested.includes('case-c'), false, 'El bucle for de refresh() debe abortar si loadEpoch cambió externamente');
+    panel.dispose();
+  }
+});
+
+test('Menores M2, M3, M4: agent-menu consulta YodRoomWork, room-work-runtime aísla backoff por endpoint y conserva sesión human_ui en 403 puntual, agent-workspace-core revalida época tras 403', async t => {
+  // M2: agent-menu consults win.YodRoomWork.snapshot() for auton_status (baja/standby)
+  {
+    const {mountAgentMenu} = await import('../despacho3d/agent-menu.mjs');
+    const {createDOM} = require('./helpers/puesto-dom.cjs');
+    const {doc, win} = createDOM();
+    const sel = {case_id: 'c-baja', name: 'Caso Baja', avatar: {case_id: 'c-baja', name: 'Baja'}, can_enqueue: true, agent_ready: true};
+    const btn = doc.createElement('button'); btn.id = 'circulo-open'; doc.body.append(btn);
+    win.YodResidentAgents = {
+      getSelection: () => sel,
+      getAuthorizedCases: () => [sel],
+      subscribe: () => () => {},
+      subscribeAuthorizedProfiles: () => () => {}
+    };
+    win.YodRoomWork = {
+      snapshot: () => [{case_id: 'c-baja', auton_status: {admission: 'baja'}}]
+    };
+    let wsCalls = 0;
+    win.YodVoiceWorkspace = {openForCase: async () => { wsCalls++; return true; }, isOpen: () => true};
+    const prevCE = global.CustomEvent; global.CustomEvent = win.CustomEvent;
+    try {
+      assert.equal(mountAgentMenu({doc, win}), true);
+      assert.equal(await win.YodAgentMenu.openForCase('c-baja', 'conversaciones', {explicitVoice: true}), false);
+      assert.equal(wsCalls, 0, 'agent-menu debe consultar YodRoomWork.snapshot() y bloquear voz cuando admission es baja');
+    } finally {
+      if (prevCE === undefined) delete global.CustomEvent; else global.CustomEvent = prevCE;
+    }
+  }
+
+  // M3: room-work-runtime indexes unavailableUntil by `${path}:${caseId}` and preserves human_ui on non-revocation 403
+  {
+    const {mountRoomWorkRuntime} = await import('../despacho3d/panels/room-work-runtime.mjs');
+    const {officeFastSessions} = await import('../despacho3d/office-preparation.mjs?v=m1705');
+    officeFastSessions.forget();
+    let now = Date.now();
+    const seenUrls = [];
+    const win = {
+      YodResidentAgents: {
+        subscribeAuthorizedProfiles: fn => { fn([{id: 'c-iso', case_id: 'c-iso', entity_kind: 'case', name: 'Caso Iso'}]); return () => {}; },
+        getSelection: () => ({case_id: 'c-iso'})
+      },
+      addEventListener() {}, removeEventListener() {}, dispatchEvent() {},
+      CustomEvent: function(t, o) { this.type = t; this.detail = o?.detail; }
+    };
+    const doc = {hidden: false, addEventListener() {}, removeEventListener() {}};
+    const rt = mountRoomWorkRuntime({
+      win, doc, now: () => now, requestTimeoutMs: 12000,
+      transport: {
+        mintFastSession: async ({case_id}) => ({ok: true, case_id, endpoint: CLOUD_ENDPOINT, token: makeFastToken(case_id), expires_at: now + 300_000, channel: 'human_ui'})
+      },
+      fetchImpl: async url => {
+        const p = new URL(url).pathname;
+        seenUrls.push(p);
+        if (p === '/computer/work') return {ok: false, status: 403, json: async () => ({ok: false, error: 'browser_forbidden'})};
+        if (p === '/fast/auton-status') return {ok: true, status: 200, json: async () => ({ok: true, case_id: 'c-iso', admission: 'alta', activity: 'waiting', observed_at: new Date(now).toISOString()})};
+        return {ok: true, status: 200, json: async () => ({ok: true})};
+      }
+    });
+    t.after(() => { rt.dispose(); officeFastSessions.forget(); });
+    await new Promise(r => setTimeout(r, 35));
+    assert.ok(seenUrls.includes('/computer/work'), 'Consultó /computer/work');
+    assert.ok(seenUrls.includes('/fast/auton-status'), 'Error en /computer/work JAMÁS debe bloquear /fast/auton-status por 60 s');
+    assert.equal(officeFastSessions.has('c-iso', 'human_ui'), true, '403 puntual (browser_forbidden) NO debe borrar la sesión compartida human_ui');
+    rt.dispose();
+    officeFastSessions.forget();
+  }
+
+  // M4: agent-workspace-core re-verifies own !== generation || disposed after await r.json() on 403; mobile CSS bounds voice-state-card
+  const wsSrc = fs.readFileSync(path.join(ROOT, 'despacho3d/agent-workspace-core.mjs'), 'utf8');
+  assert.match(wsSrc, /if\(r\.status===403\)\{[\s\S]*?await r\.json\(\)[\s\S]*?if\(own!==generation\|\|disposed\)throw Error\('session_changed'\);/);
+  const wsCss = fs.readFileSync(path.join(ROOT, 'despacho3d/agent-workspace.css'), 'utf8');
+  const mobSection = wsCss.slice(wsCss.indexOf('@media(max-width:850px){'));
+  assert.match(mobSection, /\.voice-sidebar \.voice-state-card\{[^}]*max-height:\s*132px;[^}]*overflow-y:\s*auto/);
 });
 
 // ============================================================================

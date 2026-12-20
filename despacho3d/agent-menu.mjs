@@ -56,8 +56,9 @@ export function createAgentMenuController({win=window,doc=document,bindOpenButto
 
  function voiceBlockedReason(sel){
   if(!sel||sel.record_only===true)return 'Expediente de consulta sin motor de voz';
-  const adm=sel.avatar?.auton_status?.admission||sel.auton_status?.admission||null;
-  if(adm==='baja'||sel.avatar?.auton_status?.library_only===true)return 'Autón en baja · solo biblioteca';
+  const liveObs=win.YodRoomWork?.snapshot?.()?.find(x=>x?.case_id===sel.case_id)?.auton_status||null;
+  const adm=liveObs?.admission||sel.avatar?.auton_status?.admission||sel.auton_status?.admission||null;
+  if(adm==='baja'||liveObs?.library_only===true||sel.avatar?.auton_status?.library_only===true)return 'Autón en baja · solo biblioteca';
   if(adm==='standby')return 'Autón en stand-by · voz no activa';
   if(!sel.can_enqueue||sel.agent_ready===false)return 'Voz no habilitada en este puesto';
   return '';

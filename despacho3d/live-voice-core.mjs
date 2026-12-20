@@ -145,7 +145,7 @@ if (open) {
     reconcile:async()=>({status:'unavailable'}),
     onChange:records=>{renderInteractions(records);const last=records.at(-1);if(last&&['awaiting_confirmation','confirmed','pending','uncertain'].includes(last.state))voice?.notifyInteraction?.(last);}
   });
-  const voiceWorkspaceApi={isOpen:()=>dialog.open&&!compactVoice,isDialogOpen:()=>Boolean(dialog.open),isVoiceActive:()=>active(voice.snapshot()),closeSession:async()=>{if(dialog.open)await dismiss();},openForCase,prepareNearby:caseId=>{const s=window.YodResidentAgents?.getSelection?.();if(s?.case_id===caseId&&s.can_enqueue&&s.agent_ready!==false&&s.record_only!==true&&!active(voice.snapshot()))void voice.prepare(caseId,{connection:true});},releaseNearby:()=>{/* Entry preparation remains warm outside the approach radius. */},pauseEncounter:caseId=>{if(encounterCase===caseId&&voice.snapshot().phase==='listening'&&!voice.snapshot().muted){encounterPaused=true;voice.mute();}},show:tab=>{openBoard(tab);workspaceHost.scrollIntoView({block:'nearest'});},workspace,dispose:()=>dispose()};
+  const voiceWorkspaceApi={isOpen:()=>dialog.open&&!compactVoice,isDialogOpen:()=>Boolean(dialog.open),isVoiceActive:()=>active(voice.snapshot()),closeSession:async()=>{if(dialog.open)await dismiss();},openForCase,prepareNearby:caseId=>{const s=window.YodResidentAgents?.getSelection?.();if(s?.case_id===caseId&&s.can_enqueue&&s.agent_ready!==false&&s.record_only!==true&&!active(voice.snapshot()))void voice.prepare(caseId,{connection:true});},releaseNearby:()=>{/* Entry preparation remains warm outside the approach radius. */},pauseEncounter:caseId=>{if(encounterCase===caseId&&voice.snapshot().phase==='listening'&&!voice.snapshot().muted){encounterPaused=true;voice.mute();}},show:tab=>{const ok=openBoard(tab);if(ok)workspaceHost.scrollIntoView?.({block:'nearest'});return ok;},workspace,dispose:()=>dispose()};
   if(registerGlobal){window.YodVoiceWorkspace=voiceWorkspaceApi;window.dispatchEvent(new CustomEvent('yod-voice-workspace-ready'));}
   let stopWatching=null,encounterCase=null,encounterPaused=false,micGrantedInPage=false,encounterNeedsMic=false;
   const micConsentNotice='Pulsa el micrófono para permitir la voz. Después podrás conversar al acercarte.';
@@ -213,12 +213,12 @@ if (open) {
     const draftNotice=discussionDraftCase===selection.case_id&&node('station-message').value.trim()?'Borrador para discutir la entrega. Todavía no se envió ni se creó un encargo.':'';
     node('station-message-status').textContent=[messageStatus,draftNotice].filter(Boolean).join(' ');
   }
-  dialog.querySelector('.station-chat').addEventListener('toggle',()=>{if(dialog.querySelector('.station-chat').open&&selection){if(!chat.selection&&!chat.busy)void chat.open(AUTONES_MULTIPLES?selection.case_id:null);if(selection.can_enqueue)void modelSelector.refresh(selection.case_id);}});
-  dialog.querySelector('.voice-options')?.addEventListener('toggle',()=>{if(dialog.querySelector('.voice-options')?.open&&selection?.can_enqueue)void modelSelector.refresh(selection.case_id);});
+  dialog.querySelector('.station-chat').addEventListener('toggle',()=>{if(dialog.querySelector('.station-chat').open&&selection&&selection.can_enqueue===true&&selection.agent_ready!==false&&selection.record_only!==true){if(!chat.selection&&!chat.busy)void chat.open(AUTONES_MULTIPLES?selection.case_id:null);void modelSelector.refresh(selection.case_id);}});
+  dialog.querySelector('.voice-options')?.addEventListener('toggle',()=>{if(dialog.querySelector('.voice-options')?.open&&selection?.can_enqueue===true&&selection?.agent_ready!==false&&selection?.record_only!==true)void modelSelector.refresh(selection.case_id);});
   node('station-message').addEventListener('input',()=>{if(discussionDraftCase)renderChat(chat);});
   function stationMessageContext(own,id){
     const resident=window.YodResidentAgents,current=resident?.getSelection?.();
-    return own===generation&&!accessPaused&&dialog.open&&selection?.case_id===id&&selection?.can_enqueue===true&&(!resident||current?.case_id===id&&current?.can_enqueue===true);
+    return own===generation&&!accessPaused&&dialog.open&&selection?.case_id===id&&selection?.can_enqueue===true&&selection?.agent_ready!==false&&selection?.record_only!==true&&(!resident||current?.case_id===id&&current?.can_enqueue===true&&current?.agent_ready!==false&&current?.record_only!==true);
   }
   async function sendStationMessage(event){
     event.preventDefault();if(node('station-send').disabled)return false;
@@ -259,7 +259,7 @@ if (open) {
     return submission.promise;
   }
   node('station-message-form').addEventListener('submit',sendStationMessage);
-  node('station-refresh').addEventListener('click',()=>{chat._lastIdlePollAt=Date.now();void voice.refresh();void(chat.selection?chat.refresh():chat.open(AUTONES_MULTIPLES?selection?.case_id:null));if(selection?.can_enqueue)void modelSelector.refresh(selection.case_id);});
+  node('station-refresh').addEventListener('click',()=>{chat._lastIdlePollAt=Date.now();if(!(selection?.can_enqueue===true&&selection?.agent_ready!==false&&selection?.record_only!==true))return;void voice.refresh();void(chat.selection?chat.refresh():chat.open(AUTONES_MULTIPLES?selection?.case_id:null));void modelSelector.refresh(selection.case_id);});
   node('station-write').addEventListener('click',async()=>{
     if(!selection||accessPaused)return;const own=generation;suppressEncounter();node('station-write').disabled=true;
     const result=await voice.stop();if(own!==generation||!selection)return;
@@ -500,7 +500,7 @@ if (open) {
     onResult:(id,ok)=>{const resident=window.YodResidentAgents;if(resident?.getSelection?.()?.case_id===id)resident.markPrepared?.(id,ok);}});
   function prepareEntry(){
     const s=window.YodResidentAgents?.getSelection?.();
-    return entrance.update(s?.can_enqueue?s.case_id:null,{visible:!document.hidden,idle:!active(voice.snapshot())});
+    return entrance.update(s?.can_enqueue===true&&s?.agent_ready!==false&&s?.record_only!==true?s.case_id:null,{visible:!document.hidden,idle:!active(voice.snapshot())});
   }
   let preparationTimer=setInterval(()=>void prepareEntry(),15000);
   document.addEventListener('visibilitychange',()=>void prepareEntry(),sig);

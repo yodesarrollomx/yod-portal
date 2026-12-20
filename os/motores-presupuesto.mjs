@@ -173,7 +173,7 @@ export function mountMotoresPresupuesto({
   retryBtn.hidden = true;
   retryBtn.addEventListener('click', () => {
     retryAttempt = 0;
-    if (state.pendingCaseId) {
+    if (state.data && state.pendingCaseId) {
       void loadCase(state.pendingCaseId);
     } else {
       void refresh();
@@ -751,10 +751,12 @@ export function mountMotoresPresupuesto({
     }
     const candidates = [preferredCaseId, ...readyCases.map(c => c.case_id).filter(id => id !== preferredCaseId)];
     for (const cid of candidates) {
+      const beforeEpoch = loadEpoch;
       const ok = await loadCase(cid);
       if (ok) return true;
-      if (disposed) return false;
+      if (disposed || loadEpoch !== beforeEpoch + 1) return false;
     }
+    if (!state.data) state.pendingCaseId = null;
     retryBtn.hidden = false;
     if (!state.data) scheduleRetry();
     return false;
