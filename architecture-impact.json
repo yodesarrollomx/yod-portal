@@ -1,7 +1,7 @@
 {
   "model_revision": "2026-12-19.m18-v2.1",
   "proposal_id": "CHG-M18-V2-PORTAL-20261219",
-  "summary": "Olas B y C M18 v2 (Portal): recupera automáticamente historiales con >1,000 eventos vía paginación y agrega carga de páginas recientes en conversación (#4); corrige ticket real en circuloFacade.showPending/isPending para abrir cualquier autón no predeterminado como Torre Ruiseñor al primer clic (#31); monta Tu Palabra reactivamente tras validar Portero (#16); amplía timeout a 120s para /council/run-milestone y /computer/research (#15); elimina doble refresh de Consejo al abrir pestaña (#27); restaura vista 3D al recuperarse WebGL (#28); y documenta enrolamiento multi-dispositivo/multi-dominio de Passkey (#19). 0/22 archivos PR #398 tocados y despacho3d/agents.js = 470 B intacto.",
+  "summary": "Ola D Portal Hardening M18 v2: corrige bug de rebobinado a Página 1 tras refresh() con misma revisión mediante lastAutoPagedModel por referencia en live-voice-core.mjs (#4); habilita Permissions-Policy WebAuthn L2 y FedCM (publickey-credentials-get; identity-credentials-get) en iframe PPP bridged desde agent-workspace-core.mjs (#1/#2); libera flags researching/checkingBridge/loadingCaps en epoch++ y clear() dentro de computer-use-panel.mjs; limpia activePendingTicket en showRadial/openForCase/#circulo-open y deduplica carga de Tu Palabra con tuPalabraLoading en office-shell.mjs (#31/#16); y desbloquea el tope de 15 sesiones de Consejo habilitando Archivar inactivas (N) con {include_inactive: true} en council-view.mjs (#14). 0/22 archivos PR #398 tocados y despacho3d/agents.js = 470 B intacto.",
   "components": [
     "EXT-DRIVE",
     "GAS-PORTERO",
@@ -22,8 +22,8 @@
   "tests": [
     "node verify-os.cjs && node verify-portal.cjs && node verify-accesos.cjs && node verify-obra-app.cjs",
     "node scripts/versiones.cjs --check && node scripts/arquitectura.cjs --check",
-    "node scripts/verificar-impacto.cjs --model docs/arquitectura/modelo.json --base 447fc85daff3c9be0f52a89b85b1a85f26545952 --head HEAD --repo yodesarrollomx/yod-portal",
-    "nice -n 19 ionice -c3 node --test --test-concurrency=1 tests/m18-01-model-selector.test.mjs tests/m18-02-screen-share.test.mjs tests/m18-03-tu-palabra-ui.test.mjs tests/m18-04-yellow-drafts-ui.test.mjs tests/m18-05-board-auth-bridge.test.mjs tests/m18-06-computer-use-ui.test.mjs tests/m17-*.test.cjs tests/despacho-*.test.cjs"
+    "node scripts/verificar-impacto.cjs --model docs/arquitectura/modelo.json --base origin/main --head HEAD --repo yodesarrollomx/yod-portal",
+    "nice -n 19 ionice -c3 node --test --test-concurrency=1 tests/m18-ola-d-portal-hardening.test.mjs tests/m18-ola-bc-portal-fixes.test.mjs tests/m18-03-tu-palabra-ui.test.mjs tests/m18-06-computer-use-ui.test.mjs tests/chat-draft-polling.test.cjs tests/despacho-goals.test.cjs tests/despacho-ppp-connection.test.cjs tests/despacho-resident-opening.test.cjs"
   ],
-  "rollback": "Revertir el PR de integración M18 v2 en yodesarrollomx/yod-portal (git revert); se conservan intactos Sala/Embudo, Drive, Sheets, Metas y el historial previo en origin/main."
+  "rollback": "Revertir el PR fix/m18-ola-d-portal-hardening en yodesarrollomx/yod-portal (git revert); se conservan intactos Sala/Embudo (PR #398), despacho3d/agents.js (470 B), Drive, Sheets, Metas y el historial previo en origin/main."
 }

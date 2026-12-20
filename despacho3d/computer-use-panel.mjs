@@ -249,8 +249,8 @@ export function mountComputerUsePanel({
       statusText = errorMessageForCode(err?.code || err?.message);
       return null;
     } finally {
+      researching = false;
       if (!disposed && own === epoch) {
-        researching = false;
         paint();
       }
     }
@@ -308,8 +308,8 @@ export function mountComputerUsePanel({
       bridgeStatusText = LOCAL_BRIDGE_UNAVAILABLE_TEXT;
       return {available: false};
     } finally {
+      checkingBridge = false;
       if (!disposed && own === epoch) {
-        checkingBridge = false;
         paint();
       }
     }
@@ -576,6 +576,9 @@ export function mountComputerUsePanel({
     }),
     clear() {
       epoch++;
+      loadingCaps = false;
+      researching = false;
+      checkingBridge = false;
       capabilities = null;
       lastResult = null;
       statusText = '';
@@ -592,6 +595,9 @@ export function mountComputerUsePanel({
       if (disposed) return;
       disposed = true;
       epoch++;
+      loadingCaps = false;
+      researching = false;
+      checkingBridge = false;
       capabilities = null;
       lastResult = null;
       container.replaceChildren();
