@@ -14,7 +14,7 @@ export function mountResidentDock({win=window,doc=document}={}){
   if(disposed)return;
   const catalog=profiles(),selection=api.getSelection(),state=api.snapshot(),focused=doc.activeElement?.dataset?.dockCase;
   const observations=room?.snapshot?.()||[];
-  const signature=JSON.stringify([catalog.map(p=>[p.case_id,p.name]),selection?.case_id,state.phase,busy,voicePhase,observations.map(o=>[o.case_id,o.phase,o.checked_at,o.work?.progress])]);
+  const signature=JSON.stringify([catalog.map(p=>[p.case_id,p.name]),selection?.case_id,state.phase,busy,voicePhase,observations.map(o=>[o.case_id,o.phase,o.checked_at,o.work?.progress,o.auton_status?.admission||null,o.auton_status?.activity||null,o.auton_status?.observed_at||null])]);
   root.hidden=overlay||!catalog.length;
   if(signature===key)return;key=signature;cards.replaceChildren();
   for(const p of catalog){const card=doc.createElement('div');card.className='resident-dock-card';const b=doc.createElement('button');b.type='button';b.dataset.dockCase=p.case_id;b.setAttribute('aria-pressed',String(p.case_id===selection?.case_id));

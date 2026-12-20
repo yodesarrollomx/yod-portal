@@ -507,6 +507,7 @@ export function mountOfficeShell({
             state.resetForSessionChange();
           } else if (st.phase === 'current') {
             void officePreparation.update(st.cases);
+            if (Array.isArray(st.cases) && st.cases.length) void ensureRoomWork();
           }
           for (const fn of authorizedListeners) fn(st.cases.map(c => c.avatar).filter(Boolean));
         }
@@ -599,6 +600,28 @@ export function mountOfficeShell({
     }, 200);
   });
   sceneController.registerDisposable(offDataChanged);
+
+  // --- Deferred post-paint / catalog-triggered RoomWork observer (Bug #32: live auton_status without O05/R2-03 regression) ---
+  let roomWorkRuntime = null;
+  let roomWorkLoading = null;
+  async function ensureRoomWork() {
+    if (disposed || win.YodRoomWork) return roomWorkRuntime;
+    if (roomWorkRuntime) return roomWorkRuntime;
+    if (roomWorkLoading) return roomWorkLoading;
+    roomWorkLoading = (async () => {
+      const mod = await panelLoader.load('room-work');
+      if (disposed || win.YodRoomWork || typeof mod?.mountRoomWorkRuntime !== 'function') return null;
+      const rt = mod.mountRoomWorkRuntime({ win, doc, transport });
+      if (disposed) {
+        try { rt?.dispose?.(); } catch {}
+        return null;
+      }
+      roomWorkRuntime = rt;
+      registerRuntimeHandle('room-work', rt);
+      return rt;
+    })().catch(() => null).finally(() => { roomWorkLoading = null; });
+    return roomWorkLoading;
+  }
 
   // --- Deferred post-paint / on-demand «Tu Palabra» tray for Dirección (M18-03, 0 B at startup, hides on 403) ---
   let tuPalabraRuntime = null;
@@ -711,7 +734,8 @@ export function mountOfficeShell({
           const stop = typeof mod?.installHairline === 'function' ? mod.installHairline(doc) : null;
           registerRuntimeHandle('hairline', { dispose() { try { stop?.(); mod?.disposeHairline?.(); } catch {} } });
         }).catch(() => {});
-        // M18-03: Deferred post-paint check for Dirección-only «Tu Palabra» badge (hides cleanly on 403).
+        // M18-03 + Bug #32: Deferred post-paint check for live auton states and Dirección-only «Tu Palabra» badge.
+        void ensureRoomWork();
         const activeSel = residentApi?.getSelection?.() || state.getSelection?.();
         maybeBootTuPalabra(activeSel);
       };

@@ -57,6 +57,11 @@ export const PANEL_REGISTRY = Object.freeze({
     styles: Object.freeze(['agent-workspace.css?v=m1705']),
     title: 'Trabajo y actividad'
   }),
+  'room-work': Object.freeze({
+    module: './panels/room-work-runtime.mjs?v=m1705',
+    styles: Object.freeze([]),
+    title: 'Estado de autones'
+  }),
   documents: Object.freeze({
     module: './panels/documents-panel.mjs?v=m1705',
     styles: Object.freeze(['document-tray.css?v=m1705']),
