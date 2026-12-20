@@ -168,7 +168,8 @@ function validatePagination(p,count){
  return {cursor:p.cursor??null,next_cursor:p.next_cursor??null,has_more:p.has_more,page_size:p.page_size??count,...(p.total_count!==undefined?{total_count:p.total_count}:{}),...(p.page_bytes!==undefined?{page_bytes:p.page_bytes}:{}),...(p.total_jobs!==undefined?{total_jobs:p.total_jobs}:{}),...(p.total_events!==undefined?{total_events:p.total_events}:{}),...(p.active_jobs_count!==undefined?{active_jobs_count:p.active_jobs_count}:{}),...(p.processing!==undefined?{processing:p.processing}:{})};
 }
 export function validateConversation(v,id){
- if(!v||v.ok!==true||v.case_id!==id||!text(v.source_revision)||!v.context||v.context.identity?.case_id!==id||!text(v.context.identity.name,200)||(!date(v.state?.updated_at)&&!initialState(v,id))||!Array.isArray(v.conversation)||v.conversation.length>1000||!Array.isArray(v.jobs)||v.jobs.length>1000||!Array.isArray(v.events)||v.events.length>1000||JSON.stringify(v).length>2097152)throw Error('invalid_snapshot');
+ if(!v||v.ok!==true||v.case_id!==id||!text(v.source_revision)||!v.context||v.context.identity?.case_id!==id||!text(v.context.identity.name,200)||(!date(v.state?.updated_at)&&!initialState(v,id))||!Array.isArray(v.conversation)||!Array.isArray(v.jobs)||!Array.isArray(v.events))throw Error('invalid_snapshot');
+ if(v.conversation.length>1000||v.jobs.length>1000||v.events.length>1000||JSON.stringify(v).length>2097152){const err=Error('invalid_snapshot');err.oversized=true;throw err;}
  const jobs=v.jobs.map(j=>{
   if(j.case_id!==id||!text(j.job_id)||!text(j.enqueue_request_id)||!text(j.status))throw Error('invalid_job');
   return {id:j.job_id,request_id:j.enqueue_request_id,status:j.status};
@@ -193,7 +194,7 @@ export function validateConversation(v,id){
  const model={case_id:id,revision:v.source_revision,updated_at:v.state.updated_at||null,messages,jobs,events,memory,documents,decisions:[],processing:jobs.some(j=>active.has(j.status))||pagination.processing===true,pagination};
  // Preserve every validated row and never truncate; a single unpaginated page stays
  // bounded by MAX_PAGE_MODEL_BYTES while full multi-MB histories stream via pagination.
- if(JSON.stringify(model).length>MAX_PAGE_MODEL_BYTES)throw Error('invalid_snapshot');
+ if(JSON.stringify(model).length>MAX_PAGE_MODEL_BYTES){const err=Error('invalid_snapshot');err.oversized=true;throw err;}
  return model;
 }
 export class Conversation {
@@ -706,7 +707,7 @@ export class Conversation {
    if(limit!==null||model.pagination?.has_more){this.paginatedMode=true;this.pageLimit=limit||this.pageLimit||DEFAULT_HISTORY_PAGE_LIMIT;}
    return model;
   }catch(err){
-   if(diagnosticCode(err)==='response_limit'&&limit===null){
+   if((diagnosticCode(err)==='response_limit'||err?.oversized===true)&&limit===null){
     const fallbackLimit=this.pageLimit||DEFAULT_HISTORY_PAGE_LIMIT;
     const model=await this.readHistoryPage(caseId,{limit:fallbackLimit});
     assertCompleteTotals(model);

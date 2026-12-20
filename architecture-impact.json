@@ -1,7 +1,7 @@
 {
   "model_revision": "2026-12-19.m18-v2.1",
   "proposal_id": "CHG-M18-V2-PORTAL-20261219",
-  "summary": "Ola A M18 v2 (Portal): expone el selector de modelos en Puesto 2 (Torre Ruiseñor) vía despacho3d/puesto-agente.mjs y model-selector.mjs; reduce el polling ocioso de chatTimer a 60s en live-voice-core.mjs manteniendo compatibilidad con chat-draft-polling; fija sec.hidden en os/maquinas.js para mantener #motores-presupuesto oculto en #/embudo y agrega allow=display-capture;publickey-credentials-get en #despachoFrame sin tocar os/despacho-section.js; actualiza referrerPolicy a strict-origin-when-cross-origin en agent-workspace-core.mjs para el puente PPP en Cloudflare Pages; envía case_id y refresca Consejo desde tu-palabra.mjs y agrega el botón Archivar cerradas (/council/archive) en council-view.mjs. 0/22 archivos PR #398 tocados y despacho3d/agents.js = 470 B intacto.",
+  "summary": "Olas B y C M18 v2 (Portal): recupera automáticamente historiales con >1,000 eventos vía paginación y agrega carga de páginas recientes en conversación (#4); corrige ticket real en circuloFacade.showPending/isPending para abrir cualquier autón no predeterminado como Torre Ruiseñor al primer clic (#31); monta Tu Palabra reactivamente tras validar Portero (#16); amplía timeout a 120s para /council/run-milestone y /computer/research (#15); elimina doble refresh de Consejo al abrir pestaña (#27); restaura vista 3D al recuperarse WebGL (#28); y documenta enrolamiento multi-dispositivo/multi-dominio de Passkey (#19). 0/22 archivos PR #398 tocados y despacho3d/agents.js = 470 B intacto.",
   "components": [
     "EXT-DRIVE",
     "GAS-PORTERO",

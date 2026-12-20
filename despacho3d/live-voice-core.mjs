@@ -163,11 +163,32 @@ if (open) {
   voiceWorkspaceApi.getVoiceModelSelection=()=>modelSelector.getVoiceSelection();
   voiceWorkspaceApi.startScreenShare=opts=>voice.startScreenShare(opts);
   voiceWorkspaceApi.stopScreenShare=reason=>voice.stopScreenShare(reason);
-  let chatTimer=null,lastChatVoicePhase='idle',stationSubmission=null;const typedTurns=[];
+  let chatTimer=null,lastChatVoicePhase='idle',stationSubmission=null,historyPageEpoch=0;const typedTurns=[];
+  async function catchUpPaginatedHistory(revision){
+    const own=++historyPageEpoch,id=selection?.case_id;
+    if(!id||!chat.selection||chat.selection.case_id!==id||!chat.hasMoreHistory||chat.busy)return;
+    chat._lastAutoPagedRevision=revision;
+    await chat.loadAllPages({limit:100,maxPages:40});
+    if(own!==historyPageEpoch||selection?.case_id!==id)return;
+    renderChat(chat);
+  }
   function renderChat(state){
     if(!selection||state.selection&&state.selection.case_id!==selection.case_id)return;
     const host=node('station-messages'),messages=state.model?.messages||[];
     host.replaceChildren(...messages.slice(-30).map(m=>{const p=document.createElement('p'),b=document.createElement('b'),text=document.createElement('span');b.textContent=m.role==='user'?'Tú':agentName();text.textContent=m.body;p.append(b,text);return p;}));
+    if(state.hasMoreHistory){
+      const more=document.createElement('button');
+      more.type='button';
+      more.className='station-load-more';
+      more.disabled=state.busy;
+      more.textContent=state.busy?'Cargando historial reciente…':'Cargar mensajes siguientes';
+      more.addEventListener('click',()=>{if(!chat.busy&&chat.hasMoreHistory)void chat.loadAllPages({limit:100,maxPages:40});});
+      host.append(more);
+      const rev=state.model?.revision||state.model?.pagination?.next_cursor||'paged';
+      if(!state.busy&&state.status!=='unavailable'&&chat._lastAutoPagedRevision!==rev){
+        queueMicrotask(()=>void catchUpPaginatedHistory(rev));
+      }
+    }
     for(const turn of state.fastTurns||[]){for(const [isAssistant,label,text]of [[false,'Tú',turn.message],[true,agentName(),turn.reply]])if(text){const p=document.createElement('p'),b=document.createElement('b'),body=document.createElement('span');b.textContent=label;body.textContent=text;p.append(b,body);if(isAssistant&&turn.meta){const badge=formatResponseBadge(turn.meta);if(badge){const tag=document.createElement('small');tag.className='turn-model-badge';tag.textContent=badge.text;p.append(tag);}}host.append(p);}}
     for(const turn of typedTurns.filter(t=>t.caseId===selection.case_id)){const p=document.createElement('p'),b=document.createElement('b'),body=document.createElement('span');b.textContent='Tú · texto durante voz';body.textContent=turn.text;p.append(b,body);host.append(p);}
     const voiceState=voice.snapshot();
@@ -176,7 +197,7 @@ if (open) {
     node('station-send').textContent=voiceState.text_pending?'Comprobar envío':state.pending?'Reintentar mismo mensaje':'Enviar';
     node('station-write').hidden=!live;node('station-write').disabled=dialog.dataset.voicePhase==='closing';
     const unavailableNotice=state.diagnostic?.code==='timeout'?'El historial tardó demasiado en responder. Pulsa Actualizar historial.':state.diagnostic?.code==='transport_busy'?'El puesto sigue cargando; pulsa Actualizar historial en un momento.':'No se pudo cargar el historial. Puedes actualizar.';
-    const messageStatus=voiceState.text_notice||(live?'Puedes escribir mientras conversas. El mensaje llegará a esta misma voz.':state.fastNotice||(state.pending?'Guardado pendiente. Actualizar comprobará la misma solicitud.':state.busy?'Consultando…':state.status==='unavailable'?unavailableNotice:state.status==='processing'&&state.canSend?'Puedes conversar mientras continúa el trabajo anterior.':''));
+    const messageStatus=voiceState.text_notice||(live?'Puedes escribir mientras conversas. El mensaje llegará a esta misma voz.':state.fastNotice||(state.pending?'Guardado pendiente. Actualizar comprobará la misma solicitud.':state.busy?(state.hasMoreHistory?'Cargando historial reciente…':'Consultando…'):state.status==='unavailable'?unavailableNotice:state.status==='processing'&&state.canSend?'Puedes conversar mientras continúa el trabajo anterior.':''));
     const draftNotice=discussionDraftCase===selection.case_id&&node('station-message').value.trim()?'Borrador para discutir la entrega. Todavía no se envió ni se creó un encargo.':'';
     node('station-message-status').textContent=[messageStatus,draftNotice].filter(Boolean).join(' ');
   }

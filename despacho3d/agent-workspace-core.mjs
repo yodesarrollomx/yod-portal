@@ -452,7 +452,9 @@ export function createWorkspace({mountAvatarCard,container,getSelection,transpor
   const method=opts?.method==='GET'?'GET':'POST';
   const headers={Authorization:'Bearer '+c.token,...(method==='POST'?{'Content-Type':'application/json'}:{})};
   const doFetch=typeof win?.fetch==='function'?win.fetch.bind(win):fetch;
-  const r=await doFetch(c.endpoint+path,{method,headers,credentials:'omit',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(55000),...(method==='POST'?{body:JSON.stringify(data??{})}:{})});
+  const defaultTimeout = (path === '/council/run-milestone' || path === '/computer/research') ? 120000 : 55000;
+  const timeoutMs = Number.isInteger(opts?.timeoutMs) && opts.timeoutMs > 0 ? opts.timeoutMs : defaultTimeout;
+  const r=await doFetch(c.endpoint+path,{method,headers,credentials:'omit',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(timeoutMs),...(method==='POST'?{body:JSON.stringify(data??{})}:{})});
   if(own!==generation||disposed)throw Error('session_changed');
   const isDomainForbidden=typeof path==='string'&&(path.startsWith('/council/')||path==='/tu-palabra'||path.startsWith('/tu-palabra/')||path.startsWith('/tu-palabra?')||path.startsWith('/drafts/')||path.startsWith('/computer/research')||path.startsWith('/computer/capabilities'));
   if(r.status===403&&isDomainForbidden){
@@ -749,7 +751,7 @@ export function createWorkspace({mountAvatarCard,container,getSelection,transpor
   try{
    if(getSelection()?.case_id!==selected.case_id){clear();return;}
    if(!frame&&!readingSources&&sourceAttempts<3&&Date.now()>=sourceRetryAt)void readSources();
-   if(tab==='meeting')void council.refresh();
+   if(tab==='meeting'&&!(council._lastOpenAt&&Date.now()-council._lastOpenAt<1000))void council.refresh();
    if(tab==='browser')paintBrowser(await request('/computer/state'));
    if(boardLink?.bridge){startBoardHandshake();postBoard(board?'yod:ppp:read':'yod:ppp:hello');if(selected.record_only!==true){const r=await request('/board/state');proposals=r.proposals||[];nativeRecovery.observe(proposals,{serverAt:r.server_at});paintProposals();dispatchRequested();}}
   }catch{if(own===generation)notice.textContent='El puesto no respondió. Reintentando; la conversación puede continuar.';}
@@ -759,7 +761,7 @@ export function createWorkspace({mountAvatarCard,container,getSelection,transpor
   for(const [key,section]of Object.entries(sections)){section.hidden=key!=='ppp'&&key!==id;const b=root.querySelector('[data-tab="'+key+'"]');b.setAttribute('aria-pressed',String(Object.hasOwn(WORKSPACE_GROUPS,key)?workspaceGroup(id)===key:key===id));if(b.parentElement===subnav)b.hidden=workspaceGroup(key)!==workspaceGroup(id);}
 
   if(id==='moac'&&selected){paintMoac();void readSources();}if(id==='sources'&&selected&&conversation&&!documentTray){void mountSourcesTray();}if(id==='avatar'&&selected)void avatarCard.open(selected);if(id==='meeting'&&!meeting.snapshot()){presentationHost.replaceChildren(el('p','Buscando la última entrega preparada…'));void openLatestMeeting();}
-  if(id==='meeting'&&selected){archive.open(selected.case_id);council.open(selected.case_id);tuPalabra.open(selected.case_id);yellowDrafts.open(selected.case_id);}
+  if(id==='meeting'&&selected){archive.open(selected.case_id);council._lastOpenAt=Date.now();council.open(selected.case_id);tuPalabra.open(selected.case_id);yellowDrafts.open(selected.case_id);}
   mountBoard();if(id==='activity'){notice.textContent='';paintWorkBoard();workView.refresh();}if(id==='browser'){workView.refresh();if(selected)void computerUse.open(selected.case_id);}if(id==='ppp'){notice.textContent='';mountBoard();}if(id==='knowledge'&&selected){notice.textContent='';void knowledge.open(selected.case_id);}void refresh();}
  async function openLatestMeeting(){
   const own=generation,id=selected?.case_id;if(!id)return;

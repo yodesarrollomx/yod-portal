@@ -201,6 +201,8 @@ export function mountOfficeShell({
   let circuloLoading = null;
   let circuloGen = 0;
   let circuloOpenWanted = false;
+  let pendingTicketSeq = 0;
+  let activePendingTicket = null;
 
   async function ensureCirculo() {
     if (disposed) return null;
@@ -256,7 +258,27 @@ export function mountOfficeShell({
       return invokeCirculo(rt => rt.showRadial?.(caseId, opts), () => circuloFacade.showRadial(caseId, opts));
     },
     showPending(caseId, opts) {
-      return invokeCirculo(rt => rt.showPending?.(caseId, opts), () => circuloFacade.showPending(caseId, opts));
+      if (disposed) return false;
+      if (circuloRuntime) {
+        activePendingTicket = null;
+        circuloOpenWanted = true;
+        panelLoader.clearFloatingPanelError('circulo');
+        return circuloRuntime.showPending?.(caseId, opts) ?? false;
+      }
+      const ticket = ++pendingTicketSeq;
+      activePendingTicket = { id: ticket, caseId, innerTicket: null };
+      const started = invokeCirculo(rt => {
+        const inner = rt.showPending?.(caseId, opts);
+        if (activePendingTicket?.id === ticket) {
+          if (inner === false || inner == null) activePendingTicket = null;
+          else activePendingTicket.innerTicket = inner;
+        }
+      }, () => circuloFacade.showPending(caseId, opts));
+      if (!started) {
+        activePendingTicket = null;
+        return false;
+      }
+      return ticket;
     },
     openForCase(caseId, target) {
       if (circuloRuntime) return circuloRuntime.openForCase?.(caseId, target) || Promise.resolve(false);
@@ -276,10 +298,19 @@ export function mountOfficeShell({
         }
       })();
     },
-    isPending: (caseId, ticket) => Boolean(circuloRuntime?.isPending?.(caseId, ticket)),
+    isPending(caseId, ticket) {
+      if (activePendingTicket && activePendingTicket.id === ticket && activePendingTicket.caseId === caseId) {
+        if (activePendingTicket.innerTicket !== null) {
+          return Boolean(circuloRuntime?.isPending?.(caseId, activePendingTicket.innerTicket));
+        }
+        return Boolean(circuloOpenWanted && !disposed);
+      }
+      return Boolean(circuloRuntime?.isPending?.(caseId, ticket));
+    },
     close(reason) {
       circuloGen++;
       circuloOpenWanted = false;
+      activePendingTicket = null;
       panelLoader.clearFloatingPanelError('circulo');
       circuloRuntime?.close?.(reason);
     },
@@ -569,6 +600,22 @@ export function mountOfficeShell({
   let tuPalabraRuntime = null;
   let tuPalabraLoading = null;
   let tuPalabraGen = 0;
+  let tuPalabraAutoCheckedCase = null;
+  function maybeBootTuPalabra(sel) {
+    if (disposed || doc.hidden || !sel?.case_id || sel.can_enqueue !== true) return;
+    if (tuPalabraAutoCheckedCase === sel.case_id && tuPalabraRuntime) return;
+    tuPalabraAutoCheckedCase = sel.case_id;
+    void ensureTuPalabra().then(rt => { if (!disposed && rt) void rt.refresh(); }).catch(() => {});
+  }
+  if (residentApi?.subscribe) {
+    const offTp = residentApi.subscribe(st => {
+      const sel = st?.selection || residentApi.getSelection?.();
+      if (sel?.case_id && sel.can_enqueue === true && !tuPalabraRuntime && tuPalabraAutoCheckedCase !== sel.case_id) {
+        setShellTimer(() => maybeBootTuPalabra(residentApi.getSelection?.() || sel), 300);
+      }
+    });
+    sceneController.registerDisposable(offTp);
+  }
 
   async function ensureTuPalabra() {
     if (disposed) return null;
@@ -662,9 +709,7 @@ export function mountOfficeShell({
         }).catch(() => {});
         // M18-03: Deferred post-paint check for Dirección-only «Tu Palabra» badge (hides cleanly on 403).
         const activeSel = residentApi?.getSelection?.() || state.getSelection?.();
-        if (activeSel?.case_id && activeSel.can_enqueue === true) {
-          void ensureTuPalabra().then(rt => { if (!disposed && rt) void rt.refresh(); }).catch(() => {});
-        }
+        maybeBootTuPalabra(activeSel);
       };
       if (typeof win.requestIdleCallback === 'function') {
         idleHandle = { kind: 'idle', id: win.requestIdleCallback(runHairline, { timeout: 6000 }) };
