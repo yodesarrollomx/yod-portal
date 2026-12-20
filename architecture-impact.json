@@ -1,7 +1,7 @@
 {
   "model_revision": "2026-12-19.m18-v2.1",
   "proposal_id": "CHG-M18-V2-PORTAL-20261219",
-  "summary": "Ola E Portal Final Hardening M18 v2 (cierre 30/30): elimina peer.addTrack() huérfano y código muerto screenVideoSender en live-voice.mjs (#7); agrega auto-recuperación de audio bloqueado en iOS/ChromeOS por gesto/visibilitychange respetando Escape, controles de voz y output_paused más botón Reactivar audio en grilla 390 px de .voice-capsule (#12); deduplica tasks.read() y /board/state en setTab('meeting') dentro de agent-workspace-core.mjs (#27); y habilita puente fail-closed yod:ppp:session-request -> yod:ppp:session-grant restringido a boardLink.origin y frame.contentWindow vía readPorteroSessionToken en frame-transport.mjs para resolver Chrome Storage Partitioning (#29). 0/22 archivos PR #398 tocados y despacho3d/agents.js = 470 B intacto.",
+  "summary": "Fix Bug #32 (Estados reales de autones en oficina modular M17-05/M18): registra y activa el módulo diferido despacho3d/panels/room-work-runtime.mjs vía panel-loader.mjs ('room-work') desde office-shell.mjs reutilizando el único frameTransport (R2-03), canal human_ui (H-01) y backoff 60 s en casos sin motor para montar window.YodRoomWork sin afectar el presupuesto de arranque O05; normaliza desfase de reloj <=5 s en auton-status.mjs para compatibilidad con autonResidence; e incluye auton_status en la firma de repintado de resident-dock.mjs. 0 archivos de Sala de Edición tocados y despacho3d/agents.js = 470 B intacto.",
   "components": [
     "EXT-DRIVE",
     "GAS-PORTERO",
@@ -23,7 +23,7 @@
     "node verify-os.cjs && node verify-portal.cjs && node verify-accesos.cjs && node verify-obra-app.cjs",
     "node scripts/versiones.cjs --check && node scripts/arquitectura.cjs --check",
     "node scripts/verificar-impacto.cjs --model docs/arquitectura/modelo.json --base origin/main --head HEAD --repo yodesarrollomx/yod-portal",
-    "nice -n 19 ionice -c3 node --test --test-concurrency=1 tests/m18-ola-e-final-hardening.test.cjs tests/m18-02-screen-share.test.mjs tests/m18-ola-d-portal-hardening.test.mjs tests/despacho-workspace.test.cjs tests/despacho-puesto2.test.cjs tests/despacho-goals.test.cjs tests/despacho-ppp-connection.test.cjs tests/chat-draft-polling.test.cjs"
+    "nice -n 19 ionice -c3 node --test --test-concurrency=1 tests/m18-room-work-status.test.cjs tests/m17-05-modular-office.test.cjs tests/m17-06-channel-separation.test.cjs tests/despacho-auton-status.test.cjs tests/despacho-residence-status.test.cjs tests/despacho-panorama.test.cjs tests/despacho-vista-legible.test.cjs"
   ],
-  "rollback": "Revertir el PR fix/m18-ola-e-final-hardening en yodesarrollomx/yod-portal (git revert); se conservan intactos Sala/Embudo (PR #398), despacho3d/agents.js (470 B), Drive, Sheets, Metas y el historial previo en origin/main."
+  "rollback": "Revertir el PR fix/m18-room-work-status en yodesarrollomx/yod-portal (git revert); se conservan intactos Sala/Embudo (PR #398), despacho3d/agents.js (470 B), Drive, Sheets, Metas y el historial previo en origin/main."
 }
