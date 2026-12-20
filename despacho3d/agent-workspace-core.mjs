@@ -763,6 +763,7 @@ export function createWorkspace({mountAvatarCard,container,getSelection,transpor
   mountBoard();if(id==='activity'){notice.textContent='';paintWorkBoard();workView.refresh();}if(id==='browser'){workView.refresh();if(selected)void computerUse.open(selected.case_id);}if(id==='ppp'){notice.textContent='';mountBoard();}if(id==='knowledge'&&selected){notice.textContent='';void knowledge.open(selected.case_id);}void refresh();}
  async function openLatestMeeting(){
   const own=generation,id=selected?.case_id;if(!id)return;
+  presentationHost.replaceChildren(el('p','Buscando la última entrega preparada…'));
   const read=await tasks.read();if(own!==generation||getSelection()?.case_id!==id||tab!=='meeting')return;
   if(!read||!tasks.model){presentationHost.replaceChildren(el('p','No se pudo consultar la última entrega. Esto no significa que no exista. Tu trabajo guardado se conserva.'),button('Volver a consultar',()=>void openLatestMeeting()));return;}
   const goal=(tasks.model?.goals||[]).filter(g=>['ready_for_review','completed','awaiting_data'].includes(g.status)).sort((a,b)=>Date.parse(b.updated_at)-Date.parse(a.updated_at))[0];
