@@ -12,7 +12,7 @@ import {createWorkspace} from './agent-workspace-core.mjs?v=m1705';
 import {DurableGoals,watchGoals,goalRoadmap,goalDisplay} from './goals.mjs?v=m1705';
 import {createVoiceActionExecutor,coalesceGoalReads} from './voice-actions.mjs?v=m1705';
 import {groupTranscriptFragments} from './live-transcript.mjs?v=m1705';
-import {createModelSelector,formatResponseBadge} from './model-selector.mjs?v=m1801';
+import {createModelSelector,formatResponseBadge} from './model-selector.mjs?v=m1802';
 
 // The presentation supplies its portrait renderer; voice and business protocols stay shared.
 export function mountLiveVoice({mountAvatarCard, mountManus, transport: injectedTransport = null, bindOpenButton = true, registerGlobal = true, onDialogClose = null} = {}) {
@@ -175,11 +175,13 @@ if (open) {
     node('station-send').disabled=accessPaused||!selection?.can_enqueue||(voiceState.text_pending?voiceState.text_sending:live?voiceState.phase!=='listening'||voiceState.text_sending:!state.canSend);
     node('station-send').textContent=voiceState.text_pending?'Comprobar envío':state.pending?'Reintentar mismo mensaje':'Enviar';
     node('station-write').hidden=!live;node('station-write').disabled=dialog.dataset.voicePhase==='closing';
-    const messageStatus=voiceState.text_notice||(live?'Puedes escribir mientras conversas. El mensaje llegará a esta misma voz.':state.fastNotice||(state.pending?'Guardado pendiente. Actualizar comprobará la misma solicitud.':state.busy?'Consultando…':state.status==='unavailable'?'No se pudo cargar el historial. Puedes actualizar.':state.status==='processing'&&state.canSend?'Puedes conversar mientras continúa el trabajo anterior.':''));
+    const unavailableNotice=state.diagnostic?.code==='timeout'?'El historial tardó demasiado en responder. Pulsa Actualizar historial.':state.diagnostic?.code==='transport_busy'?'El puesto sigue cargando; pulsa Actualizar historial en un momento.':'No se pudo cargar el historial. Puedes actualizar.';
+    const messageStatus=voiceState.text_notice||(live?'Puedes escribir mientras conversas. El mensaje llegará a esta misma voz.':state.fastNotice||(state.pending?'Guardado pendiente. Actualizar comprobará la misma solicitud.':state.busy?'Consultando…':state.status==='unavailable'?unavailableNotice:state.status==='processing'&&state.canSend?'Puedes conversar mientras continúa el trabajo anterior.':''));
     const draftNotice=discussionDraftCase===selection.case_id&&node('station-message').value.trim()?'Borrador para discutir la entrega. Todavía no se envió ni se creó un encargo.':'';
     node('station-message-status').textContent=[messageStatus,draftNotice].filter(Boolean).join(' ');
   }
   dialog.querySelector('.station-chat').addEventListener('toggle',()=>{if(dialog.querySelector('.station-chat').open&&selection){if(!chat.selection&&!chat.busy)void chat.open(AUTONES_MULTIPLES?selection.case_id:null);if(selection.can_enqueue)void modelSelector.refresh(selection.case_id);}});
+  dialog.querySelector('.voice-options')?.addEventListener('toggle',()=>{if(dialog.querySelector('.voice-options')?.open&&selection?.can_enqueue)void modelSelector.refresh(selection.case_id);});
   node('station-message').addEventListener('input',()=>{if(discussionDraftCase)renderChat(chat);});
   function stationMessageContext(own,id){
     const resident=window.YodResidentAgents,current=resident?.getSelection?.();
@@ -221,7 +223,7 @@ if (open) {
     return submission.promise;
   }
   node('station-message-form').addEventListener('submit',sendStationMessage);
-  node('station-refresh').addEventListener('click',()=>{void voice.refresh();void(chat.selection?chat.refresh():chat.open(AUTONES_MULTIPLES?selection?.case_id:null));});
+  node('station-refresh').addEventListener('click',()=>{void voice.refresh();void(chat.selection?chat.refresh():chat.open(AUTONES_MULTIPLES?selection?.case_id:null));if(selection?.can_enqueue)void modelSelector.refresh(selection.case_id);});
   node('station-write').addEventListener('click',async()=>{
     if(!selection||accessPaused)return;const own=generation;suppressEncounter();node('station-write').disabled=true;
     const result=await voice.stop();if(own!==generation||!selection)return;
@@ -345,7 +347,7 @@ if (open) {
       if (current !== generation || !dialog.open || caseId&&fresh.case_id!==caseId) return false;
       if(pilot(fresh)){startVoice=false;compactOnly=false;encounter=false;present(false);}
       selection = fresh;puesto?.setSelection(fresh);interaction?.observe();node('voice-audio').muted=false; node('voice-case').textContent = fresh.name;
-      if(transcriptCase!==fresh.case_id){void voice?.stopScreenShare?.('case_switch');discussionDraftCase=null;fragments.length=0;node('voice-transcript').replaceChildren();node('voice-download').disabled=true;node('voice-previous').hidden=true;node('station-message').value='';node('station-messages').replaceChildren();chat.close();transcriptCase=fresh.case_id;}
+      if(transcriptCase!==fresh.case_id){void voice?.stopScreenShare?.('case_switch');discussionDraftCase=null;fragments.length=0;node('voice-transcript').replaceChildren();node('voice-download').disabled=true;node('voice-previous').hidden=true;node('station-message').value='';node('station-messages').replaceChildren();chat.close();modelSelector.reset();transcriptCase=fresh.case_id;}
       dialog.querySelector('.voice-transcript-details').hidden=false;
       if(!compactVoice){workspace.open(fresh,tab);if(pilot(fresh)&&tab!=='ppp')puesto?.showView(tab);void portrait.open(fresh);}else workspace.setActive(false);
       if(!fresh.goals?.ready)node('voice-work').textContent='El seguimiento de objetivos aún no está conectado para este proyecto.';

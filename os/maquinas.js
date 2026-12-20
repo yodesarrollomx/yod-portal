@@ -132,11 +132,12 @@
       toggleBtn.textContent = 'Actualizar';
       if (controller) return controller.refresh();
       if (loading) return loading;
-      loading = import('./motores-presupuesto.mjs?v=m1801').then(function (mod) {
+      loading = import('./motores-presupuesto.mjs?v=m1802').then(function (mod) {
         if (sec.classList.contains('hidden')) return;
         controller = mod.mountMotoresPresupuesto({
           container: host,
           transport: window.YODCaseTransport || null,
+          getTransport: function () { return window.YODCaseTransport || null; },
           doc: document
         });
         return controller.refresh();

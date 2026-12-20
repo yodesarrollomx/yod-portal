@@ -12,7 +12,7 @@ import { WORKSPACE_TABS, createLightWorkspace } from './agent-workspace.mjs?v=m1
 import { AUTONES_MULTIPLES } from './office-config.mjs?v=m1705';
 import { createResidentAgents } from './resident-agents.mjs?v=m1705';
 import { createAuthorizedCases } from './authorized-cases.mjs?v=m1705';
-import { createOfficePreparation } from './office-preparation.mjs?v=m1705';
+import { createOfficePreparation, officeFastSessions } from './office-preparation.mjs?v=m1705';
 import { AUTHORITY_REFRESH_MS, authorityRefreshDue } from './authority-lease.mjs?v=m1705';
 import { createCaseSelectionHandoff } from './case-selection-handoff.mjs?v=m1705';
 import { createResidentOpening } from './resident-opening.mjs?v=m1705';
@@ -591,30 +591,37 @@ export function mountOfficeShell({
         },
         request: async (path, opts = {}) => {
           const sel = residentApi?.getSelection?.() || state.getSelection?.();
-          if (!sel?.case_id) throw Object.assign(new Error('unavailable'), {code: 'unavailable'});
-          const raw = await transport.mintFastSession({case_id: sel.case_id, channel: 'human_ui'});
-          if (!raw?.ok || !raw.token || !raw.endpoint) throw Object.assign(new Error('unauthorized'), {status: 401, code: 'unauthorized'});
-          const method = opts?.method === 'POST' ? 'POST' : 'GET';
-          const resp = await fetch(raw.endpoint + path, {
-            method,
-            cache: 'no-store',
-            credentials: 'omit',
-            redirect: 'error',
-            headers: {
-              Authorization: 'Bearer ' + raw.token,
-              ...(method === 'POST' ? {'Content-Type': 'application/json'} : {})
-            },
-            ...(method === 'POST' ? {body: JSON.stringify(opts?.body ?? {})} : {})
-          });
-          let body = null;
-          try { body = await resp.json(); } catch {}
-          if (!resp.ok) {
-            const err = new Error(body?.error || (resp.status === 403 ? 'director_only_forbidden' : 'unavailable'));
-            err.status = resp.status;
-            err.code = body?.error || (resp.status === 403 ? 'director_only_forbidden' : 'unavailable');
-            throw err;
-          }
-          return body;
+          if (!sel?.case_id || sel.can_enqueue !== true) throw Object.assign(new Error('unavailable'), {code: 'unavailable'});
+          const doReq = async (retried = false) => {
+            const raw = await officeFastSessions.ensure(sel.case_id, p => transport.mintFastSession(p), {priority: false, channel: 'human_ui'});
+            if (!raw?.ok || !raw.token || !raw.endpoint) throw Object.assign(new Error('unauthorized'), {status: 401, code: 'unauthorized'});
+            const method = opts?.method === 'POST' ? 'POST' : 'GET';
+            const resp = await fetch(raw.endpoint + path, {
+              method,
+              cache: 'no-store',
+              credentials: 'omit',
+              redirect: 'error',
+              headers: {
+                Authorization: 'Bearer ' + raw.token,
+                ...(method === 'POST' ? {'Content-Type': 'application/json'} : {})
+              },
+              ...(method === 'POST' ? {body: JSON.stringify(opts?.body ?? {})} : {})
+            });
+            if (resp.status === 401 && !retried) {
+              officeFastSessions.forget(sel.case_id, 'human_ui');
+              return doReq(true);
+            }
+            let body = null;
+            try { body = await resp.json(); } catch {}
+            if (!resp.ok) {
+              const err = new Error(body?.error || (resp.status === 403 ? 'director_only_forbidden' : 'unavailable'));
+              err.status = resp.status;
+              err.code = body?.error || (resp.status === 403 ? 'director_only_forbidden' : 'unavailable');
+              throw err;
+            }
+            return body;
+          };
+          return doReq(false);
         }
       });
       if (disposed) {
@@ -654,7 +661,8 @@ export function mountOfficeShell({
           registerRuntimeHandle('hairline', { dispose() { try { stop?.(); mod?.disposeHairline?.(); } catch {} } });
         }).catch(() => {});
         // M18-03: Deferred post-paint check for Dirección-only «Tu Palabra» badge (hides cleanly on 403).
-        if (residentApi?.getSelection?.()?.case_id || state.getSelection?.()?.case_id) {
+        const activeSel = residentApi?.getSelection?.() || state.getSelection?.();
+        if (activeSel?.case_id && activeSel.can_enqueue === true) {
           void ensureTuPalabra().then(rt => { if (!disposed && rt) void rt.refresh(); }).catch(() => {});
         }
       };

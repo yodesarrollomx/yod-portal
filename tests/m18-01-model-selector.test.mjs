@@ -388,3 +388,113 @@ test('4. Cero regresiones Portal: agents.js intacto (<500 B)', () => {
   const size = statSync(join(ROOT, 'despacho3d', 'agents.js')).size;
   assert.equal(size, 470, `agents.js debe permanecer intacto en 470 B, obtenido ${size}`);
 });
+
+test('5. Resiliencia carga de modelos: getTransport dinámico, priorización de autones conectados, fallback voice selects y reintento explícito', async () => {
+  // 5a. Motores y Presupuesto: getTransport arrives late + skips record_only/unconnected autons + falls back to next ready case
+  const doc1 = makeFakeDoc();
+  const container1 = doc1.createElement('div');
+  let liveTransport = null;
+  const queriedCases = [];
+  const panel = mountMotoresPresupuesto({
+    container: container1,
+    doc: doc1,
+    getTransport: () => liveTransport,
+    clientFactory: cid => ({
+      models: async id => {
+        queriedCases.push(id);
+        if (id === 'broken-ready') throw Object.assign(new Error('unavailable'), {code: 'unavailable'});
+        return {...sampleModelsPayload(), case_id: id};
+      }
+    })
+  });
+  const firstTry = await panel.refresh();
+  assert.equal(firstTry, false);
+  const retryBtn1 = container1.findAll(el => el.className.includes('motores-retry-btn'))[0];
+  assert.ok(retryBtn1 && retryBtn1.hidden === false, 'Debe mostrar botón Reintentar si no hay transporte aún');
+
+  liveTransport = {
+    listAuthorized: async () => ({
+      ok: true,
+      cases: [
+        {case_id: 'solo-registro', name: 'Solo Registro', record_only: true, can_enqueue: false, agent_ready: false},
+        {case_id: 'broken-ready', name: 'Caído', can_enqueue: true, agent_ready: true},
+        {case_id: 'torre-ruisenor', name: 'Torre Ruiseñor', can_enqueue: true, agent_ready: true}
+      ]
+    })
+  };
+  const secondTry = await panel.refresh();
+  assert.equal(secondTry, true);
+  assert.deepEqual(queriedCases, ['broken-ready', 'torre-ruisenor']);
+  assert.equal(panel.getState().selectedCaseId, 'torre-ruisenor');
+  const caseSelect = container1.findAll(el => el.tagName === 'SELECT' && el.getAttribute('aria-label') === 'Seleccionar autón')[0];
+  assert.ok(caseSelect);
+  const disabledOpt = caseSelect.children.find(o => o.value === 'solo-registro');
+  assert.equal(disabledOpt.disabled, true);
+  assert.match(disabledOpt.textContent, /sin motor conectado/);
+  panel.dispose();
+
+  // 5b. model-selector: voice selects never blank before load, shows error + retry button on failure, recovers cleanly
+  const doc2 = makeFakeDoc();
+  const host2 = doc2.createElement('div');
+  const voiceHost2 = doc2.createElement('div');
+  let failModels = true;
+  const sel = createModelSelector({
+    doc: doc2,
+    host: host2,
+    voiceOptionsHost: voiceHost2,
+    getCaseId: () => 'caso-demo',
+    getClient: () => ({
+      models: async () => {
+        if (failModels) throw new Error('unavailable');
+        return sampleModelsPayload();
+      }
+    })
+  });
+  const vSelectsBefore = voiceHost2.findAll(el => el.tagName === 'SELECT');
+  assert.equal(vSelectsBefore.length, 2);
+  assert.ok(vSelectsBefore[0].children.length >= 1, 'Motor de voz Live nunca debe quedar vacío');
+  assert.ok(vSelectsBefore[1].children.length >= 1, 'Modelo delegado nunca debe quedar vacío');
+
+  const ok1 = await sel.refresh('caso-demo');
+  assert.equal(ok1, false);
+  failModels = false;
+  const ok2 = await sel.refresh('caso-demo');
+  assert.equal(ok2, true);
+  assert.equal(sel.getState().preset, 'equilibrado');
+  sel.dispose();
+
+  // 5c. fast-lane ensure(caseId): isolates concurrent mints by caseId and retries once on transport_busy
+  const now = Date.now();
+  let busyOnce = true;
+  const mints = [];
+  const client = createFastLaneClient({
+    channel: 'human_ui',
+    now: () => now,
+    mint: async ({case_id}) => {
+      mints.push(case_id);
+      if (case_id === 'caso-a' && busyOnce) {
+        busyOnce = false;
+        throw new Error('transport_busy');
+      }
+      return {
+        ok: true,
+        case_id,
+        channel: 'human_ui',
+        endpoint: 'https://yod-cloud-room.onrender.com',
+        expires_at: now + 300_000,
+        token: makeFakeToken({v: 1, case_id, sub: 'dir@aurum.test', channel: 'human_ui', iat: now, exp: now + 300_000})
+      };
+    },
+    fetchImpl: async (_url, opts) => ({
+      ok: true,
+      status: 200,
+      headers: {get: () => null},
+      json: async () => ({ok: true, auth: opts.headers.Authorization})
+    })
+  });
+  const [resA, resB] = await Promise.all([client.models('caso-a'), client.models('caso-b')]);
+  assert.equal(resA.ok, true);
+  assert.equal(resB.ok, true);
+  assert.ok(mints.filter(x => x === 'caso-a').length >= 2, 'Debe reintentar transport_busy una vez');
+  assert.ok(mints.includes('caso-b'), 'Debe emitir token separado para caso-b');
+});

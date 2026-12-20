@@ -150,6 +150,9 @@ export function createModelSelector({
   };
 
   let disposed = false;
+  let retryTimer = null;
+  let retryAttempt = 0;
+  const RETRY_DELAYS_MS = [1200, 2500];
   let rootEl = null;
   let pillBtn = null;
   let panelEl = null;
@@ -161,10 +164,20 @@ export function createModelSelector({
   let budgetFill = null;
   let reserveBtn = null;
   let statusEl = null;
+  let retryBtn = null;
   let voiceBox = null;
   let voiceLiveSelect = null;
   let voiceDelSelect = null;
   let voiceEagernessRow = null;
+  let voiceStatusEl = null;
+  let voiceRetryBtn = null;
+
+  function clearRetry() {
+    if (retryTimer !== null) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+  }
 
   function presetLabel(id) {
     return PRESET_META.find(p => p.id === id)?.label || 'Equilibrado';
@@ -213,6 +226,14 @@ export function createModelSelector({
       }
       selectEl.append(group);
     }
+    if (grouped.size === 0 && !includeAutoLabel && selectedValue) {
+      const fallbackOpt = doc.createElement('option');
+      fallbackOpt.value = selectedValue;
+      const [prov, ...rest] = String(selectedValue).split(':');
+      const modelLabel = rest.length ? `${PROVIDER_LABELS[prov] || prov} · ${rest.join(':')}` : String(selectedValue);
+      fallbackOpt.textContent = state.loading ? `${modelLabel} (cargando catálogo…)` : modelLabel;
+      selectEl.append(fallbackOpt);
+    }
     selectEl.value = selectedValue || '';
   }
 
@@ -256,13 +277,24 @@ export function createModelSelector({
       reserveBtn.hidden = true;
     }
 
-    const msg = state.error || state.notice || '';
+    const msg = state.error || state.notice || (state.loading && !state.catalog.length ? 'Cargando catálogo de modelos…' : '');
     statusEl.textContent = msg;
     statusEl.hidden = !msg;
+    if (retryBtn) retryBtn.hidden = !(state.error && !state.catalog.length && !state.loading);
 
     if (voiceLiveSelect && voiceDelSelect) {
       renderCatalogOptions(voiceLiveSelect, 'voice_live', state.voiceLiveModelId, null);
       renderCatalogOptions(voiceDelSelect, 'fast_chat', state.voiceDelegatedModelId, null);
+    }
+    if (voiceStatusEl) {
+      const voiceMsg = !state.catalog.length && (state.error || (state.loading ? 'Cargando catálogo de modelos…' : ''))
+        ? (state.error || 'Cargando catálogo de modelos…')
+        : '';
+      voiceStatusEl.textContent = voiceMsg;
+      voiceStatusEl.hidden = !voiceMsg;
+    }
+    if (voiceRetryBtn) {
+      voiceRetryBtn.hidden = !(state.error && !state.catalog.length && !state.loading);
     }
     if (voiceEagernessRow) {
       for (const btn of voiceEagernessRow.children) {
@@ -440,7 +472,17 @@ export function createModelSelector({
     statusEl.setAttribute('role', 'status');
     statusEl.hidden = true;
 
-    panelEl.append(presetTitle, presetRow, modelLabel, modelSelect, effortLabel, effortRow, statusEl);
+    retryBtn = doc.createElement('button');
+    retryBtn.type = 'button';
+    retryBtn.className = 'm18-chip m18-retry-btn';
+    retryBtn.textContent = 'Reintentar modelos';
+    retryBtn.hidden = true;
+    retryBtn.addEventListener('click', () => {
+      retryAttempt = 0;
+      void refresh();
+    });
+
+    panelEl.append(presetTitle, presetRow, modelLabel, modelSelect, effortLabel, effortRow, statusEl, retryBtn);
     rootEl.append(topRow, reserveBtn, panelEl);
     host.append(rootEl);
   }
@@ -490,21 +532,43 @@ export function createModelSelector({
       voiceEagernessRow.append(btn);
     }
 
-    voiceBox.append(vlLabel, voiceLiveSelect, vdLabel, voiceDelSelect, veLabel, voiceEagernessRow);
+    voiceStatusEl = doc.createElement('p');
+    voiceStatusEl.className = 'm18-status';
+    voiceStatusEl.setAttribute('role', 'status');
+    voiceStatusEl.hidden = true;
+
+    voiceRetryBtn = doc.createElement('button');
+    voiceRetryBtn.type = 'button';
+    voiceRetryBtn.className = 'm18-chip m18-retry-btn';
+    voiceRetryBtn.textContent = 'Reintentar modelos';
+    voiceRetryBtn.hidden = true;
+    voiceRetryBtn.addEventListener('click', () => {
+      retryAttempt = 0;
+      void refresh();
+    });
+
+    voiceBox.append(vlLabel, voiceLiveSelect, vdLabel, voiceDelSelect, veLabel, voiceEagernessRow, voiceStatusEl, voiceRetryBtn);
     voiceOptionsHost.append(voiceBox);
   }
 
-  async function refresh(explicitCaseId = null) {
+  async function refresh(explicitCaseId = null, {fromRetry = false} = {}) {
     if (disposed) return false;
     const caseId = explicitCaseId || getCaseId();
     const client = getClient();
     if (!caseId || !client) return false;
+    if (!fromRetry) {
+      clearRetry();
+      retryAttempt = 0;
+    }
     state.caseId = caseId;
     state.loading = true;
+    if (!state.catalog.length) render();
     try {
       if (typeof client.models === 'function') {
         const data = await client.models(caseId);
         if (disposed || state.caseId !== caseId) return false;
+        clearRetry();
+        retryAttempt = 0;
         state.catalog = Array.isArray(data.catalog) ? data.catalog : [];
         state.providers = data.providers || {};
         state.policy = data.policy || null;
@@ -519,14 +583,28 @@ export function createModelSelector({
         if (disposed || state.caseId !== caseId) return false;
         state.billing = bill;
       }
+      state.loading = false;
       render();
       onChange(getState());
       return true;
     } catch {
-      if (!disposed) render();
-      return false;
-    } finally {
       state.loading = false;
+      if (!disposed && state.caseId === caseId) {
+        if (!state.catalog.length && retryAttempt < RETRY_DELAYS_MS.length) {
+          state.error = 'No se pudieron cargar los modelos. Reintentando…';
+          const delay = RETRY_DELAYS_MS[retryAttempt++];
+          clearRetry();
+          retryTimer = setTimeout(() => {
+            retryTimer = null;
+            if (!disposed && state.caseId === caseId) void refresh(caseId, {fromRetry: true});
+          }, delay);
+          retryTimer?.unref?.();
+        } else if (!state.catalog.length) {
+          state.error = 'No se pudieron cargar los modelos. Pulsa Reintentar.';
+        }
+        render();
+      }
+      return false;
     }
   }
 
@@ -588,10 +666,16 @@ export function createModelSelector({
   }
 
   function reset() {
+    clearRetry();
+    retryAttempt = 0;
     state.caseId = null;
+    state.loading = false;
     state.open = false;
     state.error = '';
     state.notice = '';
+    state.catalog = [];
+    state.providers = {};
+    state.policy = null;
     state.turnModelId = '';
     state.turnEffort = '';
     state.turnPreset = '';
@@ -602,6 +686,7 @@ export function createModelSelector({
 
   function dispose() {
     disposed = true;
+    clearRetry();
     rootEl?.remove?.();
     voiceBox?.remove?.();
   }

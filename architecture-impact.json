@@ -1,8 +1,9 @@
 {
   "model_revision": "2026-12-19.m18-v2.1",
   "proposal_id": "CHG-M18-V2-PORTAL-20261219",
-  "summary": "Ajuste visual y de usabilidad en Motores y Presupuesto (os/styles.css, os/motores-presupuesto.mjs, os/maquinas.js): corrige contraste de selects/inputs en modo claro (usa --paper/--card/--ink en vez de --bg inexistente), añade margen inferior para que la barra flotante no tape Registrar Passkey, evita etiquetar privacidad bloqueada en proveedores enterprise_zero_retention sin clave (Gemini/Claude) y oculta Motores y Presupuesto fuera de Inicio (#/embudo, #/despacho). 0/16 archivos PR #398 tocados y despacho3d/agents.js = 470 B intacto.",
+  "summary": "Resiliencia y reparación de carga de modelos e historial en El Despacho y Motores y Presupuesto: resuelve transporte dinámico getTransport y priorización/respaldo de autones conectados + estilos autónomos en os/motores-presupuesto.mjs y os/maquinas.js; elimina colisión transport_busy usando officeFastSessions en office-shell.mjs y carril independiente para resolveCurrent en os/despacho-conversation.js; aísla mints concurrentes por caseId en fast-lane.mjs; evita selects de voz vacíos y añade reintento automático y botón Reintentar en model-selector.mjs y live-voice-core.mjs; añade reintento 401 único en agent-workspace-core.mjs y reintento transitorio en conversation.mjs. 0/22 archivos PR #398 tocados y despacho3d/agents.js = 470 B intacto.",
   "components": [
+    "EXT-DRIVE",
     "GAS-PORTERO",
     "SVC-AUTON-CLOUD",
     "SYS-AMALAYA",

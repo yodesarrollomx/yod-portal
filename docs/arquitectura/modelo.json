@@ -17557,6 +17557,7 @@
     {
       "id": "CHG-M18-V2-PORTAL-20261219",
       "components": [
+        "EXT-DRIVE",
         "GAS-PORTERO",
         "SVC-AUTON-CLOUD",
         "SYS-AMALAYA",

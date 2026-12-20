@@ -122,18 +122,37 @@ export async function* readEvents(body) {
 
 export function createFastLaneClient({mint, fetchImpl = (...args) => globalThis.fetch(...args), now = () => Date.now(), channel} = {}) {
   if (typeof mint !== 'function') throw new TypeError('mint is required');
-  let session = null, minting = null, lastCacheMeta = null;
+  let session = null, minting = null, mintingCaseId = null, lastCacheMeta = null;
   const forget = () => { session = null; lastCacheMeta = null; };
   async function ensure(caseId) {
     if (session && session.case_id === caseId && session.expires_at - now() > 60000) return session;
-    if (!minting) {
-      minting = (async () => {
-        let raw; try { raw = await mint({case_id: caseId}); } catch { throw new FastLaneError('unavailable'); }
-        if (raw?.ok === false) throw new FastLaneError(raw.error === 'unauthorized' ? 'unauthorized' : 'unavailable');
-        return (session = validateFastSession(raw, caseId, now(), channel));
-      })().finally(() => { minting = null; });
-    }
-    return minting;
+    if (minting && mintingCaseId === caseId) return minting;
+    const req = (async () => {
+      let raw;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          raw = await mint({case_id: caseId});
+          break;
+        } catch (err) {
+          const msg = err?.message || '';
+          if (attempt === 0 && ['transport_busy', 'session_pending', 'lock_busy'].includes(msg)) {
+            await new Promise(resolve => setTimeout(resolve, 450));
+            continue;
+          }
+          throw new FastLaneError('unavailable');
+        }
+      }
+      if (raw?.ok === false) throw new FastLaneError(raw.error === 'unauthorized' ? 'unauthorized' : 'unavailable');
+      return (session = validateFastSession(raw, caseId, now(), channel));
+    })().finally(() => {
+      if (minting === req) {
+        minting = null;
+        mintingCaseId = null;
+      }
+    });
+    minting = req;
+    mintingCaseId = caseId;
+    return req;
   }
   /** Reads /fast/hello including M17-04 freshness metadata (source, as_of, age_ms, revision, stale). */
   async function hello(caseId, retried = false) {

@@ -459,6 +459,10 @@ export function createWorkspace({mountAvatarCard,container,getSelection,transpor
    let body=null;try{body=await r.json();}catch{}
    const err=Error(body?.error||'director_only_forbidden');err.status=403;err.code=body?.error||'director_only_forbidden';throw err;
   }
+  if(r.status===401&&!opts?._retried){
+   officeFastSessions.forget(selected?.case_id,'human_ui');credential=null;
+   return request(path,data,{...opts,_retried:true});
+  }
   if(r.status===401||r.status===403){officeFastSessions.forget(selected?.case_id,'human_ui');credential=null;clear();throw Error('unauthorized');}
   const out=await r.json();if(own!==generation||disposed)throw Error('session_changed');if(!r.ok||out.ok!==true){const err=Error(out.error||'unavailable');err.status=r.status;err.code=out.error||'unavailable';throw err;}return out;
  }
