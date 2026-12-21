@@ -17696,6 +17696,30 @@
         "Publicar sigue siendo sólo el clic de un editor; no cambian decisiones, permisos, topes de gasto ni horarios.",
         "Sin leer las tiras publicadas el motor no encola nada."
       ]
+    },
+    {
+      "id": "CHG-SALA-GUIONES-CACHE-20261221",
+      "components": [
+        "SYS-YOD-OS",
+        "SYS-SALA",
+        "GAS-SALA",
+        "SVC-SALA-PRODUCTOR",
+        "SVC-SALA-EJECUTOR"
+      ],
+      "proposal": "Sala de Edición: corregir con reemplazos exactos cuatro guiones aprobados que nombraban una ciudad (sin tocar imagen, texto de lámina, toma ni estado), no revisar como contenido vigente el historial de versiones retiradas, y que los movimientos de la COLA no invaliden la memoria rápida del día en el Apps Script.",
+      "approval": "Autorizado por Dirección en chat el 21-dic-2026 (14:20 HMO, «Haz todo completo»).",
+      "status": "propuesto",
+      "tests": [
+        "python3 nube/verificar.py",
+        "python3 -m unittest discover -s tests -p 'guiones_corregidos_test.py'",
+        "node --test tests/*.test.cjs"
+      ],
+      "deployment": "Fusionar el PR de sala-edicion con esta referencia; la mesa publica las tiras corregidas con su snapshot. Apps Script: versión nueva sobre la implementación existente (base v86).",
+      "invariants": [
+        "Un texto sólo cambia si coincide exactamente con el revisado.",
+        "Cualquier escritura que sí aparece en el día sigue invalidando su memoria rápida.",
+        "No cambian decisiones, permisos, gasto ni publicación."
+      ]
     }
   ],
   "data_contracts": [

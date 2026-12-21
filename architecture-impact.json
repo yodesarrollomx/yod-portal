@@ -1,17 +1,16 @@
 {
   "model_revision": "2026-12-19.m18-v2.1",
-  "proposal_id": "CHG-SALA-IMAGENES-MARCA-20261221",
-  "summary": "Registro previo de la propuesta de sala-edicion #429. Sólo arquitectura; sin cambios en la cabina ni en sus archivos servidos.",
+  "proposal_id": "CHG-SALA-GUIONES-CACHE-20261221",
+  "summary": "Registro previo de guiones corregidos y caché del día en la Sala. Sólo arquitectura.",
   "components": [
     "SYS-YOD-OS",
     "SYS-SALA",
     "GAS-SALA",
     "SVC-SALA-PRODUCTOR",
-    "SVC-SALA-EJECUTOR",
-    "EXT-ACTIONS"
+    "SVC-SALA-EJECUTOR"
   ],
   "tests": [
     "node scripts/arquitectura.cjs --check"
   ],
-  "rollback": "Revertir este PR y el #429 de sala-edicion."
+  "rollback": "Revertir este PR y el de sala-edicion; en Apps Script regresar a la versión 86."
 }
