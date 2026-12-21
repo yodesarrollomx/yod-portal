@@ -107,7 +107,20 @@ export function deleteSceneFromState(state, sceneId) {
   state.scenes = state.scenes
     .filter(s => s.id !== sceneId)
     .map((s, idx) => ({...s, order: idx + 1}));
+  // R7 (M6-03): eliminar también doblajes y SFX de la escena borrada.
+  if (state.audio && typeof state.audio === 'object') {
+    state.audio = {
+      ...state.audio,
+      dubbingTracks: Array.isArray(state.audio.dubbingTracks)
+        ? state.audio.dubbingTracks.filter(t => t?.sceneId !== sceneId)
+        : [],
+      sfxEvents: Array.isArray(state.audio.sfxEvents)
+        ? state.audio.sfxEvents.filter(e => e?.sceneId !== sceneId)
+        : []
+    };
+  }
   if (state.selectedSceneId === sceneId) state.selectedSceneId = null;
+  if (state.playbackSceneId === sceneId) state.playbackSceneId = null;
   state.revision += 1;
   // Importante R3-5: NO decrementar state.nextSceneSeq.
 }

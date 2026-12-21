@@ -47,6 +47,7 @@ export function saveChunkProgress(uploadKey, progress, storage = globalThis.sess
     const raw = JSON.parse(storage.getItem(UPLOAD_PROGRESS_KEY) || '{}');
     raw[uploadKey] = {
       uploadId: progress.uploadId || null,
+      attemptKey: progress.attemptKey || uploadKey,
       uploadedBytes: Number(progress.uploadedBytes) || 0,
       chunkIndex: Number.isInteger(progress.chunkIndex) ? progress.chunkIndex : -1,
       completedChunks: Array.isArray(progress.completedChunks) ? progress.completedChunks : [],
@@ -56,6 +57,28 @@ export function saveChunkProgress(uploadKey, progress, storage = globalThis.sess
     };
     storage.setItem(UPLOAD_PROGRESS_KEY, JSON.stringify(raw));
   } catch {}
+}
+
+/**
+ * R7 (M6-04): Reutiliza SIEMPRE el attemptKey pendiente tras un fallo de bloque;
+ * solo rota a un ID nuevo después de completar al 100% la subida anterior.
+ */
+export function resolveUploadAttemptKey({baseKey, takesCount = 0, storage = globalThis.sessionStorage} = {}) {
+  const prev = readChunkProgress(baseKey, storage);
+  if (prev && !prev.complete && prev.attemptKey) {
+    return {attemptKey: prev.attemptKey, resuming: true};
+  }
+  const attemptKey = `${baseKey}:t${takesCount + 1}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  saveChunkProgress(baseKey, {
+    attemptKey,
+    uploadedBytes: 0,
+    chunkIndex: -1,
+    completedChunks: [],
+    totalChunks: 1,
+    status: 'in_progress',
+    complete: false
+  }, storage);
+  return {attemptKey, resuming: false};
 }
 
 export function readChunkProgress(uploadKey, storage = globalThis.sessionStorage) {
@@ -134,13 +157,16 @@ export async function uploadClipResumable({
   const baseKey = `${projectId || 'local'}:${sceneId}:${fileName}:${fileSize}`;
   const prevProgress = readChunkProgress(baseKey, storage);
   const uploadKey = uploadAttemptId
-    ? `${baseKey}:${uploadAttemptId}`
-    : (prevProgress?.complete ? `${baseKey}:${Date.now()}-${Math.random().toString(36).slice(2, 8)}` : baseKey);
+    ? uploadAttemptId
+    : (prevProgress && !prevProgress.complete && prevProgress.attemptKey
+      ? prevProgress.attemptKey
+      : `${baseKey}:${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
   const defaultChunkSize = 8 * 1024 * 1024;
   const estTotalChunks = Math.max(1, Math.ceil(fileSize / defaultChunkSize));
 
   if (!apiBase || !projectId || !authToken || typeof fetchImpl !== 'function') {
-    saveChunkProgress(uploadKey, {
+    saveChunkProgress(baseKey, {
+      attemptKey: uploadKey,
       uploadedBytes: 0,
       chunkIndex: -1,
       completedChunks: [],
@@ -212,8 +238,9 @@ export async function uploadClipResumable({
         body: slice
       });
     } catch {
-      saveChunkProgress(uploadKey, {
+      saveChunkProgress(baseKey, {
         uploadId: descriptor.uploadId,
+        attemptKey: uploadKey,
         uploadedBytes,
         chunkIndex: i - 1,
         completedChunks: [...completedSet].sort((a, b) => a - b),
@@ -229,8 +256,9 @@ export async function uploadClipResumable({
       ? (putResp?.status === 200 || putResp?.status === 201)
       : (putResp?.status === 308 || putResp?.status === 200 || putResp?.status === 201);
     if (!validDriveStatus) {
-      saveChunkProgress(uploadKey, {
+      saveChunkProgress(baseKey, {
         uploadId: descriptor.uploadId,
+        attemptKey: uploadKey,
         uploadedBytes,
         chunkIndex: i - 1,
         completedChunks: [...completedSet].sort((a, b) => a - b),
@@ -272,8 +300,9 @@ export async function uploadClipResumable({
     completedSet.add(i);
     uploadedBytes = Math.max(uploadedBytes, end);
     const done = completedSet.size === totalChunks && uploadedBytes >= fileSize;
-    saveChunkProgress(uploadKey, {
+    saveChunkProgress(baseKey, {
       uploadId: descriptor.uploadId,
+      attemptKey: uploadKey,
       uploadedBytes,
       chunkIndex: i,
       completedChunks: [...completedSet].sort((a, b) => a - b),
@@ -413,12 +442,10 @@ export function renderTakeStudio({
       const file = e.target.files?.[0];
       if (!file) return;
       const baseUploadKey = `${projectId || 'local'}:${scene.id}:${file.name}:${file.size}`;
-      const resumeFrom = readChunkProgress(baseUploadKey);
-      const isNewTakeAttempt = !resumeFrom || resumeFrom.complete;
-      const uploadAttemptId = isNewTakeAttempt ? `t${takes.length + 1}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}` : '';
+      const {attemptKey, resuming} = resolveUploadAttemptKey({baseKey: baseUploadKey, takesCount: takes.length});
       statusEl.textContent = formatTakeSyncStatus({
         mode,
-        status: !isNewTakeAttempt ? 'resuming' : 'starting'
+        status: resuming ? 'resuming' : 'starting'
       });
 
       if (typeof beforeUpload === 'function') await beforeUpload();
@@ -429,7 +456,7 @@ export function renderTakeStudio({
         sceneId: scene.id,
         apiBase,
         authToken,
-        uploadAttemptId,
+        uploadAttemptId: attemptKey,
         onProgress: p => {
           statusEl.textContent = formatTakeSyncStatus({
             mode,
@@ -438,6 +465,14 @@ export function renderTakeStudio({
           });
         }
       });
+
+      // R7 (M6-04): si estamos conectados y la subida quedó incompleta, NO registrar toma incompleta.
+      const isOnline = Boolean(apiBase && projectId && authToken);
+      if (isOnline && !uploadRes.complete) {
+        statusEl.textContent = formatTakeSyncStatus({mode, status: 'error'});
+        fileInput.value = '';
+        return;
+      }
 
       const lastFrameDataUrl = await extractLastFramePngFromFile(file, {trimOutSec: scene.trim?.outSec ?? null});
       const playbackUrl = typeof URL?.createObjectURL === 'function' ? URL.createObjectURL(file) : null;
@@ -452,7 +487,7 @@ export function renderTakeStudio({
         uploadedBytes: uploadRes.uploadedBytes || 0,
         playbackUrl,
         lastFrameDataUrl,
-        lastFrameRef: lastFrameDataUrl ? `E${String(scene.order).padStart(3, '0')}-t${String(takes.length + 1).padStart(2, '0')}-tr${trimRevision}.png` : null,
+        lastFrameRef: lastFrameDataUrl ? `${scene.id}-t${String(takes.length + 1).padStart(2, '0')}-tr${trimRevision}.png` : null,
         lastFrameAtSec: scene.trim?.outSec ?? scene.durationSec ?? 10,
         lastFrameTrimRevision: trimRevision,
         lastFrameStale: false,

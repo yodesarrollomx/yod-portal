@@ -34,7 +34,10 @@ function getRuntimeConfig() {
 
 const appState = loadEstudioStateSnapshot() || createInitialEstudioState();
 const takeFilesByTakeId = new Map();
-const apiSync = createEstudioApiSync({getConfig: getRuntimeConfig});
+const apiSync = createEstudioApiSync({
+  getConfig: getRuntimeConfig,
+  onConflict: () => { render(); }
+});
 
 function handleDubbingCaptured(sceneId, dubbingData) {
   const attached = attachDubbingTrackToState(appState, sceneId, dubbingData);
@@ -73,9 +76,23 @@ const dubbingController = createDubbingSessionController({
   onCaptured: handleDubbingCaptured
 });
 
-globalThis.addEventListener?.('beforeunload', () => {
+function releaseMediaElements(container) {
+  if (!container || typeof container.querySelectorAll !== 'function') return;
+  for (const mediaEl of container.querySelectorAll('video, audio')) {
+    mediaEl.pause?.();
+    if (typeof mediaEl.removeAttribute === 'function') mediaEl.removeAttribute('src');
+    else if ('src' in mediaEl) mediaEl.src = '';
+    mediaEl.load?.();
+  }
+}
+
+function releaseAllActiveMedia() {
   dubbingController.cancelAndRelease();
-});
+  releaseMediaElements(typeof document !== 'undefined' ? document : null);
+}
+
+globalThis.addEventListener?.('beforeunload', releaseAllActiveMedia);
+globalThis.addEventListener?.('pagehide', releaseAllActiveMedia);
 
 function isParentalUnlocked() {
   if (!appState.parentalToken || !appState.parentalExpiresAt) return false;
@@ -153,10 +170,16 @@ function buildPinsPanel(scene) {
   return renderTimecodePins({
     scene,
     mode: appState.mode,
-    getPlaybackPosition: () => ({
-      sceneId: appState.playbackSceneId || scene.id,
-      timecodeMs: appState.currentTimecodeMs
-    }),
+    getPlaybackPosition: () => {
+      const vid = typeof document !== 'undefined' ? document.querySelector('video[data-slot="current"]') : null;
+      const liveMs = vid && vid.readyState > 0 && Number.isFinite(vid.currentTime)
+        ? Math.round(vid.currentTime * 1000)
+        : appState.currentTimecodeMs;
+      return {
+        sceneId: appState.playbackSceneId || scene.id,
+        timecodeMs: Math.max(0, liveMs)
+      };
+    },
     onAddPin: (sceneId, pin) => {
       let updatedPins = [];
       appState.scenes = appState.scenes.map(s => {
@@ -166,7 +189,7 @@ function buildPinsPanel(scene) {
       });
       appState.revision += 1;
       saveEstudioStateSnapshot(appState);
-      refreshPinsPanel(appState.selectedSceneId);
+      refreshPinsPanel(sceneId);
       if (updatedPins.length) apiSync.syncPatchScene({state: appState, sceneId, patch: {pins: updatedPins}});
     },
     onTogglePinStatus: (sceneId, pinId) => {
@@ -178,18 +201,19 @@ function buildPinsPanel(scene) {
       });
       appState.revision += 1;
       saveEstudioStateSnapshot(appState);
-      refreshPinsPanel(appState.selectedSceneId);
+      refreshPinsPanel(sceneId);
       if (updatedPins.length) apiSync.syncPatchScene({state: appState, sceneId, patch: {pins: updatedPins}});
     }
   });
 }
 
 /**
- * R6 (M6-06): Actualiza únicamente el panel de reacciones/chinches sin reiniciar <video>.
+ * R7 (M6-06): Actualiza únicamente el panel de reacciones de la escena en reproducción sin reiniciar <video>.
  */
-function refreshPinsPanel(selectedSceneId) {
+function refreshPinsPanel(targetSceneId = null) {
   if (!activePinsMount) return;
-  const sc = appState.scenes.find(s => s.id === selectedSceneId) || null;
+  const activeId = targetSceneId || appState.playbackSceneId || appState.selectedSceneId;
+  const sc = appState.scenes.find(s => s.id === activeId) || null;
   if (!sc) {
     activePinsMount.replaceChildren();
     return;
@@ -256,6 +280,7 @@ async function rehydrateLocalMediaAndServer() {
 function render() {
   saveEstudioStateSnapshot(appState);
   document.documentElement.setAttribute('data-mode', appState.mode);
+  releaseMediaElements(root);
   root.replaceChildren();
   const activeAvatar = appState.characters.find(c => c.id === appState.activeAvatarId) || appState.characters[0];
 
@@ -353,8 +378,10 @@ function render() {
         premiereModal.open({title: 'Nuestra Película Familiar', scenes: appState.scenes, characters: appState.characters});
       },
       onPlaybackTimeChange: (sceneId, ms) => {
+        const sceneChanged = Boolean(sceneId && sceneId !== appState.playbackSceneId);
         appState.playbackSceneId = sceneId;
         appState.currentTimecodeMs = ms;
+        if (sceneChanged) refreshPinsPanel(sceneId);
       },
       onUpdateSceneEdit: async (sceneId, patch) => {
         if (patch?.trim) {
@@ -438,7 +465,8 @@ function render() {
       onDubbingSaved: handleDubbingCaptured
     }));
 
-    activePinsMount = el('div', {'data-panel': 'timecode-pins'}, [buildPinsPanel(selectedScene)]);
+    const pinsScene = appState.scenes.find(s => s.id === (appState.playbackSceneId || selectedScene.id)) || selectedScene;
+    activePinsMount = el('div', {'data-panel': 'timecode-pins'}, [buildPinsPanel(pinsScene)]);
     root.appendChild(activePinsMount);
   } else {
     activePinsMount = null;

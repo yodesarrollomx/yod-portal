@@ -1,6 +1,6 @@
 // M6-04 (R5) · Sincronización FIFO serializada Portal ↔ Cloud (/estudio/*) para evitar 404 y 409
 
-export function createEstudioApiSync({getConfig, fetchImpl = globalThis.fetch} = {}) {
+export function createEstudioApiSync({getConfig, fetchImpl = globalThis.fetch, onConflict = null} = {}) {
   let queue = Promise.resolve();
   let serverRevision = null;
 
@@ -13,6 +13,20 @@ export function createEstudioApiSync({getConfig, fetchImpl = globalThis.fetch} =
       serverRevision = nextRev;
       if (state) state.revision = nextRev;
     }
+  }
+
+  async function reconcileConflict(state) {
+    const c = cfg();
+    if (!c.apiBase || !c.projectId || !c.authToken || typeof fetchImpl !== 'function') return false;
+    const latest = await requestJson('GET', `/estudio/project?id=${encodeURIComponent(c.projectId)}`);
+    if (!latest.ok || !latest.data?.project) return false;
+    const proj = latest.data.project;
+    if (Array.isArray(proj.scenes)) state.scenes = proj.scenes;
+    if (proj.audio) state.audio = proj.audio;
+    recordServerRevision(state, proj.revision);
+    state.conflictMessage = 'Actualizamos el tablero con el último cambio guardado.';
+    onConflict?.(state);
+    return true;
   }
 
   function cfg() {
@@ -92,7 +106,10 @@ export function createEstudioApiSync({getConfig, fetchImpl = globalThis.fetch} =
             shotId: payload.shot?.id || null
           }
         });
-        if (!res.ok) return res;
+        if (!res.ok) {
+          if (res.status === 409) await reconcileConflict(state);
+          return res;
+        }
         recordServerRevision(state, res.data?.revision);
         const remoteScene = res.data?.scene;
         if (remoteScene?.id) {
@@ -124,7 +141,10 @@ export function createEstudioApiSync({getConfig, fetchImpl = globalThis.fetch} =
             sourceLabel: takeData.sourceLabel || 'upload'
           }
         });
-        if (!res.ok) return res;
+        if (!res.ok) {
+          if (res.status === 409) await reconcileConflict(state);
+          return res;
+        }
         recordServerRevision(state, res.data?.revision);
         const remoteTake = res.data?.take;
         if (remoteTake?.id) {
@@ -157,6 +177,7 @@ export function createEstudioApiSync({getConfig, fetchImpl = globalThis.fetch} =
           expectedRevision: resolveExpectedRevision(state)
         });
         if (res.ok) recordServerRevision(state, res.data?.revision);
+        else if (res.status === 409) await reconcileConflict(state);
         return res;
       });
     },
@@ -171,7 +192,10 @@ export function createEstudioApiSync({getConfig, fetchImpl = globalThis.fetch} =
           expectedRevision: resolveExpectedRevision(state),
           patch
         });
-        if (!res.ok) return res;
+        if (!res.ok) {
+          if (res.status === 409) await reconcileConflict(state);
+          return res;
+        }
         recordServerRevision(state, res.data?.revision);
         if (Number.isInteger(res.data?.scene?.trimRevision)) {
           state.scenes = state.scenes.map(s => (s.id === sceneId ? {...s, trimRevision: res.data.scene.trimRevision} : s));
@@ -190,6 +214,7 @@ export function createEstudioApiSync({getConfig, fetchImpl = globalThis.fetch} =
           expectedRevision: resolveExpectedRevision(state)
         });
         if (res.ok) recordServerRevision(state, res.data?.revision);
+        else if (res.status === 409) await reconcileConflict(state);
         return res;
       });
     },
@@ -217,6 +242,7 @@ export function createEstudioApiSync({getConfig, fetchImpl = globalThis.fetch} =
         try { data = await resp.json(); } catch {}
         const ok = Boolean(resp?.ok && data?.ok !== false);
         if (ok) recordServerRevision(state, data?.revision);
+        else if (resp?.status === 409) await reconcileConflict(state);
         return {ok, status: resp?.status || 0, data};
       });
     }

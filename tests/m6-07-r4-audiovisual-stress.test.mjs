@@ -11,7 +11,7 @@ import {
 import {resolveSceneDubbingSrc} from '../estudio/components/premiere-theater.mjs';
 import {createDubbingSessionController, uploadDubbingAudio} from '../estudio/components/dubbing-booth.mjs';
 import {createReactionStickerPin} from '../estudio/components/timecode-pins.mjs';
-import {formatTakeSyncStatus} from '../estudio/components/take-studio.mjs';
+import {formatTakeSyncStatus, resolveUploadAttemptKey, uploadClipResumable} from '../estudio/components/take-studio.mjs';
 import {createEstudioApiSync} from '../estudio/lib/estudio-api-sync.mjs';
 import {
   appendSceneToState,
@@ -237,6 +237,74 @@ test('M6-07 (R4+R5): cero jerga técnica en Modo Niño, sync FIFO sin 404/409, m
   assert.equal(lateOutcome.code, 'cancelled_before_start');
   assert.equal(lateTracksStopped, 1);
   assert.equal(lateCtrl.getSnapshot().phase, 'idle');
+
+  // R7 (M6-03): deleteSceneFromState limpia doblaje/SFX y apiSync reconcilia 409
+  const stDel = createInitialEstudioState();
+  appendSceneToState(stDel, {spokenText: 'A'});
+  attachDubbingTrackToState(stDel, 'sc-001', {label: 'Voz A', mimeType: 'audio/webm'});
+  stDel.audio.sfxEvents.push({sceneId: 'sc-001', sfxId: 'boing', label: 'Boing'});
+  deleteSceneFromState(stDel, 'sc-001');
+  assert.equal(stDel.audio.dubbingTracks.length, 0);
+  assert.equal(stDel.audio.sfxEvents.length, 0);
+
+  let conflictCalled = 0;
+  let patchAttempt = 0;
+  const conflictSync = createEstudioApiSync({
+    getConfig: () => ({apiBase: 'https://api.example', projectId: 'p1', authToken: 'tok'}),
+    onConflict: () => { conflictCalled += 1; },
+    fetchImpl: async (url, init) => {
+      if (url.includes('/estudio/project?id=')) {
+        return {ok: true, status: 200, json: async () => ({ok: true, project: {id: 'p1', revision: 7, scenes: [{id: 'sc-001', order: 1, pins: []}], audio: {musicTracks: [], dubbingTracks: [], sfxEvents: []}}})};
+      }
+      patchAttempt += 1;
+      if (patchAttempt === 1) return {ok: false, status: 409, json: async () => ({ok: false, code: 'revision_conflict'})};
+      assert.equal(JSON.parse(init.body).expectedRevision, 7);
+      return {ok: true, status: 200, json: async () => ({ok: true, revision: 8, scene: {id: 'sc-001'}})};
+    }
+  });
+  const cState = createInitialEstudioState({scenes: [{id: 'sc-001', order: 1, pins: []}]});
+  conflictSync.setServerRevision(2);
+  const firstTry = await conflictSync.syncPatchScene({state: cState, sceneId: 'sc-001', patch: {status: 'tomada'}});
+  assert.equal(firstTry.status, 409);
+  assert.equal(conflictCalled, 1);
+  assert.match(cState.conflictMessage, /Actualizamos/);
+  const secondTry = await conflictSync.syncPatchScene({state: cState, sceneId: 'sc-001', patch: {status: 'tomada'}});
+  assert.equal(secondTry.ok, true);
+  assert.equal(cState.revision, 8);
+
+  // R7 (M6-04): tras fallo en chunk 2, resolveUploadAttemptKey reutiliza el MISMO idempotencyKey
+  const storeMap = new Map();
+  const memStore = {getItem: k => storeMap.get(k) || null, setItem: (k, v) => storeMap.set(k, v)};
+  const bigFile = {name: 'big.mp4', type: 'video/mp4', size: 18 * 1024 * 1024, slice: (a, b) => ({a, b})};
+  const baseKey = 'p1:sc-001:big.mp4:18874368';
+  const k1 = resolveUploadAttemptKey({baseKey, takesCount: 0, storage: memStore});
+  assert.equal(k1.resuming, false);
+  const seenKeys = [];
+  let failChunk1Once = true;
+  const retryFetch = async (url, init = {}) => {
+    if (url.endsWith('/upload-descriptor')) {
+      const b = JSON.parse(init.body);
+      seenKeys.push(b.idempotencyKey);
+      return {ok: true, status: 200, json: async () => ({ok: true, descriptor: {uploadId: 'u1', uploadUrl: 'https://d.ex/u1', storedFileName: 'sc-001-t01.mp4', chunkSizeBytes: 8 * 1024 * 1024, totalChunks: 3, completedChunks: failChunk1Once ? [] : [0], uploadedBytes: failChunk1Once ? 0 : 8 * 1024 * 1024}})};
+    }
+    if (url.startsWith('https://d.ex/')) {
+      const range = init.headers?.['Content-Range'] || '';
+      if (range.startsWith('bytes 8388608-') && failChunk1Once) { failChunk1Once = false; return {ok: false, status: 503}; }
+      return {ok: true, status: range.startsWith('bytes 16777216-') ? 200 : 308, json: async () => ({id: 'drv-ok'})};
+    }
+    return {ok: true, status: 200, json: async () => ({ok: true})};
+  };
+  const failRes = await uploadClipResumable({file: bigFile, projectId: 'p1', sceneId: 'sc-001', apiBase: 'https://api.ex', authToken: 't', uploadAttemptId: k1.attemptKey, fetchImpl: retryFetch, storage: memStore});
+  assert.equal(failRes.complete, false);
+  const k2 = resolveUploadAttemptKey({baseKey, takesCount: 0, storage: memStore});
+  assert.equal(k2.resuming, true);
+  assert.equal(k2.attemptKey, k1.attemptKey);
+  const okRes = await uploadClipResumable({file: bigFile, projectId: 'p1', sceneId: 'sc-001', apiBase: 'https://api.ex', authToken: 't', uploadAttemptId: k2.attemptKey, fetchImpl: retryFetch, storage: memStore});
+  assert.equal(okRes.complete, true);
+  assert.equal(seenKeys[0], seenKeys[1]);
+  const k3 = resolveUploadAttemptKey({baseKey, takesCount: 1, storage: memStore});
+  assert.equal(k3.resuming, false);
+  assert.notEqual(k3.attemptKey, k1.attemptKey);
 
   const walk = dir => fs.readdirSync(dir, {withFileTypes: true}).flatMap(e => {
     const p = path.join(dir, e.name);

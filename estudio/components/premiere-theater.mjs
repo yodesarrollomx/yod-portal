@@ -40,14 +40,14 @@ export function createPremiereTheaterModal({onClose = null} = {}) {
 
   function releaseMedia() {
     videoEl.pause?.();
-    videoEl.removeAttribute?.('src');
-    if ('src' in videoEl) videoEl.src = '';
+    if (typeof videoEl.removeAttribute === 'function') videoEl.removeAttribute('src');
+    else if ('src' in videoEl) videoEl.src = '';
     videoEl.load?.();
     videoEl.hidden = true;
 
     dubAudioEl.pause?.();
-    dubAudioEl.removeAttribute?.('src');
-    if ('src' in dubAudioEl) dubAudioEl.src = '';
+    if (typeof dubAudioEl.removeAttribute === 'function') dubAudioEl.removeAttribute('src');
+    else if ('src' in dubAudioEl) dubAudioEl.src = '';
     dubAudioEl.load?.();
   }
 
@@ -78,7 +78,7 @@ export function createPremiereTheaterModal({onClose = null} = {}) {
     }
   });
   videoEl.addEventListener?.('play', () => {
-    if (dubAudioEl.src) dubAudioEl.play?.()?.catch?.(() => {});
+    if (dubAudioEl.getAttribute?.('src')) dubAudioEl.play?.()?.catch?.(() => {});
   });
   videoEl.addEventListener?.('pause', () => {
     dubAudioEl.pause?.();
@@ -111,8 +111,8 @@ export function createPremiereTheaterModal({onClose = null} = {}) {
       if (autoplay) videoEl.play?.()?.catch?.(() => {});
     } else {
       videoEl.pause?.();
-      videoEl.removeAttribute?.('src');
-      if ('src' in videoEl) videoEl.src = '';
+      if (typeof videoEl.removeAttribute === 'function') videoEl.removeAttribute('src');
+      else if ('src' in videoEl) videoEl.src = '';
       videoEl.hidden = true;
     }
 
@@ -122,8 +122,8 @@ export function createPremiereTheaterModal({onClose = null} = {}) {
       if (autoplay && videoSrc) dubAudioEl.play?.()?.catch?.(() => {});
     } else {
       dubAudioEl.pause?.();
-      dubAudioEl.removeAttribute?.('src');
-      if ('src' in dubAudioEl) dubAudioEl.src = '';
+      if (typeof dubAudioEl.removeAttribute === 'function') dubAudioEl.removeAttribute('src');
+      else if ('src' in dubAudioEl) dubAudioEl.src = '';
     }
 
     const mediaBlock = videoSrc

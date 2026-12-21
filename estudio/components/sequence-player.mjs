@@ -21,8 +21,8 @@ function assignVideoSlotSrc(videoEl, src, {isCurrent = false} = {}) {
     videoEl.hidden = !isCurrent;
   } else {
     videoEl.pause?.();
-    videoEl.removeAttribute?.('src');
-    if ('src' in videoEl) videoEl.src = '';
+    if (typeof videoEl.removeAttribute === 'function') videoEl.removeAttribute('src');
+    else if ('src' in videoEl) videoEl.src = '';
     videoEl.load?.();
     videoEl.hidden = true;
   }
