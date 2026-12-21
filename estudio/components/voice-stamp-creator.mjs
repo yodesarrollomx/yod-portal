@@ -1,7 +1,16 @@
-// M6-02 · YOD Cine — Creador por Voz ("Cuéntame qué pasa aquí") y 4 Estampas Visuales
+// M6-02 (R2 🔴 #5) · Creador por voz SOLO con reconocimiento local verificado + 4 estampas visuales
 import {KID_COPY, STAMP_CATALOG, compilePreviewPrompt, el} from '../lib/estudio-client-core.mjs';
 
-export function renderVoiceStampCreator({characters, mode, onCreateScene}) {
+export function isVerifiedLocalSpeechAvailable(adapter = null) {
+  if (adapter?.isLocalVerified === true && typeof adapter.transcribeLocal === 'function') {
+    return true;
+  }
+  const SpeechRec = globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition;
+  // Conforme a MDN: sólo activar si el navegador acredita procesamiento 100% local (processLocally).
+  return Boolean(SpeechRec && typeof SpeechRec.available === 'function' && SpeechRec.prototype && 'processLocally' in SpeechRec.prototype);
+}
+
+export function renderVoiceStampCreator({characters, mode, localVoiceAdapter = null, onCreateScene}) {
   const state = {
     selectedCharIds: characters.slice(0, 1).map(c => c.id),
     placeId: 'bosque',
@@ -25,15 +34,36 @@ export function renderVoiceStampCreator({characters, mode, onCreateScene}) {
     previewBox.textContent = compilePreviewPrompt({characters, ...state});
   }
 
-  function startVoice() {
-    const SpeechRec = globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition;
-    if (!SpeechRec) {
+  async function startVoice() {
+    if (!isVerifiedLocalSpeechAvailable(localVoiceAdapter)) {
       voiceStatus.textContent = KID_COPY.voiceUnavailable;
       return;
     }
+    if (localVoiceAdapter?.isLocalVerified === true) {
+      voiceStatus.textContent = KID_COPY.voiceListening;
+      try {
+        const transcript = String(await localVoiceAdapter.transcribeLocal() || '').trim();
+        if (transcript) {
+          state.spokenText = transcript;
+          textInput.value = transcript;
+          voiceStatus.textContent = `✨ "${transcript}"`;
+          updatePreview();
+        }
+      } catch {
+        voiceStatus.textContent = KID_COPY.voiceUnavailable;
+      }
+      return;
+    }
+    const SpeechRec = globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition;
     try {
+      const avail = await SpeechRec.available({langs: ['es-MX'], processLocally: true});
+      if (avail !== 'available') {
+        voiceStatus.textContent = KID_COPY.voiceUnavailable;
+        return;
+      }
       const rec = new SpeechRec();
       rec.lang = 'es-MX';
+      rec.processLocally = true;
       rec.interimResults = false;
       rec.maxAlternatives = 1;
       voiceStatus.textContent = KID_COPY.voiceListening;

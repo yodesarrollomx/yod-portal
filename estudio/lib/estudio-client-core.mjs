@@ -1,4 +1,4 @@
-// M6-01/M6-02 · YOD Cine — Núcleo ligero cliente (0 frameworks, 0 jerga en Modo Niño, 0 marcas en prompts)
+// M6-01/M6-02 (R2) · YOD Cine — Núcleo ligero cliente (paridad anti-marcas con Cloud, 0 jerga Modo Niño)
 
 export const STYLE_CINE_3D_AVENTURA = Object.freeze({
   id: 'cine_3d_aventura_vibrante',
@@ -7,7 +7,7 @@ export const STYLE_CINE_3D_AVENTURA = Object.freeze({
     'high-craft vibrant 3D animated feature film look, saturated warm cheerful palette (#2DA9FF sky blue, #FF5C5C coral, #FFC93C golden yellow, #22C58B emerald), expressive eyes with luminous catchlights, tactile fabric and hair textures, warm golden rim light, shallow depth of field'
 });
 
-// Diccionario visible EXCLUSIVO para Modo Niño (5+ años) — auditado contra jerga técnica.
+// Diccionario visible EXCLUSIVO para Modo Niño (5+ años) — 0 jerga técnica.
 export const KID_COPY = Object.freeze({
   appTitle: 'Mi Estudio Mágico',
   privacyBadge: '🔒 Solo familia',
@@ -17,12 +17,14 @@ export const KID_COPY = Object.freeze({
   shotLabel: '¿Cómo se ve?',
   voiceBtn: '🎤 Cuéntame qué pasa aquí',
   voiceListening: '👂 ¡Te escucho! Habla cuando quieras…',
-  voiceUnavailable: 'Toca las estampas para armar tu escena.',
+  voiceUnavailable: '¡Toca tus estampas mágicas para armar tu escena!',
   createBtn: '✨ ¡Crear mi escena!',
   watchBtn: '🎬 ¡Ver mi película!',
   unlockParentBtn: '🔒 Papá / Mamá',
   parentalTitle: 'Solo papá o mamá',
   parentalHint: 'Escribe los 4 números mágicos',
+  parentalChecking: 'Revisando…',
+  parentalUnavailable: 'Pide ayuda a un adulto desde el modo conectado.',
   parentalWrong: 'Intenta otra vez con ayuda de un adulto.',
   blockedAction: 'Pide ayuda a un adulto para hacer esto.',
   scenesHeading: 'Tu historia'
@@ -57,7 +59,8 @@ const KID_BLOCKED_ACTIONS = new Set([
   'delete_scene', 'delete_take', 'switch_to_director', 'share_link', 'ai_spend', 'export_public'
 ]);
 
-const TRADEMARK_RULES = Object.freeze([
+// R2 🟠 #6: paridad 100% con cloud/estudio-bible.mjs (incl. marvel, lego, frozen, toy story, shrek).
+export const TRADEMARK_RULES = Object.freeze([
   [/\bsuper\s+mario\s+bros\.?(?:\s+la\s+pel[ií]cula|\s+movie)?\b/gi, 'película 3D de aventura vibrante'],
   [/\bmario\b/gi, 'héroe aventurero'],
   [/\bluigi\b/gi, 'hermano explorador'],
@@ -69,13 +72,25 @@ const TRADEMARK_RULES = Object.freeze([
   [/\bdisney\b/gi, 'cuento animado moderno'],
   [/\bdreamworks\b/gi, 'comedia 3D dinámica'],
   [/\bghibli\b/gi, 'fantasía cálida ilustrada'],
-  [/\bminions\b/gi, 'ayudantes traviesos']
+  [/\bmarvel\b/gi, 'equipo de superhéroes'],
+  [/\blego\b/gi, 'bloques armables'],
+  [/\bfrozen\b/gi, 'aventura en la nieve'],
+  [/\btoy\s+story\b/gi, 'juguetes vivientes'],
+  [/\bminions\b/gi, 'ayudantes traviesos'],
+  [/\bshrek\b/gi, 'ogro simpático']
 ]);
+
+const TRADEMARK_DETECT_RE = /\b(super\s+mario(?:\s+bros)?|mario|luigi|princess\s+peach|princesa\s+peach|bowser|nintendo|illumination|pixar|disney|dreamworks|ghibli|marvel|lego|frozen|toy\s+story|minions|shrek)\b/i;
 
 export function sanitizePromptText(text = '') {
   let out = String(text ?? '');
   for (const [re, rep] of TRADEMARK_RULES) out = out.replace(re, rep);
   return out.replace(/\s{2,}/g, ' ').trim();
+}
+
+export function assertNoTrademarksClient(text = '') {
+  const m = String(text ?? '').match(TRADEMARK_DETECT_RE);
+  return m ? {ok: false, code: 'trademark_in_prompt', term: m[0]} : {ok: true};
 }
 
 export function canPerformClientAction({mode = 'kid', action, parentalUnlocked = false}) {

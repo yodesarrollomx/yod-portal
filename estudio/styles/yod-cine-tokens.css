@@ -19,8 +19,8 @@
   --bg-soft: #eef7ff;
   --ink-primary: #1c2742;
   --ink-muted: #506082;
-  --accent-main: var(--cine-sky);
-  --accent-cta: var(--cine-coral);
+  --accent-main: #0069c2;
+  --accent-cta: #c81e3a;
   --accent-star: var(--cine-gold);
   --accent-ok: var(--cine-emerald);
   --border-card: #ffd980;
@@ -134,6 +134,7 @@ html, body { margin: 0; padding: 0; font-family: var(--font-ui); background: var
   width: 100%; min-height: 48px; border-radius: var(--cine-radius-md); border: 2px solid var(--border-card);
   padding: 10px 12px; font-size: 1rem; background: var(--bg-surface); color: var(--ink-primary);
 }
+[data-mode="kid"] .cine-input { min-height: 60px; font-size: 1.1rem; }
 .cine-pop { animation: cinePop 260ms ease-out; }
 @keyframes cinePop {
   0% { transform: scale(0.95); opacity: 0.6; }

@@ -1,4 +1,4 @@
-// M6-01..M6-04 · YOD Cine — Shell interactivo Olas 1+2 (Modo Niño 5+ y Director con Candado Parental)
+// M6-01..M6-04 (R2) · YOD Cine — Shell interactivo (0 PIN en cliente, verificación async en servidor, 100+ escenas + Deshacer)
 import {KID_COPY, canPerformClientAction, el} from './lib/estudio-client-core.mjs';
 import {createParentalGateModal} from './components/parental-gate.mjs';
 import {renderCastingStudio} from './components/casting-studio.mjs';
@@ -6,14 +6,18 @@ import {renderVoiceStampCreator} from './components/voice-stamp-creator.mjs';
 import {reorderSceneArray, renderStoryboardBoard} from './components/storyboard-board.mjs';
 import {renderTakeStudio} from './components/take-studio.mjs';
 
-const DEMO_PARENT_PIN = '1234';
+const API_BASE = globalThis.YOD_ESTUDIO_API_BASE || '';
+const PROJECT_ID = globalThis.YOD_ESTUDIO_PROJECT_ID || '';
 
 const appState = {
   mode: 'kid',
-  parentalUnlocked: false,
+  parentalToken: null,
+  parentalExpiresAt: 0,
   notice: '',
   conflictMessage: '',
   revision: 1,
+  page: 0,
+  undoStack: [],
   activeAvatarId: 'ch-leo',
   selectedSceneId: null,
   filters: {actId: 'all', characterId: 'all', status: 'all'},
@@ -38,33 +42,67 @@ const appState = {
   scenes: []
 };
 
-const root = document.getElementById('app');
+function isParentalUnlocked() {
+  if (!appState.parentalToken || !appState.parentalExpiresAt) return false;
+  if (Date.now() >= appState.parentalExpiresAt) {
+    appState.parentalToken = null;
+    appState.parentalExpiresAt = 0;
+    return false;
+  }
+  return true;
+}
 
-const gateModal = createParentalGateModal({
-  onVerify: pin => {
-    if (pin !== DEMO_PARENT_PIN) return false;
-    appState.parentalUnlocked = true;
+/**
+ * R2 🔴 #2: Verificación parental EXCLUSIVAMENTE en servidor (POST /estudio/parental/verify).
+ * Fail-closed si no hay endpoint/sesión conectada: jamás valida un PIN hardcoded en cliente.
+ */
+async function verifyParentalPinOnServer(pin) {
+  if (!API_BASE || !PROJECT_ID || typeof fetch !== 'function') {
+    return {ok: false, reason: 'unavailable'};
+  }
+  const authToken = globalThis.YOD_ESTUDIO_SESSION_TOKEN || '';
+  if (!authToken) return {ok: false, reason: 'unavailable'};
+  try {
+    const resp = await fetch(`${API_BASE}/estudio/parental/verify`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', Authorization: `Bearer ${authToken}`},
+      body: JSON.stringify({projectId: PROJECT_ID, pin})
+    });
+    if (!resp.ok) return {ok: false, reason: resp.status === 403 ? 'invalid' : 'unavailable'};
+    const data = await resp.json();
+    if (!data?.ok || !data?.parentalToken) return {ok: false, reason: 'unavailable'};
+    appState.parentalToken = data.parentalToken;
+    appState.parentalExpiresAt = Number(data.expiresAt) || (Date.now() + 10 * 60 * 1000);
     appState.mode = 'director';
     appState.notice = 'Modo Director desbloqueado.';
     render();
-    return true;
+    return {ok: true};
+  } catch {
+    return {ok: false, reason: 'unavailable'};
   }
-});
+}
+
+const root = document.getElementById('app');
+
+const gateModal = createParentalGateModal({onVerifyAsync: verifyParentalPinOnServer});
 document.body.appendChild(gateModal.element);
 
 function switchMode(targetMode) {
   if (targetMode === 'director' && appState.mode === 'kid') {
-    const check = canPerformClientAction({mode: appState.mode, action: 'switch_to_director', parentalUnlocked: appState.parentalUnlocked});
+    const check = canPerformClientAction({mode: appState.mode, action: 'switch_to_director', parentalUnlocked: isParentalUnlocked()});
     if (!check.ok) { gateModal.open(); return; }
   }
   appState.mode = targetMode;
-  if (targetMode === 'kid') appState.parentalUnlocked = false;
+  if (targetMode === 'kid') {
+    appState.parentalToken = null;
+    appState.parentalExpiresAt = 0;
+  }
   appState.notice = '';
   render();
 }
 
 function tryDeleteScene(sceneId) {
-  const check = canPerformClientAction({mode: appState.mode, action: 'delete_scene', parentalUnlocked: appState.parentalUnlocked});
+  const check = canPerformClientAction({mode: appState.mode, action: 'delete_scene', parentalUnlocked: isParentalUnlocked()});
   if (!check.ok) { appState.notice = check.message; render(); return; }
   appState.scenes = appState.scenes.filter(s => s.id !== sceneId).map((s, idx) => ({...s, order: idx + 1}));
   if (appState.selectedSceneId === sceneId) appState.selectedSceneId = null;
@@ -77,7 +115,7 @@ function render() {
   root.replaceChildren();
   const activeAvatar = appState.characters.find(c => c.id === appState.activeAvatarId) || appState.characters[0];
 
-  const topbar = el('header', {class: 'cine-topbar'}, [
+  root.appendChild(el('header', {class: 'cine-topbar'}, [
     el('div', {class: 'cine-brand'}, [
       el('span', {text: appState.mode === 'kid' ? '🌈' : '🎬'}),
       el('span', {text: appState.mode === 'kid' ? KID_COPY.appTitle : 'YOD Cine · Director Pro'}),
@@ -88,8 +126,7 @@ function render() {
         ? el('button', {type: 'button', class: 'cine-btn cine-btn--ghost', text: KID_COPY.unlockParentBtn, onClick: () => switchMode('director')})
         : el('button', {type: 'button', class: 'cine-btn cine-btn--gold', text: '🌈 Volver a Modo Niño', onClick: () => switchMode('kid')})
     ])
-  ]);
-  root.appendChild(topbar);
+  ]));
 
   if (appState.notice) root.appendChild(el('div', {class: 'cine-card cine-pop', role: 'status', text: appState.notice}));
 
@@ -126,6 +163,7 @@ function render() {
           charNames: appState.characters.filter(c => payload.selectedCharIds.includes(c.id)).map(c => `${c.avatarIcon} ${c.name}`),
           takes: [],
           activeTakeId: null,
+          trim: {inSec: 0, outSec: 10},
           compiledPrompt: payload.compiledPrompt
         }
       ];
@@ -143,12 +181,25 @@ function render() {
     mode: appState.mode,
     selectedSceneId: appState.selectedSceneId,
     filters: appState.filters,
+    page: appState.page,
+    canUndo: appState.undoStack.length > 0,
     conflictMessage: appState.conflictMessage,
     onSelectScene: id => { appState.selectedSceneId = id; render(); },
+    onPageChange: nextPage => { appState.page = nextPage; render(); },
     onMoveScene: (fromIdx, toIdx) => {
+      appState.undoStack = [...appState.undoStack.slice(-19), appState.scenes.map(s => s.id)];
       appState.scenes = reorderSceneArray(appState.scenes, fromIdx, toIdx);
       appState.revision += 1;
       appState.notice = '✨ ¡Orden actualizado!';
+      render();
+    },
+    onUndoMove: () => {
+      const prevIds = appState.undoStack.pop();
+      if (!prevIds) return;
+      const byId = new Map(appState.scenes.map(s => [s.id, s]));
+      appState.scenes = prevIds.map(id => byId.get(id)).filter(Boolean).map((s, i) => ({...s, order: i + 1}));
+      appState.revision += 1;
+      appState.notice = '↩️ ¡Regresamos al orden anterior!';
       render();
     },
     onClaimScene: (sceneId, avatarId) => {
@@ -156,7 +207,7 @@ function render() {
       appState.revision += 1;
       render();
     },
-    onFilterChange: next => { appState.filters = next; render(); },
+    onFilterChange: next => { appState.filters = next; appState.page = 0; render(); },
     onResolveConflict: () => { appState.conflictMessage = ''; render(); },
     onDeleteScene: tryDeleteScene
   }));

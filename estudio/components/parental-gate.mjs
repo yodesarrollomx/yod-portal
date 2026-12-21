@@ -1,35 +1,52 @@
-// M6-01 · YOD Cine — Candado Parental táctil (PIN de 4 dígitos)
+// M6-01 (R2 🔴 #2) · YOD Cine — Candado Parental asíncrono verificado en servidor (0 PIN hardcoded en cliente)
 import {KID_COPY, el} from '../lib/estudio-client-core.mjs';
 
-export function createParentalGateModal({onVerify, onCancel}) {
+export function createParentalGateModal({onVerifyAsync, onCancel}) {
   let entered = '';
+  let busy = false;
   const dots = el('div', {class: 'cine-pin-dots', 'aria-live': 'polite', text: '○ ○ ○ ○'});
-  const errBox = el('div', {class: 'cine-muted', style: 'text-align:center;min-height:22px;color:#ff5c5c;font-weight:700;'});
+  const errBox = el('div', {class: 'cine-muted', style: 'text-align:center;min-height:22px;color:#b91c1c;font-weight:700;'});
 
   function renderDots() {
     dots.textContent = [0, 1, 2, 3].map(i => (i < entered.length ? '●' : '○')).join(' ');
   }
 
+  function setBusy(state) {
+    busy = state;
+    keypad.querySelectorAll('button').forEach(b => { b.disabled = state; });
+  }
+
   function close() {
     entered = '';
+    setBusy(false);
     errBox.textContent = '';
     renderDots();
     backdrop.hidden = true;
   }
 
-  function pushDigit(d) {
-    if (entered.length >= 4) return;
+  async function pushDigit(d) {
+    if (busy || entered.length >= 4) return;
     entered += d;
     errBox.textContent = '';
     renderDots();
     if (entered.length === 4) {
-      const ok = Boolean(onVerify?.(entered));
-      if (ok) {
-        close();
-      } else {
-        errBox.textContent = KID_COPY.parentalWrong;
+      setBusy(true);
+      errBox.textContent = KID_COPY.parentalChecking;
+      try {
+        const result = await Promise.resolve(onVerifyAsync?.(entered));
+        if (result?.ok) {
+          close();
+        } else {
+          errBox.textContent = result?.reason === 'unavailable' ? KID_COPY.parentalUnavailable : KID_COPY.parentalWrong;
+          entered = '';
+          renderDots();
+          setBusy(false);
+        }
+      } catch {
+        errBox.textContent = KID_COPY.parentalUnavailable;
         entered = '';
         renderDots();
+        setBusy(false);
       }
     }
   }
@@ -42,9 +59,9 @@ export function createParentalGateModal({onVerify, onCancel}) {
       'aria-label': k === '←' ? 'Borrar' : k === '✕' ? 'Cerrar' : k,
       text: k,
       onClick: () => {
-        if (k === '←') { entered = entered.slice(0, -1); renderDots(); }
+        if (k === '←') { if (!busy) { entered = entered.slice(0, -1); renderDots(); } }
         else if (k === '✕') { close(); onCancel?.(); }
-        else pushDigit(k);
+        else void pushDigit(k);
       }
     })
   ));
@@ -61,7 +78,7 @@ export function createParentalGateModal({onVerify, onCancel}) {
 
   return {
     element: backdrop,
-    open() { entered = ''; errBox.textContent = ''; renderDots(); backdrop.hidden = false; },
+    open() { entered = ''; setBusy(false); errBox.textContent = ''; renderDots(); backdrop.hidden = false; },
     close
   };
 }

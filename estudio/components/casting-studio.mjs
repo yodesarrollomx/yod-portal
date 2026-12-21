@@ -1,5 +1,5 @@
 // M6-02 · YOD Cine — Fábrica de Personajes Animados (Casting Familiar privado)
-import {STYLE_CINE_3D_AVENTURA, el, sanitizePromptText} from '../lib/estudio-client-core.mjs';
+import {KID_COPY, STYLE_CINE_3D_AVENTURA, el, sanitizePromptText} from '../lib/estudio-client-core.mjs';
 
 const AVATAR_OPTIONS = ['🦸', '🚀', '🌟', '🦖', '🦋', '⚡', '🎨', '🐶'];
 
@@ -7,7 +7,7 @@ export function renderCastingStudio({characters, mode, onAddCharacter}) {
   const card = el('section', {class: 'cine-card'});
   card.appendChild(el('div', {class: 'cine-row', style: 'justify-content:space-between;margin-bottom:10px;'}, [
     el('h2', {style: 'margin:0;font-family:var(--font-display);', text: mode === 'kid' ? '🎭 Tus personajes' : '🎭 Casting Familiar · Biblia @personaje'}),
-    el('span', {class: 'cine-badge', text: '🔒 Privado · 0 capas gratis'})
+    el('span', {class: 'cine-badge', text: mode === 'kid' ? KID_COPY.privacyBadge : '🔒 Privado · retención cero'})
   ]));
 
   const list = el('div', {class: 'cine-row', style: 'margin-bottom:12px;'}, characters.map(ch =>

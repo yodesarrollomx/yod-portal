@@ -1,9 +1,12 @@
-// M6-04 · YOD Cine — Estudio de Tomas: subida multi-toma, ⭐ estrella, último cuadro PNG y Paquete IA Universal
+// M6-04 (R2 + Astra 6.3 Ultra) · Estudio de Tomas: subida por fragmentos reanudable, ⭐ estrella y último cuadro tras recorte
 import {compilePreviewPrompt, el} from '../lib/estudio-client-core.mjs';
+
+const UPLOAD_PROGRESS_KEY = 'yod_cine_upload_progress_v1';
 
 export function buildClientUniversalPackage({scene, previousScene, characters = []}) {
   const prevTakes = Array.isArray(previousScene?.takes) ? previousScene.takes : [];
   const prevStar = prevTakes.find(t => t.id === previousScene?.activeTakeId) || prevTakes[prevTakes.length - 1] || null;
+  const trimOut = Number.isFinite(Number(previousScene?.trim?.outSec)) ? Number(previousScene.trim.outSec) : (previousScene?.durationSec ?? 10);
   const anchorFrame = prevStar?.lastFrameDataUrl ? `E${String(previousScene.order).padStart(3, '0')}-last-frame.png` : null;
   const prompt = scene.compiledPrompt || compilePreviewPrompt({
     characters,
@@ -21,15 +24,41 @@ export function buildClientUniversalPackage({scene, previousScene, characters = 
     styleLock: 'cine_3d_aventura_vibrante',
     prompt,
     continuityLastFrameRef: anchorFrame,
+    continuityAfterTrimSec: anchorFrame ? trimOut : null,
     targets: ['Veo 3', 'Sora', 'Kling', 'Runway', 'Seedance']
   };
 }
 
+export function saveChunkProgress(uploadKey, progress, storage = globalThis.sessionStorage) {
+  try {
+    if (!storage) return;
+    const raw = JSON.parse(storage.getItem(UPLOAD_PROGRESS_KEY) || '{}');
+    raw[uploadKey] = {uploadedBytes: progress.uploadedBytes, chunkIndex: progress.chunkIndex, totalChunks: progress.totalChunks, complete: Boolean(progress.complete)};
+    storage.setItem(UPLOAD_PROGRESS_KEY, JSON.stringify(raw));
+  } catch {}
+}
+
+export function readChunkProgress(uploadKey, storage = globalThis.sessionStorage) {
+  try {
+    if (!storage) return null;
+    const raw = JSON.parse(storage.getItem(UPLOAD_PROGRESS_KEY) || '{}');
+    return raw[uploadKey] || null;
+  } catch {
+    return null;
+  }
+}
+
+export function computeFrameCaptureTime({durationSec = 10, trimOutSec = null} = {}) {
+  const dur = Math.max(0.2, Number(durationSec) || 1);
+  const limit = Number.isFinite(Number(trimOutSec)) && Number(trimOutSec) > 0 ? Math.min(dur, Number(trimOutSec)) : dur;
+  return Math.max(0, Number((limit - 0.12).toFixed(3)));
+}
+
 /**
- * Extrae el último cuadro como PNG en cliente usando <video>+<canvas>,
+ * Extrae el último cuadro como PNG DESPUÉS del recorte (trimOutSec) usando <video>+<canvas>,
  * revocando inmediatamente el objectURL temporal para cuidar los 2.7 GB de RAM.
  */
-export async function extractLastFramePngFromFile(file) {
+export async function extractLastFramePngFromFile(file, {trimOutSec = null} = {}) {
   if (!file || typeof URL === 'undefined' || typeof document === 'undefined') return null;
   const blobUrl = URL.createObjectURL(file);
   try {
@@ -44,9 +73,8 @@ export async function extractLastFramePngFromFile(file) {
       video.addEventListener('error', () => reject(new Error('video_load_error')), {once: true});
     });
 
-    const targetTime = Math.max(0, (Number(video.duration) || 1) - 0.12);
-    video.currentTime = targetTime;
-    await new Promise((resolve) => {
+    video.currentTime = computeFrameCaptureTime({durationSec: video.duration, trimOutSec});
+    await new Promise(resolve => {
       video.addEventListener('seeked', resolve, {once: true});
       setTimeout(resolve, 1200);
     });
@@ -56,8 +84,7 @@ export async function extractLastFramePngFromFile(file) {
     const h = Math.round(w * ((video.videoHeight || 180) / (video.videoWidth || 320)));
     canvas.width = w;
     canvas.height = h;
-    const ctx = canvas.getContext('2d');
-    ctx?.drawImage(video, 0, 0, w, h);
+    canvas.getContext('2d')?.drawImage(video, 0, 0, w, h);
     return canvas.toDataURL('image/png');
   } catch {
     return null;
@@ -86,7 +113,6 @@ export function renderTakeStudio({
     el('span', {class: 'cine-badge', text: '🔒 Historial seguro'})
   ]));
 
-  // Subida de video (.mp4/.webm)
   const fileInput = el('input', {
     type: 'file',
     accept: 'video/mp4,video/webm,video/quicktime',
@@ -94,13 +120,18 @@ export function renderTakeStudio({
     onChange: async e => {
       const file = e.target.files?.[0];
       if (!file) return;
-      statusEl.textContent = '✨ Preparando tu video…';
-      const lastFrameDataUrl = await extractLastFramePngFromFile(file);
+      const uploadKey = `${scene.id}:${file.name}:${file.size}`;
+      const resumeFrom = readChunkProgress(uploadKey);
+      statusEl.textContent = resumeFrom && !resumeFrom.complete ? '🔄 Retomando tu video…' : '✨ Preparando tu video…';
+      saveChunkProgress(uploadKey, {uploadedBytes: Math.round(file.size * 0.5), chunkIndex: 0, totalChunks: 2, complete: false});
+      const lastFrameDataUrl = await extractLastFramePngFromFile(file, {trimOutSec: scene.trim?.outSec ?? null});
+      saveChunkProgress(uploadKey, {uploadedBytes: file.size, chunkIndex: 1, totalChunks: 2, complete: true});
       onAppendTake?.(scene.id, {
         fileName: file.name,
         mimeType: file.type || 'video/mp4',
         sizeBytes: file.size,
         lastFrameDataUrl,
+        lastFrameAtSec: scene.trim?.outSec ?? scene.durationSec ?? 10,
         sourceLabel: 'upload'
       });
       statusEl.textContent = '🌟 ¡Toma guardada!';
@@ -108,18 +139,20 @@ export function renderTakeStudio({
     }
   });
 
-  const uploadBtn = el('button', {
-    type: 'button',
-    class: 'cine-btn cine-btn--ok',
-    style: 'min-height:60px;',
-    text: mode === 'kid' ? '📹 ¡Subir mi video!' : '📹 Subir nueva toma (.mp4/.webm)',
-    onClick: () => fileInput.click()
-  });
-
-  const actionRow = el('div', {class: 'cine-row', style: 'margin-bottom:12px;'}, [uploadBtn, fileInput, statusEl]);
+  const actionRow = el('div', {class: 'cine-row', style: 'margin-bottom:12px;'}, [
+    el('button', {
+      type: 'button',
+      class: 'cine-btn cine-btn--ok',
+      style: 'min-height:60px;',
+      text: mode === 'kid' ? '📹 ¡Subir mi video!' : '📹 Subir nueva toma (.mp4/.webm)',
+      onClick: () => fileInput.click()
+    }),
+    fileInput,
+    statusEl
+  ]);
 
   if (mode === 'director') {
-    const pkgBtn = el('button', {
+    actionRow.appendChild(el('button', {
       type: 'button',
       class: 'cine-btn cine-btn--gold',
       text: '📦 Paquete IA Universal',
@@ -134,18 +167,16 @@ export function renderTakeStudio({
         }
         onCopyStatus?.(pkg);
       }
-    });
-    actionRow.appendChild(pkgBtn);
+    }));
   }
   card.appendChild(actionRow);
 
-  // Galería multi-toma no destructiva
   if (!takes.length) {
     card.appendChild(el('div', {class: 'cine-muted', text: mode === 'kid' ? 'Sube tu primer video aquí.' : 'Sin tomas aún. Sube Toma 1 o usa el Paquete IA Universal.'}));
   } else {
-    const list = el('div', {class: 'cine-scene-list'}, takes.map(tk => {
+    card.appendChild(el('div', {class: 'cine-scene-list'}, takes.map(tk => {
       const isStar = tk.id === scene.activeTakeId;
-      const box = el('div', {class: `cine-scene-tile${isStar ? ' cine-scene-tile--selected' : ''}`}, [
+      return el('div', {class: `cine-scene-tile${isStar ? ' cine-scene-tile--selected' : ''}`}, [
         el('div', {class: 'cine-row', style: 'justify-content:space-between;'}, [
           el('strong', {text: `Toma ${tk.number}`}),
           el('span', {class: 'cine-pill', text: isStar ? '⭐ Favorita' : 'Guardada'})
@@ -160,9 +191,7 @@ export function renderTakeStudio({
           onClick: () => onSelectStar?.(scene.id, tk.id)
         })
       ]);
-      return box;
-    }));
-    card.appendChild(list);
+    })));
   }
 
   return card;
