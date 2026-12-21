@@ -1,32 +1,21 @@
 {
   "model_revision": "2026-12-19.m18-v2.1",
-  "proposal_id": "CHG-M18-V2-PORTAL-20261219",
-  "summary": "Olas I, J y K (remediación adversarial M18 · Portal): reintento seguro en data-continuity sin attempt_id mutable, cableado cancelTurn, limpieza de lanes al cambiar preset, reserva $0 USD, singleflight de pantalla compartida, reconciliación de claims, separación loading/mutating en Tu Palabra, recuperación en computer-use-panel sin perder investigación pagada al reabrir el mismo caso, copy reconnecting en voz, poll/wake de metas y borradores por caso, y suite de regresión Ola I-J-K. 0 archivos PR #398 tocados y despacho3d/agents.js = 470 B.",
+  "proposal_id": "CHG-M6-YOD-CINE-20261221",
+  "summary": "M6 YOD Cine (Olas 1-4 certificadas R-09 7/7 FAVORABLE por GPT-6.3 Astra Ultra): nuevo modulo estudio/ aislado (Modo Nino 5+ y Modo Director Pro con candado parental), boveda privada Drive, biblia Cine 3D Aventura Vibrante, tablero magnetico 50+ escenas, subida resumable con huella SHA-256 ligada al idempotencyKey, reproductor double-buffer (<=2 <video> incluso en Estreno), doblaje 3-2-1 persistente, stickers en tiempo real y pruebas m6-* (incl. E2E Chromium real 50 escenas). 0 archivos PR #398 tocados y despacho3d/agents.js = 470 B.",
   "components": [
     "EXT-DRIVE",
+    "EXT-RENDER",
     "GAS-PORTERO",
+    "STORE-AUTON-ESTADO",
     "SVC-AUTON-CLOUD",
-    "SYS-AMALAYA",
-    "SYS-CONTROL",
-    "SYS-DESPACHO",
-    "SYS-DESPACHO-3D",
-    "SYS-EMD",
-    "SYS-INVERSION",
-    "SYS-OBRA",
-    "SYS-OBRA-CLIENTE",
-    "SYS-POTENCIALES",
-    "SYS-SALA",
-    "SYS-TRACK",
     "SYS-YOD-OS"
   ],
   "tests": [
-    "nice -n 19 ionice -c3 node --test --test-concurrency=1 tests/m18-ola-h-guardrails-portal.test.cjs",
-    "nice -n 19 ionice -c3 node --test --test-concurrency=1 tests/m18-ola-ijk-adversarial-remediation.test.mjs",
-    "nice -n 19 ionice -c3 node --test --test-concurrency=1 tests/*.mjs tests/m18-*.cjs tests/versiones.test.cjs tests/m17-05-modular-office.test.cjs tests/m17-06-channel-separation.test.cjs tests/despacho-puesto2.test.cjs",
-    "node scripts/versiones.cjs --check",
-    "node scripts/arquitectura.cjs --check",
+    "node scripts/arquitectura.cjs --check && node scripts/versiones.cjs --check",
     "node verify-os.cjs && node verify-portal.cjs && node verify-accesos.cjs && node verify-obra-app.cjs",
-    "node scripts/verificar-impacto.cjs --model docs/arquitectura/modelo.json --base origin/main --head HEAD --repo yodesarrollomx/yod-portal"
+    "node scripts/verificar-impacto.cjs --model docs/arquitectura/modelo.json --base origin/main --head HEAD --repo yodesarrollomx/yod-portal",
+    "nice -n 19 ionice -c3 node --test --test-concurrency=1 tests/arquitectura.test.cjs tests/versiones.test.cjs tests/m6-01-02-estudio-ui.test.mjs tests/m6-03-04-board-and-takes.test.mjs tests/m6-05-06-cinema-dubbing-pins.test.mjs tests/m6-07-r4-audiovisual-stress.test.mjs",
+    "Dictamen independiente R-09 (GPT-6.3 Astra Ultra): 7/7 FAVORABLE (Cloud 5e36ba2 + Portal 82cff16)"
   ],
-  "rollback": "Revertir el PR ci/m18-ola-h-guardrails-portal en yodesarrollomx/yod-portal (git revert); se conservan intactos Sala/Embudo (PR #398), despacho3d/agents.js (470 B), Drive, Sheets, Metas y el historial previo en origin/main."
+  "rollback": "Revertir el PR de feat/m6-yod-cine-ola1 en yodesarrollomx/yod-portal (git revert); se conservan intactos El Despacho, Sala/Embudo (PR #398), PPP, despacho3d/agents.js (470 B), Drive y Sheets."
 }
