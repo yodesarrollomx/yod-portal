@@ -1,7 +1,7 @@
 {
   "model_revision": "2026-12-19.m18-v2.1",
   "proposal_id": "CHG-M18-V2-PORTAL-20261219",
-  "summary": "Ola G Wave 2 (Portal · G1–G5, G7–G10): elimina reconstrucción del dock por timestamps crudos (G1), deshabilita Hablar en casos sin motor/baja/standby y distingue clic explícito en Ruiseñor sin falsos errores ni polling en puestos de consulta (G2), limpia y aísla text_pending por caseId en live-voice (G3), permite re-comprobar aceptación incierta en Consejo (G4), endurece room-work con backoff 60 s en 5xx/timeout + concurrencia acotada + retain por canal voice + 8 asientos caminables (G5), enruta Tu Palabra con respaldo de caso operable, timeout acotado, contadores coherentes, cierre de drawer y cambio de caso (G7), conserva Ver contigo y Recuperar PPP en Puesto 2 con flex-wrap móvil 390px (G8), evita clear() destructivo ante 403 puntual y limpia busy en yellow-drafts (G9), y agrega guarda de época loadEpoch + retryBtn siempre visible en os/motores-presupuesto.mjs (G10). 0 archivos PR #398 tocados y despacho3d/agents.js = 470 B intacto.",
+  "summary": "Ola H (Candados estructurales anti-recurrencia en CI · Portal H1, H2, H3, H5): agrega smoke Playwright del entrypoint real despacho3d/index.html sin stripping ni mocks de YodRoomWork en scripts/probar-despacho-real-entrypoint-browser.cjs y lo cablea en .github/workflows/conocimiento-browser.yml (H1); enciende las 8 suites tests/*.mjs silenciosas en .github/workflows/arquitectura.yml (H2); unifica todos los ?v= divergentes dentro de despacho3d/, añade _headers de Cloudflare Pages con Cache-Control max-age=0 must-revalidate y extiende scripts/versiones.cjs --check para rechazar cualquier skew ?v= futuro en despacho3d/ (H3); elimina .catch(() => null)/() silenciosos en el arranque crítico de despacho3d/office-shell.mjs con reportBootFailure -> console.error + window.__yodDespachoBootErrors + yod-despacho-boot-error (H5). 0 archivos PR #398 tocados, despacho3d/agents.js = 470 B, O05 y R2-03 intactos.",
   "components": [
     "EXT-DRIVE",
     "GAS-PORTERO",
@@ -20,9 +20,12 @@
     "SYS-YOD-OS"
   ],
   "tests": [
-    "nice -n 19 ionice -c3 node --test --test-concurrency=1 tests/m18-ola-g-wave2-portal.test.cjs",
-    "nice -n 19 ionice -c3 node --test --test-concurrency=1 tests/*.cjs tests/*.mjs",
+    "nice -n 19 ionice -c3 node --test --test-concurrency=1 tests/m18-ola-h-guardrails-portal.test.cjs",
+    "nice -n 19 ionice -c3 node --test --test-concurrency=1 tests/*.mjs tests/m18-*.cjs tests/versiones.test.cjs tests/m17-05-modular-office.test.cjs tests/m17-06-channel-separation.test.cjs tests/despacho-puesto2.test.cjs",
+    "node scripts/versiones.cjs --check",
+    "node scripts/arquitectura.cjs --check",
+    "node verify-os.cjs && node verify-portal.cjs && node verify-accesos.cjs && node verify-obra-app.cjs",
     "node scripts/verificar-impacto.cjs --model docs/arquitectura/modelo.json --base origin/main --head HEAD --repo yodesarrollomx/yod-portal"
   ],
-  "rollback": "Revertir el PR fix/m18-ola-g-portal-live-fixes en yodesarrollomx/yod-portal (git revert); se conservan intactos Sala/Embudo (PR #398), despacho3d/agents.js (470 B), Drive, Sheets, Metas y el historial previo en origin/main."
+  "rollback": "Revertir el PR ci/m18-ola-h-guardrails-portal en yodesarrollomx/yod-portal (git revert); se conservan intactos Sala/Embudo (PR #398), despacho3d/agents.js (470 B), Drive, Sheets, Metas y el historial previo en origin/main."
 }

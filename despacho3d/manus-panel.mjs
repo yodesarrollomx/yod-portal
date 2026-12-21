@@ -1,6 +1,6 @@
 // A private task belongs to one authorized station. No project text is prefilled.
 import {createManusClient} from './manus-client.mjs?v=1';
-import {AUTHORITY_LEASE_MS,authorityIsCurrent} from './authority-lease.mjs?v=unified283';
+import {AUTHORITY_LEASE_MS,authorityIsCurrent} from './authority-lease.mjs?v=m1705';
 
 export function enabledCase(selection,current){
  const eligible=s=>s?.can_enqueue===true&&s.record_only!==true&&s.case_id&&

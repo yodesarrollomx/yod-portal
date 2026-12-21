@@ -12,6 +12,7 @@ on:
       - 'scripts/probar-conocimiento-browser.cjs'
       - 'scripts/probar-voz-ux-browser.cjs'
       - 'scripts/probar-ppp-colaborativo-browser.cjs'
+      - 'scripts/probar-despacho-real-entrypoint-browser.cjs'
       - '.github/workflows/conocimiento-browser.yml'
   pull_request:
     paths:
@@ -22,6 +23,7 @@ on:
       - 'scripts/probar-conocimiento-browser.cjs'
       - 'scripts/probar-voz-ux-browser.cjs'
       - 'scripts/probar-ppp-colaborativo-browser.cjs'
+      - 'scripts/probar-despacho-real-entrypoint-browser.cjs'
       - '.github/workflows/conocimiento-browser.yml'
   workflow_dispatch:
 permissions:
@@ -95,6 +97,12 @@ jobs:
           NODE_PATH: ${{ runner.temp }}/yod-knowledge-browser/node_modules
           BROWSER_EVIDENCE_DIR: ${{ runner.temp }}/knowledge-evidence
         run: node scripts/probar-ppp-colaborativo-browser.cjs
+      - name: Smoke entrypoint real del Despacho (H1)
+        timeout-minutes: 4
+        env:
+          NODE_PATH: ${{ runner.temp }}/yod-knowledge-browser/node_modules
+          BROWSER_EVIDENCE_DIR: ${{ runner.temp }}/knowledge-evidence
+        run: node scripts/probar-despacho-real-entrypoint-browser.cjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:

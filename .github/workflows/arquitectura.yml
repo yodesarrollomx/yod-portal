@@ -30,7 +30,7 @@ jobs:
       - name: Esquema, conexiones y vistas
         run: node scripts/arquitectura.cjs --check
       - name: Pruebas de contratos y regresiones
-        run: node --test tests/*.cjs
+        run: node --test tests/*.cjs tests/*.mjs
       - name: Obra y cálculo
         run: node verify-obra-app.cjs
       - name: Impacto de la propuesta

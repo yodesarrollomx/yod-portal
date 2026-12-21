@@ -1,0 +1,6 @@
+/*.html
+  Cache-Control: public, max-age=0, must-revalidate
+/os/*
+  Cache-Control: public, max-age=0, must-revalidate
+/despacho3d/*
+  Cache-Control: public, max-age=0, must-revalidate

@@ -1,4 +1,4 @@
-import {FastLaneError, validateFastSession} from './fast-lane.mjs';
+import {FastLaneError, validateFastSession} from './fast-lane.mjs?v=m1705';
 
 const errors = new Set(['unauthorized','invalid_request','busy','unavailable','rate_limited',
   'insufficient_credits','private_data','unconfirmed','daily_limit','not_found','expired']);

@@ -25,27 +25,55 @@ let activeShell = null;
 
 export function mountOfficeShell({
   win = typeof window !== 'undefined' ? window : null,
-  doc = typeof document !== 'undefined' ? document : null
+  doc = typeof document !== 'undefined' ? document : null,
+  panelLoader: injectedPanelLoader = null,
+  startSceneImpl = null
 } = {}) {
   if (!win || !doc) return null;
   if (activeShell && !activeShell.isDisposed()) return activeShell;
 
   win.__yodShellOwnsLoading = true;
   win.__yodShellOwnsHairline = true;
+  if (!Array.isArray(win.__yodDespachoBootErrors)) win.__yodDespachoBootErrors = [];
   if (!win.YodOfficeLifecycle) {
     win.YodOfficeLifecycle = installOfficeLifecycle({ window: win, document: doc });
   }
   const lifecycle = win.YodOfficeLifecycle;
   const loading = mountOfficeLoading({ win, doc });
   const state = getOfficeState(win);
-  const panelLoader = createPanelLoader({ doc });
-  const sceneController = createSceneController({ win, doc, state, panelLoader });
+  const panelLoader = injectedPanelLoader || createPanelLoader({ doc });
+  const sceneController = createSceneController({
+    win,
+    doc,
+    state,
+    panelLoader,
+    ...(typeof startSceneImpl === 'function' ? { startSceneImpl } : {})
+  });
   const voiceController = createVoiceController({ win, doc, state, panelLoader });
 
   let disposed = false;
   let idleHandle = null;
   const shellTimers = new Set();
   const runtimeHandles = new Map();
+
+  function reportBootFailure(subsystem, err) {
+    if (disposed) return;
+    const rawMsg = String(err?.message || err || 'boot_failed');
+    const message = rawMsg.replace(/Bearer\s+\S+/gi, 'Bearer [redacted]').slice(0, 240);
+    const entry = { subsystem: String(subsystem || 'unknown'), message, at: Date.now() };
+    try { console.error('[despacho] boot failed (' + entry.subsystem + '):', err); } catch {}
+    if (!Array.isArray(win.__yodDespachoBootErrors)) win.__yodDespachoBootErrors = [];
+    win.__yodDespachoBootErrors.push(entry);
+    if (win.__yodDespachoBootErrors.length > 20) {
+      win.__yodDespachoBootErrors.splice(0, win.__yodDespachoBootErrors.length - 20);
+    }
+    try {
+      const ev = typeof CustomEvent === 'function'
+        ? new CustomEvent('yod-despacho-boot-error', { detail: { ...entry } })
+        : { type: 'yod-despacho-boot-error', detail: { ...entry } };
+      win.dispatchEvent?.(ev);
+    } catch {}
+  }
 
   function registerRuntimeHandle(name, handle) {
     if (!handle) return;
@@ -627,7 +655,10 @@ export function mountOfficeShell({
       roomWorkRuntime = rt;
       registerRuntimeHandle('room-work', rt);
       return rt;
-    })().catch(() => null).finally(() => { roomWorkLoading = null; });
+    })().catch(err => {
+      reportBootFailure('room-work', err);
+      return null;
+    }).finally(() => { roomWorkLoading = null; });
     return roomWorkLoading;
   }
 
@@ -678,7 +709,11 @@ export function mountOfficeShell({
       if (tuPalabraAutoCheckedCase === hostCase.case_id && (tuPalabraRuntime || tuPalabraLoading)) return;
       tuPalabraAutoCheckedCase = hostCase.case_id;
     }
-    void ensureTuPalabra().then(rt => { if (!disposed && rt) void rt.refresh(); }).catch(() => {});
+    void ensureTuPalabra().then(rt => {
+      if (!disposed && rt) return rt.refresh();
+    }).catch(err => {
+      reportBootFailure('tu-palabra', err);
+    });
   }
   if (residentApi?.subscribe) {
     const offTp = residentApi.subscribe(st => {
@@ -779,7 +814,8 @@ export function mountOfficeShell({
       const rt = await ensureTuPalabra();
       if (disposed || token !== tuPalabraGen || !rt) return false;
       return await rt.open();
-    } catch {
+    } catch (err) {
+      reportBootFailure('tu-palabra', err);
       return false;
     }
   }
@@ -796,7 +832,9 @@ export function mountOfficeShell({
           if (disposed) return;
           const stop = typeof mod?.installHairline === 'function' ? mod.installHairline(doc) : null;
           registerRuntimeHandle('hairline', { dispose() { try { stop?.(); mod?.disposeHairline?.(); } catch {} } });
-        }).catch(() => {});
+        }).catch(err => {
+          reportBootFailure('hairline', err);
+        });
         // M18-03 + Bug #32: Deferred post-paint check for live auton states and Dirección-only «Tu Palabra» badge.
         void ensureRoomWork();
         const activeSel = residentApi?.getSelection?.() || state.getSelection?.();
@@ -876,6 +914,8 @@ export function mountOfficeShell({
     closeEntorno,
     openBiblioteca,
     openTuPalabra,
+    ensureRoomWork,
+    reportBootFailure,
     isDisposed: () => disposed,
     dispose
   };
