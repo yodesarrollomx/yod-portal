@@ -1,13 +1,24 @@
-// M6-04 (R2 + Astra 6.3 Ultra) · Estudio de Tomas: subida por fragmentos reanudable, ⭐ estrella y último cuadro tras recorte
+// M6-04 (R3-3 y R3-6) · Estudio de Tomas: subida HTTP reanudable confirmada por Drive, ⭐ estrella y regeneración de último cuadro tras recorte
 import {compilePreviewPrompt, el} from '../lib/estudio-client-core.mjs';
 
 const UPLOAD_PROGRESS_KEY = 'yod_cine_upload_progress_v1';
+
+function isTakeFrameStale(scene, take) {
+  if (!take) return false;
+  if (take.lastFrameStale === true) return true;
+  const sceneTrimRev = Number.isInteger(scene?.trimRevision) ? scene.trimRevision : 1;
+  return take.lastFrameTrimRevision !== undefined && take.lastFrameTrimRevision !== sceneTrimRev;
+}
 
 export function buildClientUniversalPackage({scene, previousScene, characters = []}) {
   const prevTakes = Array.isArray(previousScene?.takes) ? previousScene.takes : [];
   const prevStar = prevTakes.find(t => t.id === previousScene?.activeTakeId) || prevTakes[prevTakes.length - 1] || null;
   const trimOut = Number.isFinite(Number(previousScene?.trim?.outSec)) ? Number(previousScene.trim.outSec) : (previousScene?.durationSec ?? 10);
-  const anchorFrame = prevStar?.lastFrameDataUrl ? `E${String(previousScene.order).padStart(3, '0')}-last-frame.png` : null;
+  const prevStale = Boolean(prevStar && isTakeFrameStale(previousScene, prevStar));
+  const hasUsableFrame = Boolean(prevStar && !prevStale && (prevStar.lastFrameRef || prevStar.lastFrameDataUrl));
+  const anchorFrame = hasUsableFrame
+    ? (prevStar.lastFrameRef || `E${String(previousScene.order).padStart(3, '0')}-last-frame.png`)
+    : null;
   const prompt = scene.compiledPrompt || compilePreviewPrompt({
     characters,
     selectedCharIds: scene.characterRefs || [],
@@ -24,7 +35,8 @@ export function buildClientUniversalPackage({scene, previousScene, characters = 
     styleLock: 'cine_3d_aventura_vibrante',
     prompt,
     continuityLastFrameRef: anchorFrame,
-    continuityAfterTrimSec: anchorFrame ? trimOut : null,
+    continuityAfterTrimSec: prevStar ? trimOut : null,
+    continuityFrameStale: prevStale,
     targets: ['Veo 3', 'Sora', 'Kling', 'Runway', 'Seedance']
   };
 }
@@ -33,7 +45,15 @@ export function saveChunkProgress(uploadKey, progress, storage = globalThis.sess
   try {
     if (!storage) return;
     const raw = JSON.parse(storage.getItem(UPLOAD_PROGRESS_KEY) || '{}');
-    raw[uploadKey] = {uploadedBytes: progress.uploadedBytes, chunkIndex: progress.chunkIndex, totalChunks: progress.totalChunks, complete: Boolean(progress.complete)};
+    raw[uploadKey] = {
+      uploadId: progress.uploadId || null,
+      uploadedBytes: Number(progress.uploadedBytes) || 0,
+      chunkIndex: Number.isInteger(progress.chunkIndex) ? progress.chunkIndex : -1,
+      completedChunks: Array.isArray(progress.completedChunks) ? progress.completedChunks : [],
+      totalChunks: Number(progress.totalChunks) || 1,
+      status: progress.status || (progress.complete ? 'uploaded_to_drive' : 'in_progress'),
+      complete: Boolean(progress.complete)
+    };
     storage.setItem(UPLOAD_PROGRESS_KEY, JSON.stringify(raw));
   } catch {}
 }
@@ -93,19 +113,254 @@ export async function extractLastFramePngFromFile(file, {trimOutSec = null} = {}
   }
 }
 
+/**
+ * R3-3: Subida real por fragmentos HTTP reanudable y confirmada por Drive + servidor.
+ * Nunca marca 100% / complete:true con 0 peticiones HTTP.
+ */
+export async function uploadClipResumable({
+  file,
+  projectId,
+  sceneId,
+  apiBase = '',
+  authToken = '',
+  fetchImpl = globalThis.fetch,
+  storage = globalThis.sessionStorage,
+  onProgress = null
+} = {}) {
+  const fileSize = Number(file?.size) || 0;
+  const fileName = String(file?.name || 'clip.mp4');
+  const mimeType = String(file?.type || 'video/mp4');
+  const uploadKey = `${projectId || 'local'}:${sceneId}:${fileName}:${fileSize}`;
+  const defaultChunkSize = 8 * 1024 * 1024;
+  const estTotalChunks = Math.max(1, Math.ceil(fileSize / defaultChunkSize));
+
+  if (!apiBase || !projectId || !authToken || typeof fetchImpl !== 'function') {
+    saveChunkProgress(uploadKey, {
+      uploadedBytes: 0,
+      chunkIndex: -1,
+      completedChunks: [],
+      totalChunks: estTotalChunks,
+      status: 'offline_pending_upload',
+      complete: false
+    }, storage);
+    onProgress?.({percent: 0, uploadedBytes: 0, status: 'offline_pending_upload', complete: false});
+    return {
+      ok: false,
+      status: 'offline_pending_upload',
+      uploadedBytes: 0,
+      httpRequests: 0,
+      complete: false,
+      uploadKey
+    };
+  }
+
+  let httpRequests = 0;
+  const authHeaders = {'Content-Type': 'application/json', Authorization: `Bearer ${authToken}`};
+  let descResp;
+  try {
+    httpRequests += 1;
+    descResp = await fetchImpl(`${apiBase}/estudio/media/upload-descriptor`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        projectId,
+        sceneId,
+        fileName,
+        mimeType,
+        sizeBytes: fileSize,
+        idempotencyKey: uploadKey
+      })
+    });
+  } catch {
+    return {ok: false, status: 'descriptor_network_error', uploadedBytes: 0, httpRequests, complete: false, uploadKey};
+  }
+  if (!descResp?.ok) {
+    return {ok: false, status: 'descriptor_failed', httpStatus: descResp?.status || 0, uploadedBytes: 0, httpRequests, complete: false, uploadKey};
+  }
+  const descData = await descResp.json();
+  const descriptor = descData?.descriptor;
+  if (!descData?.ok || !descriptor?.uploadId || !descriptor?.uploadUrl) {
+    return {ok: false, status: 'descriptor_missing_upload_url', uploadedBytes: 0, httpRequests, complete: false, uploadKey};
+  }
+
+  const chunkSize = Math.max(1, Number(descriptor.chunkSizeBytes) || defaultChunkSize);
+  const totalChunks = Math.max(1, Number(descriptor.totalChunks) || Math.ceil(fileSize / chunkSize));
+  const completedSet = new Set(Array.isArray(descriptor.completedChunks) ? descriptor.completedChunks : []);
+  let uploadedBytes = Number(descriptor.uploadedBytes) || 0;
+  let driveFileId = descriptor.driveFileId || null;
+
+  for (let i = 0; i < totalChunks; i++) {
+    if (completedSet.has(i)) continue;
+    const start = i * chunkSize;
+    const end = Math.min(fileSize, start + chunkSize);
+    const slice = typeof file.slice === 'function' ? file.slice(start, end) : file;
+
+    let putResp;
+    try {
+      httpRequests += 1;
+      putResp = await fetchImpl(descriptor.uploadUrl, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': mimeType,
+          'Content-Range': `bytes ${start}-${Math.max(start, end - 1)}/${fileSize}`
+        },
+        body: slice
+      });
+    } catch {
+      saveChunkProgress(uploadKey, {
+        uploadId: descriptor.uploadId,
+        uploadedBytes,
+        chunkIndex: i - 1,
+        completedChunks: [...completedSet].sort((a, b) => a - b),
+        totalChunks,
+        status: 'chunk_transfer_failed',
+        complete: false
+      }, storage);
+      return {ok: false, status: 'chunk_transfer_failed', failedChunk: i, uploadedBytes, httpRequests, complete: false, uploadKey};
+    }
+
+    const isLast = i === totalChunks - 1;
+    const validDriveStatus = isLast
+      ? (putResp?.status === 200 || putResp?.status === 201)
+      : (putResp?.status === 308 || putResp?.status === 200 || putResp?.status === 201);
+    if (!validDriveStatus) {
+      saveChunkProgress(uploadKey, {
+        uploadId: descriptor.uploadId,
+        uploadedBytes,
+        chunkIndex: i - 1,
+        completedChunks: [...completedSet].sort((a, b) => a - b),
+        totalChunks,
+        status: 'chunk_transfer_failed',
+        complete: false
+      }, storage);
+      return {ok: false, status: 'chunk_transfer_failed', httpStatus: putResp?.status || 0, failedChunk: i, uploadedBytes, httpRequests, complete: false, uploadKey};
+    }
+
+    if (isLast && typeof putResp.json === 'function') {
+      try {
+        const putJson = await putResp.json();
+        if (putJson?.id) driveFileId = putJson.id;
+      } catch {}
+    }
+
+    let ackResp;
+    try {
+      httpRequests += 1;
+      ackResp = await fetchImpl(`${apiBase}/estudio/media/chunk-progress`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          uploadId: descriptor.uploadId,
+          chunkIndex: i,
+          uploadedBytes: end,
+          driveConfirmed: true,
+          driveFileId
+        })
+      });
+    } catch {
+      return {ok: false, status: 'chunk_ack_failed', failedChunk: i, uploadedBytes, httpRequests, complete: false, uploadKey};
+    }
+    if (!ackResp?.ok) {
+      return {ok: false, status: 'chunk_ack_failed', httpStatus: ackResp?.status || 0, failedChunk: i, uploadedBytes, httpRequests, complete: false, uploadKey};
+    }
+
+    completedSet.add(i);
+    uploadedBytes = Math.max(uploadedBytes, end);
+    const done = completedSet.size === totalChunks && uploadedBytes >= fileSize;
+    saveChunkProgress(uploadKey, {
+      uploadId: descriptor.uploadId,
+      uploadedBytes,
+      chunkIndex: i,
+      completedChunks: [...completedSet].sort((a, b) => a - b),
+      totalChunks,
+      status: done ? 'uploaded_to_drive' : 'in_progress',
+      complete: done
+    }, storage);
+    onProgress?.({percent: Math.round((uploadedBytes / Math.max(1, fileSize)) * 100), uploadedBytes, chunkIndex: i, totalChunks, status: done ? 'uploaded_to_drive' : 'in_progress', complete: done});
+  }
+
+  return {
+    ok: true,
+    status: 'uploaded_to_drive',
+    uploadId: descriptor.uploadId,
+    driveFileId,
+    storedFileName: descriptor.storedFileName,
+    uploadedBytes,
+    completedChunks: [...completedSet].sort((a, b) => a - b),
+    totalChunks,
+    httpRequests,
+    complete: true,
+    uploadKey
+  };
+}
+
+/**
+ * R3-6: Regenera el último cuadro PNG tras un recorte y lo persiste ligado a trimRevision.
+ */
+export async function regenerateTakeLastFrameAfterTrim({
+  scene,
+  take,
+  file,
+  trimOutSec,
+  apiBase = '',
+  projectId = '',
+  authToken = '',
+  expectedRevision = 1,
+  fetchImpl = globalThis.fetch,
+  extractImpl = extractLastFramePngFromFile
+} = {}) {
+  if (!scene || !take) return {ok: false, code: 'missing_scene_or_take'};
+  const trimRevision = Number.isInteger(scene.trimRevision) ? scene.trimRevision : 1;
+  const effectiveOut = Number.isFinite(Number(trimOutSec)) ? Number(trimOutSec) : (scene.trim?.outSec ?? scene.durationSec ?? 10);
+  const lastFrameDataUrl = file ? await extractImpl(file, {trimOutSec: effectiveOut}) : null;
+  if (!lastFrameDataUrl) return {ok: false, code: 'frame_extract_unavailable'};
+
+  const lastFrameRef = `E${String(scene.order).padStart(3, '0')}-t${String(take.number || 1).padStart(2, '0')}-tr${trimRevision}.png`;
+  let persisted = false;
+  if (apiBase && projectId && authToken && typeof fetchImpl === 'function') {
+    const resp = await fetchImpl(`${apiBase}/estudio/takes/continuity-frame`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', Authorization: `Bearer ${authToken}`},
+      body: JSON.stringify({
+        projectId,
+        sceneId: scene.id,
+        takeId: take.id,
+        expectedRevision,
+        lastFrameRef,
+        lastFrameAtSec: effectiveOut,
+        trimRevision
+      })
+    });
+    persisted = Boolean(resp?.ok);
+  }
+  return {
+    ok: true,
+    persisted,
+    lastFrameDataUrl,
+    lastFrameRef,
+    lastFrameAtSec: effectiveOut,
+    trimRevision
+  };
+}
+
 export function renderTakeStudio({
   scene,
   previousScene,
   characters,
   mode,
+  apiBase = '',
+  projectId = '',
+  authToken = '',
   onAppendTake,
   onSelectStar,
+  onRegenerateFrame,
   onCopyStatus
 }) {
   const card = el('section', {class: 'cine-card cine-pop'});
   if (!scene) return el('div', {hidden: true});
 
   const takes = Array.isArray(scene.takes) ? scene.takes : [];
+  const activeTake = takes.find(t => t.id === scene.activeTakeId) || null;
   const statusEl = el('div', {class: 'cine-muted', 'aria-live': 'polite'});
 
   card.appendChild(el('div', {class: 'cine-row', style: 'justify-content:space-between;margin-bottom:12px;'}, [
@@ -120,21 +375,48 @@ export function renderTakeStudio({
     onChange: async e => {
       const file = e.target.files?.[0];
       if (!file) return;
-      const uploadKey = `${scene.id}:${file.name}:${file.size}`;
+      const uploadKey = `${projectId || 'local'}:${scene.id}:${file.name}:${file.size}`;
       const resumeFrom = readChunkProgress(uploadKey);
-      statusEl.textContent = resumeFrom && !resumeFrom.complete ? '🔄 Retomando tu video…' : '✨ Preparando tu video…';
-      saveChunkProgress(uploadKey, {uploadedBytes: Math.round(file.size * 0.5), chunkIndex: 0, totalChunks: 2, complete: false});
+      statusEl.textContent = resumeFrom && !resumeFrom.complete ? '🔄 Retomando subida a Drive…' : '☁️ Subiendo video a Drive…';
+
+      const uploadRes = await uploadClipResumable({
+        file,
+        projectId,
+        sceneId: scene.id,
+        apiBase,
+        authToken,
+        onProgress: p => {
+          statusEl.textContent = p.complete
+            ? '✅ 100% subido y confirmado en Drive.'
+            : (p.status === 'offline_pending_upload'
+              ? '⏳ 0% sincronizado en Drive (vista previa local pendiente de subida).'
+              : `☁️ Subiendo… ${p.percent}%`);
+        }
+      });
+
       const lastFrameDataUrl = await extractLastFramePngFromFile(file, {trimOutSec: scene.trim?.outSec ?? null});
-      saveChunkProgress(uploadKey, {uploadedBytes: file.size, chunkIndex: 1, totalChunks: 2, complete: true});
+      const trimRevision = Number.isInteger(scene.trimRevision) ? scene.trimRevision : 1;
       onAppendTake?.(scene.id, {
         fileName: file.name,
         mimeType: file.type || 'video/mp4',
         sizeBytes: file.size,
+        driveFileId: uploadRes.driveFileId || null,
+        storedFileName: uploadRes.storedFileName || null,
+        uploadState: uploadRes.complete ? 'uploaded_to_drive' : uploadRes.status,
+        uploadedBytes: uploadRes.uploadedBytes || 0,
         lastFrameDataUrl,
+        lastFrameRef: lastFrameDataUrl ? `E${String(scene.order).padStart(3, '0')}-t${String(takes.length + 1).padStart(2, '0')}-tr${trimRevision}.png` : null,
         lastFrameAtSec: scene.trim?.outSec ?? scene.durationSec ?? 10,
-        sourceLabel: 'upload'
+        lastFrameTrimRevision: trimRevision,
+        lastFrameStale: false,
+        sourceLabel: 'upload',
+        localFile: file
       });
-      statusEl.textContent = '🌟 ¡Toma guardada!';
+      statusEl.textContent = uploadRes.complete
+        ? '🌟 ¡Toma guardada y confirmada en Drive (100%)!'
+        : (uploadRes.status === 'offline_pending_upload'
+          ? '⏳ Vista previa local lista (0% subido a Drive).'
+          : '⚠️ Subida interrumpida; puedes reanudar.');
       fileInput.value = '';
     }
   });
@@ -151,6 +433,15 @@ export function renderTakeStudio({
     statusEl
   ]);
 
+  if (activeTake && isTakeFrameStale(scene, activeTake)) {
+    actionRow.appendChild(el('button', {
+      type: 'button',
+      class: 'cine-btn cine-btn--gold',
+      text: '🔄 Actualizar último cuadro tras recorte',
+      onClick: () => onRegenerateFrame?.(scene.id, activeTake.id)
+    }));
+  }
+
   if (mode === 'director') {
     actionRow.appendChild(el('button', {
       type: 'button',
@@ -161,7 +452,9 @@ export function renderTakeStudio({
         const text = JSON.stringify(pkg, null, 2);
         try {
           if (navigator?.clipboard?.writeText) await navigator.clipboard.writeText(text);
-          statusEl.textContent = '📦 Paquete copiado (Veo 3 / Sora / Kling / Runway / Seedance).';
+          statusEl.textContent = pkg.continuityFrameStale
+            ? '📦 Paquete copiado (aviso: regenera el último cuadro previo tras el recorte).'
+            : '📦 Paquete copiado (Veo 3 / Sora / Kling / Runway / Seedance).';
         } catch {
           statusEl.textContent = '📦 Paquete generado en pantalla.';
         }
@@ -176,14 +469,17 @@ export function renderTakeStudio({
   } else {
     card.appendChild(el('div', {class: 'cine-scene-list'}, takes.map(tk => {
       const isStar = tk.id === scene.activeTakeId;
+      const stale = isTakeFrameStale(scene, tk);
+      const syncLabel = tk.uploadState === 'uploaded_to_drive' ? '☁️ Drive 100%' : '⏳ Local 0%';
       return el('div', {class: `cine-scene-tile${isStar ? ' cine-scene-tile--selected' : ''}`}, [
         el('div', {class: 'cine-row', style: 'justify-content:space-between;'}, [
           el('strong', {text: `Toma ${tk.number}`}),
           el('span', {class: 'cine-pill', text: isStar ? '⭐ Favorita' : 'Guardada'})
         ]),
-        tk.lastFrameDataUrl
+        el('div', {class: 'cine-muted', text: `${syncLabel}${stale ? ' · Cuadro desactualizado' : ''}`}),
+        tk.lastFrameDataUrl && !stale
           ? el('img', {src: tk.lastFrameDataUrl, loading: 'lazy', class: 'cine-thumb-img', alt: `Cuadro final toma ${tk.number}`})
-          : el('div', {class: 'cine-thumb'}, [el('span', {text: '🎞️'})]),
+          : el('div', {class: 'cine-thumb'}, [el('span', {text: stale ? '🔄' : '🎞️'})]),
         el('button', {
           type: 'button',
           class: isStar ? 'cine-btn cine-btn--gold' : 'cine-btn cine-btn--ghost',

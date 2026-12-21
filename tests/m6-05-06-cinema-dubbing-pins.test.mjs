@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {MAX_ACTIVE_DECODERS, createDoubleBufferState} from '../estudio/components/sequence-player.mjs';
-import {SFX_PAD_CATALOG} from '../estudio/components/dubbing-booth.mjs';
+import {SFX_PAD_CATALOG, startRealDubbingCapture} from '../estudio/components/dubbing-booth.mjs';
 import {REACTION_STICKERS, formatTimecodeMs} from '../estudio/components/timecode-pins.mjs';
 
 const ROOT = path.resolve('.');
@@ -22,6 +22,38 @@ test('M6-05: reproductor double-buffer con 50 clips mantiene <=2 decodificadores
   assert.equal(buf.getReleasedIds().length, 49);
   assert.equal(buf.getCurrent().id, 'sc-50');
   assert.ok(SFX_PAD_CATALOG.length >= 5);
+});
+
+test('M6-05 (Ola 3): doblaje usa getUserMedia + MediaRecorder y libera pistas al detener', async () => {
+  let trackStopped = 0;
+  let recorderStopped = false;
+  let savedResult = null;
+  class FakeRecorder {
+    constructor() { this.state = 'inactive'; this.mimeType = 'audio/webm'; }
+    start() { this.state = 'recording'; }
+    stop() {
+      this.state = 'inactive';
+      recorderStopped = true;
+      this.ondataavailable?.({data: {size: 512}});
+      this.onstop?.();
+    }
+  }
+  const fakeMediaDevices = {
+    async getUserMedia() {
+      return {getTracks: () => [{stop() { trackStopped += 1; }}]};
+    }
+  };
+  const cap = await startRealDubbingCapture({
+    mediaDevices: fakeMediaDevices,
+    MediaRecorderImpl: FakeRecorder,
+    onStopped: res => { savedResult = res; }
+  });
+  assert.equal(cap.ok, true);
+  cap.stop();
+  assert.equal(recorderStopped, true);
+  assert.equal(trackStopped, 1);
+  assert.equal(savedResult?.chunkCount, 1);
+  assert.equal((await startRealDubbingCapture({mediaDevices: null, MediaRecorderImpl: null})).code, 'microphone_unavailable');
 });
 
 test('M6-06: timecode mm:ss.ms exacto, stickers táctiles y 0 innerHTML en módulos Ola 3', () => {

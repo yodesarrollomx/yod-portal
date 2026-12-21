@@ -1,10 +1,19 @@
-// M6-01..M6-06 (R2 + Ola 3) · YOD Cine — Shell completo (0 PIN en cliente, 100+ escenas, double-buffer, doblaje, estreno, chinches)
+// M6-01..M6-06 (R3 + Ola 3) · YOD Cine — Shell completo (0 PIN en cliente, IDs monotónicos, Undo exacto, trimRevision, Drive resumable)
 import {KID_COPY, canPerformClientAction, el} from './lib/estudio-client-core.mjs';
+import {
+  appendSceneToState,
+  applyRegeneratedLastFrameInState,
+  createInitialEstudioState,
+  deleteSceneFromState,
+  moveSceneInState,
+  undoLastMoveInState,
+  updateSceneTrimInState
+} from './lib/estudio-state.mjs';
 import {createParentalGateModal} from './components/parental-gate.mjs';
 import {renderCastingStudio} from './components/casting-studio.mjs';
 import {renderVoiceStampCreator} from './components/voice-stamp-creator.mjs';
-import {reorderSceneArray, renderStoryboardBoard} from './components/storyboard-board.mjs';
-import {renderTakeStudio} from './components/take-studio.mjs';
+import {renderStoryboardBoard} from './components/storyboard-board.mjs';
+import {regenerateTakeLastFrameAfterTrim, renderTakeStudio} from './components/take-studio.mjs';
 import {renderSequencePlayer} from './components/sequence-player.mjs';
 import {renderDubbingBooth} from './components/dubbing-booth.mjs';
 import {createPremiereTheaterModal} from './components/premiere-theater.mjs';
@@ -13,38 +22,8 @@ import {renderTimecodePins} from './components/timecode-pins.mjs';
 const API_BASE = globalThis.YOD_ESTUDIO_API_BASE || '';
 const PROJECT_ID = globalThis.YOD_ESTUDIO_PROJECT_ID || '';
 
-const appState = {
-  mode: 'kid',
-  parentalToken: null,
-  parentalExpiresAt: 0,
-  notice: '',
-  conflictMessage: '',
-  revision: 1,
-  page: 0,
-  undoStack: [],
-  activeAvatarId: 'ch-leo',
-  selectedSceneId: null,
-  filters: {actId: 'all', characterId: 'all', status: 'all'},
-  characters: [
-    {
-      id: 'ch-leo',
-      handle: '@leo',
-      name: 'Leo',
-      avatarIcon: '🚀',
-      hairAndEyes: 'cabello castaño en mechones suaves y ojos café luminosos',
-      outfitFixed: 'chamarra azul cielo con parches dorados y tenis coral'
-    },
-    {
-      id: 'ch-mia',
-      handle: '@mia',
-      name: 'Mía',
-      avatarIcon: '🌟',
-      hairAndEyes: 'coletas alegres y ojos brillantes',
-      outfitFixed: 'vestido esmeralda con estrella dorada y botas coral'
-    }
-  ],
-  scenes: []
-};
+const appState = createInitialEstudioState();
+const takeFilesByTakeId = new Map();
 
 function isParentalUnlocked() {
   if (!appState.parentalToken || !appState.parentalExpiresAt) return false;
@@ -105,9 +84,38 @@ function switchMode(targetMode) {
 function tryDeleteScene(sceneId) {
   const check = canPerformClientAction({mode: appState.mode, action: 'delete_scene', parentalUnlocked: isParentalUnlocked()});
   if (!check.ok) { appState.notice = check.message; render(); return; }
-  appState.scenes = appState.scenes.filter(s => s.id !== sceneId).map((s, idx) => ({...s, order: idx + 1}));
-  if (appState.selectedSceneId === sceneId) appState.selectedSceneId = null;
-  appState.revision += 1;
+  deleteSceneFromState(appState, sceneId);
+  render();
+}
+
+async function triggerFrameRegeneration(sceneId, takeId) {
+  const scene = appState.scenes.find(s => s.id === sceneId);
+  const take = scene?.takes?.find(t => t.id === takeId);
+  const file = takeFilesByTakeId.get(takeId) || null;
+  if (!scene || !take || !file) {
+    appState.notice = '⚠️ Recorte guardado; vuelve a abrir el video local para actualizar su último cuadro.';
+    render();
+    return;
+  }
+  const authToken = globalThis.YOD_ESTUDIO_SESSION_TOKEN || '';
+  const regen = await regenerateTakeLastFrameAfterTrim({
+    scene,
+    take,
+    file,
+    trimOutSec: scene.trim?.outSec ?? scene.durationSec,
+    apiBase: API_BASE,
+    projectId: PROJECT_ID,
+    authToken,
+    expectedRevision: appState.revision
+  });
+  if (regen.ok) {
+    applyRegeneratedLastFrameInState(appState, sceneId, takeId, regen);
+    appState.notice = regen.persisted
+      ? '🔄 Último cuadro actualizado y guardado tras el recorte.'
+      : '🔄 Último cuadro actualizado localmente tras el recorte.';
+  } else {
+    appState.notice = '⚠️ No pudimos regenerar el último cuadro todavía.';
+  }
   render();
 }
 
@@ -145,34 +153,8 @@ function render() {
     characters: appState.characters,
     mode: appState.mode,
     onCreateScene: payload => {
-      const order = appState.scenes.length + 1;
-      const newId = `sc-${String(order).padStart(3, '0')}`;
-      appState.scenes = [
-        ...appState.scenes,
-        {
-          id: newId,
-          actId: order <= 15 ? 'act-1' : order <= 40 ? 'act-2' : 'act-3',
-          order,
-          title: payload.spokenText.trim() || `${payload.place.icon} ${payload.place.label} · ${payload.emotion.icon}`,
-          place: payload.place,
-          emotion: payload.emotion,
-          shot: payload.shot,
-          durationSec: 10,
-          status: 'libre',
-          ownerAvatarId: activeAvatar?.id || null,
-          characterRefs: payload.selectedCharIds,
-          charNames: appState.characters.filter(c => payload.selectedCharIds.includes(c.id)).map(c => `${c.avatarIcon} ${c.name}`),
-          takes: [],
-          activeTakeId: null,
-          pins: [],
-          transition: 'cut',
-          trim: {inSec: 0, outSec: 10},
-          compiledPrompt: payload.compiledPrompt
-        }
-      ];
-      appState.selectedSceneId = newId;
-      appState.revision += 1;
-      appState.notice = `🎉 ¡Escena ${order} lista!`;
+      const created = appendSceneToState(appState, payload, activeAvatar);
+      appState.notice = `🎉 ¡Escena ${created.order} lista!`;
       render();
     }
   }));
@@ -190,20 +172,17 @@ function render() {
     onSelectScene: id => { appState.selectedSceneId = id; render(); },
     onPageChange: nextPage => { appState.page = nextPage; render(); },
     onMoveScene: (fromIdx, toIdx) => {
-      appState.undoStack = [...appState.undoStack.slice(-19), appState.scenes.map(s => s.id)];
-      appState.scenes = reorderSceneArray(appState.scenes, fromIdx, toIdx);
-      appState.revision += 1;
-      appState.notice = '✨ ¡Orden actualizado!';
-      render();
+      if (moveSceneInState(appState, fromIdx, toIdx)) {
+        appState.notice = '✨ ¡Orden actualizado!';
+        render();
+      }
     },
     onUndoMove: () => {
-      const prevIds = appState.undoStack.pop();
-      if (!prevIds) return;
-      const byId = new Map(appState.scenes.map(s => [s.id, s]));
-      appState.scenes = prevIds.map(id => byId.get(id)).filter(Boolean).map((s, i) => ({...s, order: i + 1}));
-      appState.revision += 1;
-      appState.notice = '↩️ ¡Regresamos al orden anterior!';
-      render();
+      const undone = undoLastMoveInState(appState);
+      if (undone.ok) {
+        appState.notice = '↩️ ¡Regresamos al orden anterior!';
+        render();
+      }
     },
     onClaimScene: (sceneId, avatarId) => {
       appState.scenes = appState.scenes.map(s => s.id === sceneId ? {...s, ownerAvatarId: avatarId, status: s.status === 'libre' ? 'tomada' : s.status} : s);
@@ -218,10 +197,24 @@ function render() {
   root.appendChild(renderSequencePlayer({
     scenes: appState.scenes,
     mode: appState.mode,
+    selectedSceneId: appState.selectedSceneId,
     onOpenPremiere: () => premiereModal.open({title: 'Nuestra Película Familiar', scenes: appState.scenes, characters: appState.characters}),
-    onUpdateSceneEdit: (sceneId, patch) => {
-      appState.scenes = appState.scenes.map(s => s.id === sceneId ? {...s, ...patch} : s);
-      appState.revision += 1;
+    onUpdateSceneEdit: async (sceneId, patch) => {
+      if (patch?.trim) {
+        const trimmed = updateSceneTrimInState(appState, sceneId, patch.trim);
+        if (!trimmed.ok) {
+          appState.notice = '⚠️ Recorte inválido (verifica In < Out <= duración).';
+          render();
+          return;
+        }
+        if (trimmed.changed && trimmed.scene.activeTakeId) {
+          await triggerFrameRegeneration(sceneId, trimmed.scene.activeTakeId);
+          return;
+        }
+      } else {
+        appState.scenes = appState.scenes.map(s => s.id === sceneId ? {...s, ...patch} : s);
+        appState.revision += 1;
+      }
       render();
     }
   }));
@@ -234,14 +227,20 @@ function render() {
       previousScene: selIdx > 0 ? appState.scenes[selIdx - 1] : null,
       characters: appState.characters,
       mode: appState.mode,
+      apiBase: API_BASE,
+      projectId: PROJECT_ID,
+      authToken: globalThis.YOD_ESTUDIO_SESSION_TOKEN || '',
       onAppendTake: (sceneId, takeData) => {
+        const {localFile, ...serializableTake} = takeData || {};
+        let assignedId = null;
         appState.scenes = appState.scenes.map(s => {
           if (s.id !== sceneId) return s;
-          const num = (s.takes?.length || 0) + 1;
-          const takeId = `tk-${sceneId}-${String(num).padStart(2, '0')}`;
-          const nextTakes = [...(s.takes || []), {id: takeId, number: num, ...takeData}];
-          return {...s, takes: nextTakes, activeTakeId: s.activeTakeId || takeId, status: s.status === 'libre' ? 'en_revision' : s.status};
+          const num = (s.takes?.reduce((m, t) => Math.max(m, Number(t.number) || 0), 0) || 0) + 1;
+          assignedId = `tk-${sceneId}-${String(num).padStart(2, '0')}`;
+          const nextTakes = [...(s.takes || []), {id: assignedId, number: num, ...serializableTake}];
+          return {...s, takes: nextTakes, activeTakeId: s.activeTakeId || assignedId, status: s.status === 'libre' ? 'en_revision' : s.status};
         });
+        if (localFile && assignedId) takeFilesByTakeId.set(assignedId, localFile);
         appState.revision += 1;
         render();
       },
@@ -249,7 +248,8 @@ function render() {
         appState.scenes = appState.scenes.map(s => s.id === sceneId ? {...s, activeTakeId: takeId} : s);
         appState.revision += 1;
         render();
-      }
+      },
+      onRegenerateFrame: triggerFrameRegeneration
     }));
 
     root.appendChild(renderDubbingBooth({

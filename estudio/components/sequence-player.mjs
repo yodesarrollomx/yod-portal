@@ -1,4 +1,4 @@
-// M6-05 · YOD Cine — Reproductor secuencial double-buffer (máx. 2 <video> activos para Chromebook 2.7 GB RAM)
+// M6-05 (endurecido Ola 3) · YOD Cine — Reproductor secuencial double-buffer (máx. 2 <video> activos + controles de recorte)
 import {KID_COPY, el} from '../lib/estudio-client-core.mjs';
 
 export const MAX_ACTIVE_DECODERS = 2;
@@ -55,11 +55,20 @@ export function createDoubleBufferState(scenes = []) {
   };
 }
 
-export function renderSequencePlayer({scenes, mode, onOpenPremiere, onUpdateSceneEdit}) {
+export function renderSequencePlayer({scenes, mode, selectedSceneId = null, onOpenPremiere, onUpdateSceneEdit}) {
   const card = el('section', {class: 'cine-card'});
   const ordered = [...scenes].sort((a, b) => (a.order || 0) - (b.order || 0));
   const buf = createDoubleBufferState(ordered);
-  const current = buf.getCurrent();
+  if (selectedSceneId) {
+    const foundIdx = ordered.findIndex(s => s.id === selectedSceneId);
+    if (foundIdx >= 0) buf.jumpTo(foundIdx);
+  }
+
+  const slotTitle = el('strong', {style: 'font-size:1.25rem;'});
+  const slotIcon = el('div', {style: 'font-size:2.4rem;'});
+  const slotMeta = el('div', {class: 'cine-muted'});
+  const videoCurrent = el('video', {'data-slot': 'current', hidden: true, muted: true, playsInline: true, preload: 'metadata'});
+  const videoNext = el('video', {'data-slot': 'next', hidden: true, muted: true, playsInline: true, preload: 'metadata'});
 
   card.appendChild(el('div', {class: 'cine-row', style: 'justify-content:space-between;margin-bottom:10px;'}, [
     el('h2', {style: 'margin:0;font-family:var(--font-display);', text: mode === 'kid' ? '🍿 Tu cine en vivo' : `🍿 Reproductor Double-Buffer (${ordered.length} clips · máx. 2 activos)`}),
@@ -72,34 +81,71 @@ export function renderSequencePlayer({scenes, mode, onOpenPremiere, onUpdateScen
     })
   ]));
 
-  if (!current) {
+  if (!ordered.length) {
     card.appendChild(el('div', {class: 'cine-muted', text: 'Agrega escenas para ver tu película completa.'}));
     return card;
   }
 
-  // Máximo 2 slots visuales (<video>) en el DOM
-  const screen = el('div', {class: 'cine-player-stage'}, [
-    el('div', {style: 'font-size:2.4rem;', text: `${current.place?.icon || '🎬'} ${current.emotion?.icon || ''}`}),
-    el('strong', {style: 'font-size:1.25rem;', text: `#${current.order} · ${current.title}`}),
-    el('div', {class: 'cine-muted', text: `Slot actual + precarga siguiente (${buf.getActiveSlots().length}/2)`})
+  const directorWrap = el('div', {class: 'cine-row', style: 'margin-top:12px;', hidden: mode !== 'director'});
+  const inInput = el('input', {class: 'cine-input', style: 'width:90px;', type: 'number', min: '0', step: '0.5', 'aria-label': 'Recorte inicio segundos'});
+  const outInput = el('input', {class: 'cine-input', style: 'width:90px;', type: 'number', min: '0.5', step: '0.5', 'aria-label': 'Recorte fin segundos'});
+  const transSel = el('select', {class: 'cine-input', style: 'width:auto;', onChange: e => {
+    const cur = buf.getCurrent();
+    if (cur) onUpdateSceneEdit?.(cur.id, {transition: e.target.value});
+  }}, [
+    el('option', {value: 'cut', text: 'Corte'}),
+    el('option', {value: 'fade', text: 'Fundido'}),
+    el('option', {value: 'dissolve', text: 'Disolvencia'}),
+    el('option', {value: 'cartoon_iris', text: 'Iris caricatura'})
   ]);
-  card.appendChild(screen);
+  const applyTrimBtn = el('button', {
+    type: 'button',
+    class: 'cine-btn cine-btn--gold',
+    text: '✂️ Aplicar recorte',
+    onClick: () => {
+      const cur = buf.getCurrent();
+      if (!cur) return;
+      onUpdateSceneEdit?.(cur.id, {trim: {inSec: Number(inInput.value), outSec: Number(outInput.value)}});
+    }
+  });
+  directorWrap.appendChild(el('span', {class: 'cine-pill', text: 'In (s)'}));
+  directorWrap.appendChild(inInput);
+  directorWrap.appendChild(el('span', {class: 'cine-pill', text: 'Out (s)'}));
+  directorWrap.appendChild(outInput);
+  directorWrap.appendChild(applyTrimBtn);
+  directorWrap.appendChild(transSel);
 
-  if (mode === 'director') {
-    const inVal = current.trim?.inSec ?? 0;
-    const outVal = current.trim?.outSec ?? current.durationSec ?? 10;
-    const transSel = el('select', {class: 'cine-input', style: 'width:auto;', onChange: e => onUpdateSceneEdit?.(current.id, {transition: e.target.value})}, [
-      el('option', {value: 'cut', text: 'Corte', selected: (current.transition || 'cut') === 'cut'}),
-      el('option', {value: 'fade', text: 'Fundido', selected: current.transition === 'fade'}),
-      el('option', {value: 'dissolve', text: 'Disolvencia', selected: current.transition === 'dissolve'}),
-      el('option', {value: 'cartoon_iris', text: 'Iris caricatura', selected: current.transition === 'cartoon_iris'})
-    ]);
-    card.appendChild(el('div', {class: 'cine-row', style: 'margin-top:12px;'}, [
-      el('span', {class: 'cine-pill', text: `In: ${inVal}s`}),
-      el('span', {class: 'cine-pill', text: `Out: ${outVal}s`}),
-      transSel
-    ]));
+  const prevBtn = el('button', {
+    type: 'button',
+    class: 'cine-btn cine-btn--ghost',
+    text: '◀ Anterior',
+    onClick: () => { buf.stepPrev(); syncView(); }
+  });
+  const nextBtn = el('button', {
+    type: 'button',
+    class: 'cine-btn cine-btn--ghost',
+    text: 'Siguiente ▶',
+    onClick: () => { buf.stepNext(); syncView(); }
+  });
+
+  function syncView() {
+    const current = buf.getCurrent();
+    if (!current) return;
+    slotIcon.textContent = `${current.place?.icon || '🎬'} ${current.emotion?.icon || ''}`;
+    slotTitle.textContent = `#${current.order} · ${current.title}`;
+    slotMeta.textContent = `Slot actual + precarga siguiente (${buf.getActiveSlots().length}/${MAX_ACTIVE_DECODERS})`;
+    prevBtn.disabled = buf.getIndex() === 0;
+    nextBtn.disabled = buf.getIndex() >= buf.getTotal() - 1;
+    inInput.value = String(current.trim?.inSec ?? 0);
+    outInput.value = String(current.trim?.outSec ?? current.durationSec ?? 10);
+    outInput.max = String(current.durationSec ?? 10);
+    transSel.value = current.transition || 'cut';
   }
 
+  const screen = el('div', {class: 'cine-player-stage'}, [slotIcon, slotTitle, slotMeta, videoCurrent, videoNext]);
+  card.appendChild(screen);
+  card.appendChild(el('div', {class: 'cine-row', style: 'justify-content:center;margin-top:10px;'}, [prevBtn, nextBtn]));
+  if (mode === 'director') card.appendChild(directorWrap);
+  syncView();
   return card;
 }
