@@ -1648,5 +1648,32 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
       leaving = true; forgetCloseReceipt(); discardPreparation();
     }
   }
-  return {prepare, discardPreparation, start, stop, dispose, startScreenShare, stopScreenShare, stateForCase, sendText, mute, playAudio, retryContext, notifyBoard, notifyInteraction, presentSlide, interrupt, resumeAudio, abandon, refresh: () => closeReceipt ? refreshCloseReceipt() : status(epoch), retryActions:()=>{actions?.retry();void status(epoch);}, snapshot: () => ({...state})};
+  async function probeReady(caseId) {
+    if (!caseId) return false;
+    try {
+      const value = await ensureCredential(caseId);
+      const response = await fetchImpl(value.endpoint + '/voice/ready', {
+        headers: {Authorization: 'Bearer ' + value.token},
+        cache: 'no-store',
+        credentials: 'omit',
+        signal: AbortSignal.timeout(15000)
+      });
+      if (response.status === 401 || response.status === 403) {
+        if (prepared === value) prepared = null;
+        forgetCredential(caseId);
+        return false;
+      }
+      const health = response.ok ? await response.json() : null;
+      const available = response.ok && health?.ok === true && health.available === true;
+      if (available) {
+        uncertainCreations.delete(caseId);
+        helloReady = {caseId, at: now()};
+        if (activeCaseId === caseId && ['idle', 'error'].includes(state.phase) && state.creation_uncertain) {
+          publish({phase: 'idle', creation_uncertain: false, notice: ''});
+        }
+      }
+      return available;
+    } catch { return false; }
+  }
+  return {prepare, discardPreparation, start, stop, dispose, startScreenShare, stopScreenShare, stateForCase, sendText, mute, playAudio, retryContext, notifyBoard, notifyInteraction, presentSlide, interrupt, resumeAudio, abandon, refresh: () => closeReceipt ? refreshCloseReceipt() : (['idle', 'error'].includes(state.phase) && activeCaseId && uncertainCreations.has(activeCaseId) ? probeReady(activeCaseId) : status(epoch)), retryActions:()=>{actions?.retry();void status(epoch);}, snapshot: () => ({...state})};
 }

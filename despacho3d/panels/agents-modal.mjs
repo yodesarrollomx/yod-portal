@@ -498,7 +498,9 @@ export function createAgentsModal({
         chatAlerts.append(p);
       }
       if (conversation.status === 'unconfirmed') {
-        const p = el('p', 'No se ha confirmado el guardado. Reintentar conserva el mismo mensaje y su identificador.', 'conversation-notice');
+        const p = el('p', conversation.pendingNeedsDraft
+          ? 'No se ha confirmado el guardado tras recargar la página. Escribe el mismo mensaje para verificarlo o reintentar con el mismo identificador.'
+          : 'No se ha confirmado el guardado. Reintentar conserva el mismo mensaje y su identificador.', 'conversation-notice');
         p.setAttribute('role', 'alert');
         chatAlerts.append(p);
       }

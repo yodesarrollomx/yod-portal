@@ -9,6 +9,7 @@ export function voiceView(state = {}) {
     error:'No se pudo conectar',starting:'Conectando voz',listening:state.muted?'Micrófono en pausa':state.mode==='basic'?'Voz básica · sin expediente':projectReady?'Voz y expediente listos':waitingTitle,
     reconnecting:'Recuperando conexión',closing:'Finalizando conversación'};
   let context = !live ? 'El expediente se comprueba al conectar. Las tareas conservan su estado.' :
+    state.phase === 'reconnecting' ? 'Reconectando voz y expediente… Las herramientas se reanudarán al reconectar.' :
     state.mode === 'basic' ? 'Conversación básica: sin acceso a datos ni herramientas del expediente.' :
     state.context_phase === 'ready' && toolsActive ? 'Expediente conectado. Herramientas autorizadas disponibles.' :
     state.context_phase === 'unavailable' ? 'Expediente pendiente. Puedes conversar; los datos y acciones del proyecto aún no están disponibles.' :

@@ -28,7 +28,7 @@ export function createTabContinuity({id,channel=null,now=()=>Date.now(),onPause=
   state(next){const was=visible&&online;visible=next.visible;online=next.online;
    if(!visible||!online){send('bye');if(wake!==null){cancel(wake);wake=null;}}
    else{send('pulse');if(!was)requestWake();}elect();},
-  changed(){send('dirty');requestWake();},
+  changed(){send('dirty');},
   snapshot:()=>({leader,visible,online,peers:peers.size}),
   close(){closed=true;send('bye');cancel(timer);if(wake!==null)cancel(wake);if(channel){channel.onmessage=null;channel.close();}peers.clear();}
  });

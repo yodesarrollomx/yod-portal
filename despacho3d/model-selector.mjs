@@ -660,7 +660,10 @@ export function createModelSelector({
       speech_eagerness: state.voiceSpeechEagerness || 'medium',
       screen_frames_supported: screenFramesSupported,
       experimental: isExperimental,
-      language_note: languageNote
+      language_note: languageNote,
+      policy_loaded: state.catalog.length > 0 && !state.error,
+      case_id: state.caseId || null,
+      explicit_override: Boolean(state.turnModelId)
     };
   }
 

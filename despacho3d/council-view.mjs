@@ -1,11 +1,11 @@
 import {COUNCIL_ROLES,AUTON_STAGES,STAGE_LABELS,COUNCIL_STATES,councilRoleName,validateCouncil} from './council-model.mjs?v=m1705';
 const isForbiddenError=e=>e?.status===403||['director_only_forbidden','forbidden'].includes(e?.code||e?.message);
 export function mountCouncil({container,request,getCase,canWrite=()=>false,onState=()=>{},doc=document,uuid=()=>crypto.randomUUID()}){
- let epoch=0,caseId=null,model=null,selected=null,pending=null,busy=false,reading=false,mustRefresh=false,archiveRequired=false,hiddenForActor=false,notice='',draft='';
+ let epoch=0,caseId=null,model=null,selected=null,pending=null,pendingMilestone=null,pendingArchive=null,busy=false,reading=false,mustRefresh=false,archiveRequired=false,hiddenForActor=false,notice='',draft='';
  const el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
  const button=(label,fn)=>{const b=el('button',label);b.type='button';b.onclick=fn;return b;};
  const current=()=>caseId&&caseId===getCase();
- function hideForbidden(){hiddenForActor=true;model=null;pending=null;archiveRequired=false;notice='';container.replaceChildren();container.hidden=true;onState(null);}
+ function hideForbidden(){hiddenForActor=true;model=null;pending=null;pendingMilestone=null;pendingArchive=null;archiveRequired=false;notice='';container.replaceChildren();container.hidden=true;onState(null);}
  function paint(){
   container.replaceChildren();if(!current()||hiddenForActor)return;
   container.hidden=false;
@@ -93,7 +93,7 @@ export function mountCouncil({container,request,getCase,canWrite=()=>false,onSta
  }
  async function read(){
   if(busy||!current())return false;const own=epoch;busy=true;reading=true;notice='Consultando el registro del consejo…';paint();
-  try{const v=validateCouncil(await request('/council/read',{}),caseId);if(own!==epoch||!current())return false;hiddenForActor=false;model=v;if((v.sessions||[]).length<15)archiveRequired=false;mustRefresh=false;notice=pending?'Hay un envío sin confirmar. Comprueba la misma solicitud.':'';onState(model.sessions.at(-1)||null);return true;}
+  try{const v=validateCouncil(await request('/council/read',{}),caseId);if(own!==epoch||!current())return false;hiddenForActor=false;model=v;if(pending&&!v.sessions?.some(x=>x.id===pending.session_id))pending=null;if((v.sessions||[]).length<15)archiveRequired=false;mustRefresh=false;notice=pending?'Hay un envío sin confirmar. Comprueba la misma solicitud.':'';onState(model.sessions.at(-1)||null);return true;}
   catch(e){
    if(own===epoch){
     if(isForbiddenError(e)){hideForbidden();return false;}
@@ -107,9 +107,12 @@ export function mountCouncil({container,request,getCase,canWrite=()=>false,onSta
   if(busy||mustRefresh||!!pending||!current()||!canWrite())return false;
   const s=model?.sessions.find(x=>x.id===selected);if(!s||s.blocked_reason==='task_limit')return false;
   const own=epoch;busy=true;notice='Ejecutando Consejo completo (3 modelos en paralelo)…';paint();
+  const attempt=pendingMilestone&&pendingMilestone.session_id===s.id?pendingMilestone:{request_id:uuid(),session_id:s.id};
+  pendingMilestone=attempt;
   try{
-   const out=await request('/council/run-milestone',{request_id:uuid(),session_id:s.id});
+   const out=await request('/council/run-milestone',attempt);
    if(own!==epoch||!current())return false;
+   pendingMilestone=null;
    model=validateCouncil(out,caseId);
    archiveRequired=false;
    notice='Consejo completo (3 modelos en paralelo) listo.';
@@ -117,8 +120,11 @@ export function mountCouncil({container,request,getCase,canWrite=()=>false,onSta
    return true;
   }catch(e){
    if(own===epoch){
-    if(isForbiddenError(e)){hideForbidden();return false;}
+    if(isForbiddenError(e)){pendingMilestone=null;hideForbidden();return false;}
     const code=e?.code||e?.message;
+    if(['not_found','stale_revision','invalid_state','invalid_request','forbidden','archive_required','privacy_tier_blocked','new_delivery_required','request_id_reused'].includes(code)){
+     pendingMilestone=null;
+    }
     if(code==='archive_required'){
      archiveRequired=true;
      const closed=(model?.sessions||[]).filter(x=>['accepted','interrupted'].includes(x.state)).length;
@@ -135,9 +141,13 @@ export function mountCouncil({container,request,getCase,canWrite=()=>false,onSta
  async function archiveClosed({includeInactive=false}={}){
   if(busy||mustRefresh||!!pending||!current()||!canWrite())return false;
   const own=epoch;busy=true;notice=includeInactive?'Archivando sesiones inactivas del consejo…':'Archivando sesiones cerradas del consejo…';paint();
+  const inc=Boolean(includeInactive);
+  const attempt=pendingArchive&&pendingArchive.include_inactive===inc?pendingArchive:{request_id:uuid(),include_inactive:inc};
+  pendingArchive=attempt;
   try{
-   const out=await request('/council/archive',{request_id:uuid(),...(includeInactive?{include_inactive:true}:{})});
+   const out=await request('/council/archive',{request_id:attempt.request_id,...(attempt.include_inactive?{include_inactive:true}:{})});
    if(own!==epoch||!current())return false;
+   pendingArchive=null;
    model=validateCouncil(out,caseId);
    archiveRequired=false;
    const n=Number.isInteger(out.archived_count)?out.archived_count:0;
@@ -148,7 +158,8 @@ export function mountCouncil({container,request,getCase,canWrite=()=>false,onSta
    return true;
   }catch(e){
    if(own===epoch){
-    if(isForbiddenError(e)){hideForbidden();return false;}
+    if(isForbiddenError(e)){pendingArchive=null;hideForbidden();return false;}
+    if(['not_found','stale_revision','invalid_state','invalid_request','forbidden','request_id_reused'].includes(e?.code||e?.message))pendingArchive=null;
     notice='No se pudieron archivar las sesiones ahora. Tu historial se conserva.';
    }
    return false;
@@ -162,7 +173,7 @@ export function mountCouncil({container,request,getCase,canWrite=()=>false,onSta
   if(!pending&&action==='feedback'&&!text.trim())return false;
   const own=epoch;pending??={request_id:uuid(),session_id:s.id,expected_revision:s.revision,action,text:text.trim()};busy=true;notice='Guardando la misma solicitud…';paint();
   try{const out=await request('/council/respond',pending);if(own!==epoch||!current())return false;if(out.request_id!==pending.request_id)throw Error('uncertain');model=validateCouncil(out,caseId);pending=null;draft='';notice=action==='resume'?'Reanudación guardada. El consejo continúa la misma ronda.':action==='accept'?'Aceptación guardada.':'Observaciones guardadas.';onState(model.sessions.at(-1)||null);return true;}
-  catch(e){if(own===epoch){if(isForbiddenError(e)){hideForbidden();return false;}if(['stale_revision','invalid_state','invalid_request','forbidden','new_delivery_required','request_id_reused'].includes(e.message)){pending=null;mustRefresh=true;notice=e.message==='new_delivery_required'?'Hace falta una nueva entrega para continuar. Actualiza el registro del consejo.':'La reunión cambió o no admite esta acción. Actualiza antes de responder.';}else notice='Guardado sin confirmar. Comprobar conserva el mismo envío.';}return false;}
+  catch(e){if(own===epoch){if(isForbiddenError(e)){hideForbidden();return false;}if(['not_found','stale_revision','invalid_state','invalid_request','forbidden','new_delivery_required','request_id_reused'].includes(e.message)){pending=null;mustRefresh=true;notice=e.message==='new_delivery_required'?'Hace falta una nueva entrega para continuar. Actualiza el registro del consejo.':e.message==='not_found'?'La sesión ya no existe o fue archivada. Actualiza el registro del consejo.':'La reunión cambió o no admite esta acción. Actualiza antes de responder.';}else notice='Guardado sin confirmar. Comprobar conserva el mismo envío.';}return false;}
   finally{if(own===epoch){busy=false;if(!hiddenForActor)paint();}}
  }
  async function refresh(){
@@ -175,6 +186,6 @@ export function mountCouncil({container,request,getCase,canWrite=()=>false,onSta
   if(model&&!model.sessions.some(x=>['queued','reviewing','correcting'].includes(x.state)))return false;
   return read();
  }
- return {open(id){if(id!==getCase())return false;if(caseId!==id){this.clear();caseId=id;}hiddenForActor=false;paint();void read();return true;},refresh,runMilestone,isHidden:()=>hiddenForActor,clear(){epoch++;caseId=null;model=null;selected=null;pending=null;busy=false;reading=false;mustRefresh=false;archiveRequired=false;hiddenForActor=false;draft='';container.replaceChildren();onState(null);}};
+ return {open(id){if(id!==getCase())return false;if(caseId!==id){this.clear();caseId=id;}hiddenForActor=false;paint();void read();return true;},refresh,runMilestone,isHidden:()=>hiddenForActor,clear(){epoch++;caseId=null;model=null;selected=null;pending=null;pendingMilestone=null;pendingArchive=null;busy=false;reading=false;mustRefresh=false;archiveRequired=false;hiddenForActor=false;draft='';container.replaceChildren();onState(null);}};
 }
 

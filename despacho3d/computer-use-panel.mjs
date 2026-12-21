@@ -164,7 +164,10 @@ export function mountComputerUsePanel({
   let disposed = false;
   let loadingCaps = false;
   let researching = false;
+  let activeResearchToken = null;
   let checkingBridge = false;
+  let openedCaseId = null;
+  let pendingResearch = null;
 
   let capabilities = null;
   let statusText = '';
@@ -196,6 +199,9 @@ export function mountComputerUsePanel({
     if (disposed) return false;
     const own = ++epoch;
     loadingCaps = true;
+    researching = false;
+    activeResearchToken = null;
+    checkingBridge = false;
     paint();
     try {
       const out = await request('/computer/capabilities', {method: 'GET'});
@@ -226,11 +232,18 @@ export function mountComputerUsePanel({
       return null;
     }
     const own = epoch;
+    const researchToken = {};
+    activeResearchToken = researchToken;
+    const reqId = pendingResearch && pendingResearch.url === cleanUrl && pendingResearch.goal === cleanGoal && pendingResearch.detail === selectedDetail && pendingResearch.model_id === (selectedModelId || '')
+      ? pendingResearch.request_id
+      : ('cu-' + (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : (Date.now().toString(36) + '-' + Math.random().toString(16).slice(2))));
+    pendingResearch = {request_id: reqId, url: cleanUrl, goal: cleanGoal, detail: selectedDetail, model_id: selectedModelId || ''};
     researching = true;
     statusText = 'Investigando en navegador público (solo lectura)…';
     paint();
     try {
       const payload = {
+        request_id: reqId,
         url: cleanUrl,
         goal: cleanGoal,
         detail: selectedDetail,
@@ -241,16 +254,24 @@ export function mountComputerUsePanel({
       if (!out || out.ok !== true) {
         throw Object.assign(new Error(out?.error || 'unavailable'), {code: out?.error || 'unavailable'});
       }
+      pendingResearch = null;
       lastResult = out;
       statusText = `Investigación completada (${out.steps?.length || 0} paso(s)).`;
       return out;
     } catch (err) {
       if (disposed || own !== epoch) return null;
-      statusText = errorMessageForCode(err?.code || err?.message);
+      const code = err?.code || err?.message || '';
+      if (['computer_use_url_blocked', 'human_ui_required', 'privacy_tier_blocked', 'computer_use_model_ineligible', 'quota_exceeded', 'director_reserve_exhausted', 'invalid_request'].includes(code)) {
+        pendingResearch = null;
+      }
+      statusText = errorMessageForCode(code);
       return null;
     } finally {
-      researching = false;
-      if (!disposed && own === epoch) {
+      if (activeResearchToken === researchToken) {
+        activeResearchToken = null;
+        researching = false;
+      }
+      if (!disposed) {
         paint();
       }
     }
@@ -550,7 +571,22 @@ export function mountComputerUsePanel({
   return {
     open(caseId = null) {
       if (caseId && getCase() && caseId !== getCase()) return false;
+      const target = caseId || getCase() || null;
       container.hidden = false;
+      if (target && openedCaseId === target && (researching || loadingCaps)) {
+        paint();
+        return Promise.resolve(true);
+      }
+      if (target && openedCaseId && openedCaseId !== target) {
+        epoch++;
+        researching = false;
+        activeResearchToken = null;
+        loadingCaps = false;
+        pendingResearch = null;
+        lastResult = null;
+        capabilities = null;
+      }
+      openedCaseId = target;
       return loadCapabilities();
     },
     refresh: loadCapabilities,
@@ -576,8 +612,11 @@ export function mountComputerUsePanel({
     }),
     clear() {
       epoch++;
+      openedCaseId = null;
+      pendingResearch = null;
       loadingCaps = false;
       researching = false;
+      activeResearchToken = null;
       checkingBridge = false;
       capabilities = null;
       lastResult = null;
@@ -595,8 +634,11 @@ export function mountComputerUsePanel({
       if (disposed) return;
       disposed = true;
       epoch++;
+      openedCaseId = null;
+      pendingResearch = null;
       loadingCaps = false;
       researching = false;
+      activeResearchToken = null;
       checkingBridge = false;
       capabilities = null;
       lastResult = null;

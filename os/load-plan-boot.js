@@ -5,7 +5,14 @@
       var tabs,plan=modules[0].createPortalLoadPlan({onChange:function(){if(tabs)tabs.changed();}}),channel=null;
       try{if(root.BroadcastChannel)channel=new root.BroadcastChannel('yod-background-v1');}catch(_e){}
       tabs=modules[1].createTabContinuity({id:root.crypto.randomUUID(),channel:channel,
-        onPause:function(value){plan.pauseBackground(value);},onDirty:function(){plan.invalidate();},
+        onPause:function(value){plan.pauseBackground(value);},
+        onDirty:function(){
+          plan.invalidate();
+          try{
+            var frame=root.document&&root.document.getElementById('despachoFrame');
+            if(frame&&frame.contentWindow)frame.contentWindow.postMessage({type:'yod:data-invalidated',version:1},root.location.origin);
+          }catch(_e){}
+        },
         onWake:function(){if(root.YodContinuityWake)void root.YodContinuityWake();}});
       function state(){tabs.state({visible:!root.document.hidden,online:root.navigator.onLine!==false});}
       root.document.addEventListener('visibilitychange',state);root.addEventListener('online',state);root.addEventListener('offline',state);
