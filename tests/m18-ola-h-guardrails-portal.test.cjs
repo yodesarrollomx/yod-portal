@@ -29,7 +29,7 @@ test('H1 · Contrato del smoke script real y cableado en conocimiento-browser.ym
   assert.doesNotMatch(src, /window\.YodResidentAgents\s*=/, 'H1 no debe inyectar un window.YodResidentAgents falso');
 
   // Must follow closed-network conventions + verify desktop 1366x768 & mobile 390x844
-  assert.match(src, /127\.0\.0\.1:9/, 'Debe configurar proxy cerrado 127.0.0.1:9');
+  assert.match(src, /route\.abort\(['"]blockedbyclient['"]\)/, 'Debe bloquear tráfico externo con route.abort');
   assert.match(src, /BROWSER_EXECUTABLE/, 'Debe soportar BROWSER_EXECUTABLE');
   assert.match(src, /BROWSER_EVIDENCE_DIR/, 'Debe soportar BROWSER_EVIDENCE_DIR');
   assert.match(src, /width:\s*1366,\s*height:\s*768/, 'Debe probar escritorio 1366x768');
