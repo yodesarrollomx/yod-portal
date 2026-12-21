@@ -431,6 +431,34 @@ test('M6-07 (R4+R5): cero jerga técnica en Modo Niño, sync FIFO sin 404/409, m
   assert.equal(forcedSess.putRanges.length, 3);
   assert.equal(forcedSess.bytes[8 * 1024 * 1024], 0x42);
 
+  // R9 (M6-04): incluso con sessionStorage borrado/vacío o sustituido por otro registro,
+  // idempotencyKey queda vinculado a la huella de contenido (:fp=...) y jamás mezcla bytes.
+  const emptyStore = {getItem: () => null, setItem: () => {}};
+  failAOnce = true;
+  const eA = await uploadClipResumable({file: fileA, projectId: 'p1', sceneId: 'sc-001', apiBase: 'https://api.ex', authToken: 't', uploadAttemptId: 'shared-attempt-key', fetchImpl: r8Fetch, storage: emptyStore});
+  assert.equal(eA.complete, false);
+  const eB = await uploadClipResumable({file: fileB, projectId: 'p1', sceneId: 'sc-001', apiBase: 'https://api.ex', authToken: 't', uploadAttemptId: 'shared-attempt-key', fetchImpl: r8Fetch, storage: emptyStore});
+  assert.equal(eB.complete, true);
+  assert.notEqual(eB.uploadKey, eA.uploadKey);
+  assert.notEqual(eB.uploadId, eA.uploadId);
+  const eBSess = r8Sessions.get(eB.uploadKey);
+  assert.equal(eBSess.putRanges.length, 3);
+  assert.equal(eBSess.bytes[8 * 1024 * 1024], 0x42);
+  const eAResume = await uploadClipResumable({file: fileACopy, projectId: 'p1', sceneId: 'sc-001', apiBase: 'https://api.ex', authToken: 't', uploadAttemptId: 'shared-attempt-key', fetchImpl: r8Fetch, storage: emptyStore});
+  assert.equal(eAResume.complete, true);
+  assert.equal(eAResume.uploadKey, eA.uploadKey);
+  const eASess = r8Sessions.get(eA.uploadKey);
+  assert.equal(eASess.putRanges.length, 3);
+  assert.equal(eASess.bytes[8 * 1024 * 1024], 0x43);
+
+  const replacedMap = new Map([['yod_cine_upload_progress_v1', JSON.stringify({[r8BaseKey]: {attemptKey: 'otro-intento', contentFingerprint: `sha256-tree:${'0'.repeat(64)}`, complete: false}})]]);
+  const replacedStore = {getItem: k => replacedMap.get(k) || null, setItem: (k, v) => replacedMap.set(k, v)};
+  const repB = await uploadClipResumable({file: fileB, projectId: 'p1', sceneId: 'sc-001', apiBase: 'https://api.ex', authToken: 't', uploadAttemptId: raKey.attemptKey, fetchImpl: r8Fetch, storage: replacedStore});
+  assert.equal(repB.complete, true);
+  assert.notEqual(repB.uploadKey, raKey.attemptKey);
+  assert.notEqual(repB.uploadId, ra1.uploadId);
+  assert.equal(r8Sessions.get(repB.uploadKey).bytes[8 * 1024 * 1024], 0x42);
+
   const walk = dir => fs.readdirSync(dir, {withFileTypes: true}).flatMap(e => {
     const p = path.join(dir, e.name);
     return e.isDirectory() ? walk(p) : [p];

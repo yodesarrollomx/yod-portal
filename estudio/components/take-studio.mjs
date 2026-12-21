@@ -3,6 +3,22 @@ import {compilePreviewPrompt, el} from '../lib/estudio-client-core.mjs';
 
 const UPLOAD_PROGRESS_KEY = 'yod_cine_upload_progress_v1';
 const FINGERPRINT_CHUNK_BYTES = 2 * 1024 * 1024;
+const FP_SUFFIX_RE = /:fp=(?:sha256-tree:[a-f0-9]{64}|fnv-tree:[a-f0-9]{32}|sha256:[a-f0-9]+)$/i;
+
+/**
+ * R9 (M6-04): Vincula la huella de contenido directamente al idempotencyKey/uploadKey.
+ * Garantiza que dos archivos distintos jamás compartan sesión en servidor,
+ * incluso si sessionStorage fue borrado, sustituido o no está disponible.
+ */
+export function bindAttemptKeyToFingerprint(rawKey, contentFingerprint) {
+  const base = String(rawKey || '').trim();
+  const fp = typeof contentFingerprint === 'string' && contentFingerprint.trim() ? contentFingerprint.trim() : '';
+  if (!fp) return base;
+  const suffix = `:fp=${fp}`;
+  if (base.endsWith(suffix)) return base;
+  const stripped = base.replace(FP_SUFFIX_RE, '');
+  return `${stripped}${suffix}`;
+}
 
 function toHex(bytes) {
   let out = '';
@@ -156,8 +172,8 @@ export function saveChunkProgress(uploadKey, progress, storage = globalThis.sess
 }
 
 /**
- * R8 (M6-04): Reutiliza el attemptKey pendiente tras un fallo de bloque ÚNICAMENTE
- * si la huella del contenido coincide; si difiere (o tras completar), rota a un ID nuevo.
+ * R9 (M6-04): Reutiliza el attemptKey pendiente tras un fallo de bloque ÚNICAMENTE
+ * si la huella del contenido coincide; además vincula siempre la huella al ID.
  */
 export function resolveUploadAttemptKey({
   baseKey,
@@ -169,9 +185,14 @@ export function resolveUploadAttemptKey({
   const currFp = contentFingerprint || null;
   const prevFp = prev?.contentFingerprint || null;
   if (prev && !prev.complete && prev.attemptKey && prevFp === currFp) {
-    return {attemptKey: prev.attemptKey, resuming: true, contentFingerprint: currFp};
+    return {
+      attemptKey: bindAttemptKeyToFingerprint(prev.attemptKey, currFp),
+      resuming: true,
+      contentFingerprint: currFp
+    };
   }
-  const attemptKey = `${baseKey}:t${takesCount + 1}-${currFp ? currFp.slice(-10) : 'fp'}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const rawAttemptKey = `${baseKey}:t${takesCount + 1}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const attemptKey = bindAttemptKeyToFingerprint(rawAttemptKey, currFp);
   saveChunkProgress(baseKey, {
     attemptKey,
     contentFingerprint: currFp,
@@ -267,15 +288,17 @@ export async function uploadClipResumable({
   const staleAttemptOverride = Boolean(
     uploadAttemptId && prevProgress && !prevProgress.complete && uploadAttemptId === prevProgress.attemptKey && fingerprintMismatch
   );
-  const uploadKey = (uploadAttemptId && !staleAttemptOverride)
+  const boundKeyWithoutBytes = Boolean(uploadAttemptId && !currFp && FP_SUFFIX_RE.test(uploadAttemptId));
+  const rawUploadKey = (uploadAttemptId && !staleAttemptOverride && !boundKeyWithoutBytes)
     ? uploadAttemptId
     : (prevProgress && !prevProgress.complete && prevProgress.attemptKey && sameFingerprint
       ? prevProgress.attemptKey
       : `${baseKey}:${currFp ? currFp.slice(-12) : 'new'}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
+  const uploadKey = bindAttemptKeyToFingerprint(rawUploadKey, currFp);
   const defaultChunkSize = 8 * 1024 * 1024;
   const estTotalChunks = Math.max(1, Math.ceil(fileSize / defaultChunkSize));
 
-  if (fingerprintMismatch) {
+  if (fingerprintMismatch || (uploadAttemptId && uploadKey !== uploadAttemptId)) {
     saveChunkProgress(baseKey, {
       attemptKey: uploadKey,
       contentFingerprint: currFp,
