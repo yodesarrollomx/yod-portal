@@ -1,21 +1,17 @@
 {
   "model_revision": "2026-12-19.m18-v2.1",
-  "proposal_id": "CHG-M6-YOD-CINE-20261221",
-  "summary": "M6 YOD Cine (Olas 1-4 certificadas R-09 7/7 FAVORABLE por GPT-6.3 Astra Ultra): nuevo modulo estudio/ aislado (Modo Nino 5+ y Modo Director Pro con candado parental), boveda privada Drive, biblia Cine 3D Aventura Vibrante, tablero magnetico 50+ escenas, subida resumable con huella SHA-256 ligada al idempotencyKey, reproductor double-buffer (<=2 <video> incluso en Estreno), doblaje 3-2-1 persistente, stickers en tiempo real y pruebas m6-* (incl. E2E Chromium real 50 escenas). 0 archivos PR #398 tocados y despacho3d/agents.js = 470 B.",
+  "proposal_id": "CHG-SALA-IMAGENES-MARCA-20261221",
+  "summary": "Registro previo de la propuesta de sala-edicion #429. Sólo arquitectura; sin cambios en la cabina ni en sus archivos servidos.",
   "components": [
-    "EXT-DRIVE",
-    "EXT-RENDER",
-    "GAS-PORTERO",
-    "STORE-AUTON-ESTADO",
-    "SVC-AUTON-CLOUD",
-    "SYS-YOD-OS"
+    "SYS-YOD-OS",
+    "SYS-SALA",
+    "GAS-SALA",
+    "SVC-SALA-PRODUCTOR",
+    "SVC-SALA-EJECUTOR",
+    "EXT-ACTIONS"
   ],
   "tests": [
-    "node scripts/arquitectura.cjs --check && node scripts/versiones.cjs --check",
-    "node verify-os.cjs && node verify-portal.cjs && node verify-accesos.cjs && node verify-obra-app.cjs",
-    "node scripts/verificar-impacto.cjs --model docs/arquitectura/modelo.json --base origin/main --head HEAD --repo yodesarrollomx/yod-portal",
-    "nice -n 19 ionice -c3 node --test --test-concurrency=1 tests/arquitectura.test.cjs tests/versiones.test.cjs tests/m6-01-02-estudio-ui.test.mjs tests/m6-03-04-board-and-takes.test.mjs tests/m6-05-06-cinema-dubbing-pins.test.mjs tests/m6-07-r4-audiovisual-stress.test.mjs",
-    "Dictamen independiente R-09 (GPT-6.3 Astra Ultra): 7/7 FAVORABLE (Cloud 5e36ba2 + Portal 82cff16)"
+    "node scripts/arquitectura.cjs --check"
   ],
-  "rollback": "Revertir el PR de feat/m6-yod-cine-ola1 en yodesarrollomx/yod-portal (git revert); se conservan intactos El Despacho, Sala/Embudo (PR #398), PPP, despacho3d/agents.js (470 B), Drive y Sheets."
+  "rollback": "Revertir este PR y el #429 de sala-edicion."
 }
