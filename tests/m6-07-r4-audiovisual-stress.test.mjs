@@ -9,8 +9,10 @@ import {
   syncDoubleBufferVideoSlots
 } from '../estudio/components/sequence-player.mjs';
 import {resolveSceneDubbingSrc} from '../estudio/components/premiere-theater.mjs';
-import {uploadDubbingAudio} from '../estudio/components/dubbing-booth.mjs';
+import {createDubbingSessionController, uploadDubbingAudio} from '../estudio/components/dubbing-booth.mjs';
 import {createReactionStickerPin} from '../estudio/components/timecode-pins.mjs';
+import {formatTakeSyncStatus} from '../estudio/components/take-studio.mjs';
+import {createEstudioApiSync} from '../estudio/lib/estudio-api-sync.mjs';
 import {
   appendSceneToState,
   attachDubbingTrackToState,
@@ -124,13 +126,80 @@ test('M6-07 (R4): doblaje persistente, stickers en timecode real y persistencia 
   assert.equal(nextCreated.id, 'sc-101');
 });
 
-test('M6-07 (R4): cero jerga técnica en Modo Niño y cero innerHTML en todos los archivos estudio/', () => {
+test('M6-07 (R4+R5): cero jerga técnica en Modo Niño, sync FIFO sin 404/409, mic controller persistente y cero innerHTML', async () => {
   const playerSrc = fs.readFileSync(path.join(ROOT, 'estudio/components/sequence-player.mjs'), 'utf8');
   assert.equal(/Slot actual \+ precarga/i.test(playerSrc), false, 'Persiste jerga infantil en sequence-player.mjs');
   const appSrc = fs.readFileSync(path.join(ROOT, 'estudio/app.mjs'), 'utf8');
   assert.match(appSrc, /attachDubbingTrackToState/);
   assert.match(appSrc, /saveEstudioStateSnapshot/);
-  assert.match(appSrc, /getCurrentTimecodeMs/);
+  assert.match(appSrc, /getPlaybackPosition/);
+  assert.match(appSrc, /createDubbingSessionController/);
+  assert.match(appSrc, /createEstudioApiSync/);
+
+  // R5 (M6-07): Cero menciones técnicas ("Drive", "sincronizado", "0%", "100%") en Modo Niño
+  for (const status of ['resuming', 'starting', 'progress', 'uploaded_to_drive', 'badge_uploaded', 'offline_pending_upload', 'badge_local', 'stale', 'error']) {
+    const txt = formatTakeSyncStatus({mode: 'kid', status, percent: 50});
+    assert.equal(/\b(drive|sincronizad[oa]|local\s+0%|100%|desactualizado)\b/i.test(txt), false, `Jerga en kid (${status}): ${txt}`);
+  }
+
+  // R5 (M6-05): resolveSceneVideoSrc soporta mediaUrl persistente tras recarga
+  assert.equal(resolveSceneVideoSrc({id: 'sc-1', activeTakeId: 't1', takes: [{id: 't1', mediaUrl: '/estudio/media/video?projectId=p1&file=E001-t01.mp4'}]}), '/estudio/media/video?projectId=p1&file=E001-t01.mp4');
+
+  // R5 (M6-05): controlador de doblaje sobrevive re-render y detiene 100% de tracks
+  let tracksStopped = 0;
+  class FakeMR {
+    constructor() { this.state = 'inactive'; this.mimeType = 'audio/webm'; }
+    start() { this.state = 'recording'; }
+    stop() { this.state = 'inactive'; this.ondataavailable?.({data: {size: 100}}); this.onstop?.(); }
+  }
+  const dubCtrl = createDubbingSessionController({
+    mediaDevices: {getUserMedia: async () => ({getTracks: () => [{stop() { tracksStopped += 1; }}]})},
+    MediaRecorderImpl: FakeMR,
+    countdownStepMs: 0
+  });
+  await dubCtrl.start('sc-001');
+  assert.equal(dubCtrl.getSnapshot().phase, 'recording');
+  assert.equal(dubCtrl.stop(), true);
+  assert.equal(tracksStopped, 1);
+  assert.equal(dubCtrl.getSnapshot().phase, 'idle');
+
+  // R5 (M6-04): cola FIFO serializada sin 404 ni 409
+  let serverRev = 1;
+  const serverScenes = new Set();
+  const seenStatuses = [];
+  const sync = createEstudioApiSync({
+    getConfig: () => ({apiBase: 'https://api.example', projectId: 'p1', authToken: 'tok'}),
+    fetchImpl: async (url, init) => {
+      const body = init?.body ? JSON.parse(init.body) : {};
+      if (body.expectedRevision !== undefined && body.expectedRevision !== serverRev) {
+        seenStatuses.push(409);
+        return {ok: false, status: 409, json: async () => ({ok: false, code: 'revision_conflict'})};
+      }
+      if (url.endsWith('/estudio/scene-from-stamps')) {
+        serverScenes.add(body.clientSceneId);
+        serverRev += 1;
+        seenStatuses.push(201);
+        return {ok: true, status: 201, json: async () => ({ok: true, revision: serverRev, scene: {id: body.clientSceneId, order: 1}})};
+      }
+      if (!serverScenes.has(body.sceneId)) {
+        seenStatuses.push(404);
+        return {ok: false, status: 404, json: async () => ({ok: false, code: 'scene_not_found'})};
+      }
+      serverRev += 1;
+      seenStatuses.push(200);
+      return {ok: true, status: 200, json: async () => ({ok: true, revision: serverRev, scene: {id: body.sceneId, trimRevision: 2}, take: {id: 'tk-1', number: 1, mediaUrl: '/estudio/media/video?projectId=p1&file=E001-t01.mp4'}})};
+    }
+  });
+  const localState = createInitialEstudioState();
+  const s1 = appendSceneToState(localState, {spokenText: 'Escena 1'});
+  localState.revision = 99; // Simula bump local optimista — la cola usa serverRevision sin 409
+  sync.setServerRevision(1);
+  await Promise.all([
+    sync.syncCreateScene({state: localState, localSceneId: s1.id, payload: {spokenText: 'Escena 1'}}),
+    sync.syncAppendTake({state: localState, sceneId: s1.id, localTakeId: 'local-t1', takeData: {mimeType: 'video/mp4'}}),
+    sync.syncPatchScene({state: localState, sceneId: s1.id, patch: {trim: {inSec: 0, outSec: 6}}})
+  ]);
+  assert.deepEqual(seenStatuses, [201, 200, 200]);
 
   const walk = dir => fs.readdirSync(dir, {withFileTypes: true}).flatMap(e => {
     const p = path.join(dir, e.name);

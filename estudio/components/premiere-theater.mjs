@@ -29,6 +29,7 @@ export function createPremiereTheaterModal() {
   let currentCharacters = [];
   let currentTitle = 'Nuestra Película';
   let sceneIndex = 0;
+  let shouldAutoplay = false;
 
   function clearTimers() {
     if (countdownTimer !== null) {
@@ -53,8 +54,10 @@ export function createPremiereTheaterModal() {
   videoEl.addEventListener?.('ended', () => {
     if (sceneIndex + 1 < currentScenes.length) {
       sceneIndex += 1;
-      renderScene();
+      shouldAutoplay = true;
+      renderScene({autoplay: true});
     } else {
+      shouldAutoplay = false;
       renderCredits();
     }
   });
@@ -66,8 +69,10 @@ export function createPremiereTheaterModal() {
       dubAudioEl.pause?.();
       if (sceneIndex + 1 < currentScenes.length) {
         sceneIndex += 1;
-        renderScene();
+        shouldAutoplay = true;
+        renderScene({autoplay: true});
       } else {
+        shouldAutoplay = false;
         renderCredits();
       }
     }
@@ -89,8 +94,9 @@ export function createPremiereTheaterModal() {
     );
   }
 
-  function renderScene() {
+  function renderScene({autoplay = shouldAutoplay} = {}) {
     if (!currentScenes.length || sceneIndex >= currentScenes.length) {
+      shouldAutoplay = false;
       renderCredits();
       return;
     }
@@ -102,6 +108,7 @@ export function createPremiereTheaterModal() {
       videoEl.src = videoSrc;
       videoEl.hidden = false;
       videoEl.currentTime = Number(sc.trim?.inSec || 0);
+      if (autoplay) videoEl.play?.()?.catch?.(() => {});
     } else {
       videoEl.pause?.();
       videoEl.removeAttribute?.('src');
@@ -111,6 +118,8 @@ export function createPremiereTheaterModal() {
 
     if (dubSrc) {
       dubAudioEl.src = dubSrc;
+      dubAudioEl.currentTime = 0;
+      if (autoplay && videoSrc) dubAudioEl.play?.()?.catch?.(() => {});
     } else {
       dubAudioEl.pause?.();
       dubAudioEl.removeAttribute?.('src');
@@ -132,19 +141,20 @@ export function createPremiereTheaterModal() {
           class: 'cine-btn cine-btn--ghost',
           disabled: sceneIndex === 0,
           text: '◀ Anterior',
-          onClick: () => { sceneIndex = Math.max(0, sceneIndex - 1); renderScene(); }
+          onClick: () => { sceneIndex = Math.max(0, sceneIndex - 1); renderScene({autoplay: shouldAutoplay}); }
         }),
         el('button', {
           type: 'button',
           class: 'cine-btn cine-btn--gold',
           text: sceneIndex + 1 < currentScenes.length ? 'Siguiente escena ▶' : 'Ver créditos ✨',
-          onClick: () => { sceneIndex += 1; renderScene(); }
+          onClick: () => { sceneIndex += 1; renderScene({autoplay: shouldAutoplay}); }
         })
       ])
     );
   }
 
   function close() {
+    shouldAutoplay = false;
     clearTimers();
     releaseMedia();
     backdrop.hidden = true;
@@ -182,10 +192,11 @@ export function createPremiereTheaterModal() {
       currentScenes = [...scenes].sort((a, b) => (a.order || 0) - (b.order || 0));
       currentCharacters = characters;
       sceneIndex = 0;
+      shouldAutoplay = true;
       backdrop.hidden = false;
 
       if (skipCountdown) {
-        renderScene();
+        renderScene({autoplay: true});
         return;
       }
       let count = 3;
@@ -203,7 +214,7 @@ export function createPremiereTheaterModal() {
         if (count > 0) drawCountdown();
         else {
           clearTimers();
-          renderScene();
+          renderScene({autoplay: true});
         }
       }, 650);
     },

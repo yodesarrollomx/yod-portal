@@ -46,6 +46,7 @@
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { margin: 0; padding: 0; font-family: var(--font-ui); background: var(--bg-page); color: var(--ink-primary); min-height: 100vh; }
 
 .cine-shell { max-width: 1180px; margin: 0 auto; padding: 14px 16px 48px; }

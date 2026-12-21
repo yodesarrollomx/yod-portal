@@ -135,12 +135,149 @@ export async function startRealDubbingCapture({
   }
 }
 
-export function renderDubbingBooth({scene, mode, onSfxEvent, onDubbingSaved}) {
-  const card = el('section', {class: 'cine-card'});
-  const statusEl = el('div', {class: 'cine-muted', 'aria-live': 'polite'});
-  const tracks = Array.isArray(scene?.dubbingTracks) ? scene.dubbingTracks : [];
-  let counting = false;
+/**
+ * R5 (M6-05): Controlador de sesión de doblaje fuera de render().
+ * Evita dejar micrófonos huérfanos si el usuario agrega una estampa o cambia de escena.
+ */
+export function createDubbingSessionController({
+  mediaDevices = null,
+  MediaRecorderImpl = null,
+  countdownStepMs = 650,
+  onStateChange = null,
+  onCaptured = null
+} = {}) {
+  let phase = 'idle'; // 'idle' | 'counting' | 'recording'
+  let sceneId = null;
+  let statusText = '';
+  let countdownTimer = null;
   let activeCapture = null;
+
+  function notify() {
+    onStateChange?.({phase, sceneId, statusText});
+  }
+
+  function clearTimer() {
+    if (countdownTimer !== null) {
+      clearInterval(countdownTimer);
+      countdownTimer = null;
+    }
+  }
+
+  function resetIdle(message = '') {
+    clearTimer();
+    phase = 'idle';
+    sceneId = null;
+    activeCapture = null;
+    statusText = message;
+    notify();
+  }
+
+  async function beginRecording(targetSceneId) {
+    const md = mediaDevices || globalThis.navigator?.mediaDevices;
+    const MR = MediaRecorderImpl || globalThis.MediaRecorder;
+    const started = await startRealDubbingCapture({
+      mediaDevices: md,
+      MediaRecorderImpl: MR,
+      onStopped: async ({blob, mimeType, chunkCount}) => {
+        activeCapture = null;
+        if (chunkCount <= 0) {
+          resetIdle('No se capturó audio; intenta de nuevo.');
+          return;
+        }
+        resetIdle('🎉 ¡Voz familiar guardada!');
+        const audioDataUrl = await blobToDataUrl(blob);
+        const audioUrl = typeof URL?.createObjectURL === 'function' ? URL.createObjectURL(blob) : null;
+        const payload = {
+          label: 'Voz familiar',
+          mimeType,
+          sizeBytes: blob?.size ?? null,
+          audioUrl,
+          audioDataUrl,
+          createdAt: new Date().toISOString()
+        };
+        onCaptured?.(targetSceneId, payload);
+      }
+    });
+    if (!started.ok) {
+      resetIdle('No pudimos abrir el micrófono. Revisa el permiso o usa los botones de sonidos.');
+      return {ok: false, code: started.code};
+    }
+    activeCapture = started;
+    phase = 'recording';
+    statusText = '🔴 Grabando tu voz… presiona Detener al terminar.';
+    notify();
+    return {ok: true};
+  }
+
+  return {
+    getSnapshot: () => ({phase, sceneId, statusText, isActive: phase !== 'idle'}),
+    start(targetSceneId) {
+      if (phase !== 'idle') return {ok: false, code: 'already_active'};
+      const md = mediaDevices || globalThis.navigator?.mediaDevices;
+      const MR = MediaRecorderImpl || globalThis.MediaRecorder;
+      if (!md?.getUserMedia || typeof MR !== 'function') {
+        statusText = 'Aquí puedes usar los botones de sonidos divertidos (micrófono no disponible).';
+        notify();
+        return {ok: false, code: 'microphone_unavailable'};
+      }
+      sceneId = targetSceneId;
+      if (countdownStepMs <= 0) {
+        phase = 'counting';
+        statusText = 'Preparando micrófono…';
+        notify();
+        return beginRecording(targetSceneId);
+      }
+      phase = 'counting';
+      let count = 3;
+      statusText = `Cuenta regresiva: ${count}…`;
+      notify();
+      countdownTimer = setInterval(async () => {
+        count -= 1;
+        if (count > 0) {
+          statusText = `Cuenta regresiva: ${count}…`;
+          notify();
+          return;
+        }
+        clearTimer();
+        await beginRecording(targetSceneId);
+      }, countdownStepMs);
+      return {ok: true, counting: true};
+    },
+    stop() {
+      clearTimer();
+      if (activeCapture) {
+        const cap = activeCapture;
+        activeCapture = null;
+        cap.stop?.();
+        return true;
+      }
+      if (phase !== 'idle') {
+        resetIdle('');
+        return true;
+      }
+      return false;
+    },
+    cancelAndRelease() {
+      clearTimer();
+      if (activeCapture) {
+        const cap = activeCapture;
+        activeCapture = null;
+        cap.stop?.();
+      }
+      phase = 'idle';
+      sceneId = null;
+      statusText = '';
+    }
+  };
+}
+
+export function renderDubbingBooth({scene, mode, sessionController = null, onSfxEvent, onDubbingSaved}) {
+  const card = el('section', {class: 'cine-card'});
+  const snap = sessionController?.getSnapshot?.() || {phase: 'idle', statusText: ''};
+  const statusEl = el('div', {class: 'cine-muted', 'aria-live': 'polite', text: snap.statusText || ''});
+  const tracks = Array.isArray(scene?.dubbingTracks) ? scene.dubbingTracks : [];
+  let localCounting = false;
+  let localCapture = null;
 
   card.appendChild(el('div', {class: 'cine-row', style: 'justify-content:space-between;margin-bottom:10px;'}, [
     el('h2', {style: 'margin:0;font-family:var(--font-display);', text: mode === 'kid' ? '🎙️ ¡Haz la voz y sonidos!' : '🎙️ Cabina de Doblaje 3-2-1 y Caja SFX (music ducking)'}),
@@ -150,11 +287,15 @@ export function renderDubbingBooth({scene, mode, onSfxEvent, onDubbingSaved}) {
   const stopBtn = el('button', {
     type: 'button',
     class: 'cine-btn cine-btn--ghost',
-    hidden: true,
+    hidden: snap.phase !== 'recording',
     text: '⏹️ Detener',
     onClick: () => {
-      activeCapture?.stop?.();
-      activeCapture = null;
+      if (sessionController) {
+        sessionController.stop();
+        return;
+      }
+      localCapture?.stop?.();
+      localCapture = null;
       stopBtn.hidden = true;
       recBtn.disabled = false;
     }
@@ -163,14 +304,19 @@ export function renderDubbingBooth({scene, mode, onSfxEvent, onDubbingSaved}) {
   const recBtn = el('button', {
     type: 'button',
     class: 'cine-btn cine-btn--cta',
+    disabled: snap.phase !== 'idle',
     text: '🎙️ Grabar voz (3 · 2 · 1)',
     onClick: () => {
-      if (counting || activeCapture) return;
+      if (sessionController) {
+        if (scene) sessionController.start(scene.id);
+        return;
+      }
+      if (localCounting || localCapture) return;
       if (!globalThis.navigator?.mediaDevices?.getUserMedia || typeof globalThis.MediaRecorder !== 'function') {
         statusEl.textContent = 'Aquí puedes usar los botones de sonidos divertidos (micrófono no disponible).';
         return;
       }
-      counting = true;
+      localCounting = true;
       recBtn.disabled = true;
       let count = 3;
       statusEl.textContent = `Cuenta regresiva: ${count}…`;
@@ -181,7 +327,7 @@ export function renderDubbingBooth({scene, mode, onSfxEvent, onDubbingSaved}) {
           return;
         }
         clearInterval(timer);
-        counting = false;
+        localCounting = false;
         const started = await startRealDubbingCapture({
           onStopped: async ({blob, mimeType, chunkCount}) => {
             if (chunkCount <= 0) {
@@ -208,7 +354,7 @@ export function renderDubbingBooth({scene, mode, onSfxEvent, onDubbingSaved}) {
           statusEl.textContent = 'No pudimos abrir el micrófono. Revisa el permiso o usa los botones de sonidos.';
           return;
         }
-        activeCapture = started;
+        localCapture = started;
         stopBtn.hidden = false;
         statusEl.textContent = '🔴 Grabando tu voz… presiona Detener al terminar.';
       }, 650);

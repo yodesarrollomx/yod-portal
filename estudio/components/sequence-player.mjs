@@ -8,7 +8,7 @@ export function resolveSceneVideoSrc(scene) {
   const takes = Array.isArray(scene.takes) ? scene.takes : [];
   const star = takes.find(t => t.id === scene.activeTakeId) || takes[takes.length - 1] || null;
   if (!star) return '';
-  return star.playbackUrl || star.videoUrl || star.objectUrl || '';
+  return star.playbackUrl || star.videoUrl || star.mediaUrl || star.objectUrl || '';
 }
 
 function assignVideoSlotSrc(videoEl, src, {isCurrent = false} = {}) {

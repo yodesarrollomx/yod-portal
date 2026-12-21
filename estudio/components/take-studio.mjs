@@ -358,6 +358,22 @@ export async function regenerateTakeLastFrameAfterTrim({
   };
 }
 
+/**
+ * R5 (M6-07): Cero jerga técnica en Modo Niño (nunca mostrar "Drive", "sincronizado", "0%", "100%").
+ */
+export function formatTakeSyncStatus({mode = 'kid', status = 'local', percent = 0} = {}) {
+  const isKid = mode !== 'director';
+  if (status === 'resuming') return isKid ? '🌈 Terminando de guardar tu video…' : '🔄 Retomando subida a Drive…';
+  if (status === 'starting') return isKid ? '🌈 Guardando tu video…' : '☁️ Subiendo video a Drive…';
+  if (status === 'progress') return isKid ? '🌈 Guardando tu video…' : `☁️ Subiendo… ${percent}%`;
+  if (status === 'uploaded_to_drive') return isKid ? '🌟 ¡Video guardado!' : '✅ 100% subido y confirmado en Drive.';
+  if (status === 'badge_uploaded') return isKid ? '🌟 Guardado' : '☁️ Drive 100%';
+  if (status === 'offline_pending_upload') return isKid ? '📱 ¡Listo para ver aquí!' : '⏳ 0% sincronizado en Drive (vista previa local pendiente de subida).';
+  if (status === 'badge_local') return isKid ? '📱 Guardado aquí' : '⏳ Local 0%';
+  if (status === 'stale') return isKid ? '✨ Actualizar foto' : 'Cuadro desactualizado';
+  return isKid ? '🔄 Intenta de nuevo' : '⚠️ Subida interrumpida; puedes reanudar.';
+}
+
 export function renderTakeStudio({
   scene,
   previousScene,
@@ -392,7 +408,10 @@ export function renderTakeStudio({
       if (!file) return;
       const uploadKey = `${projectId || 'local'}:${scene.id}:${file.name}:${file.size}`;
       const resumeFrom = readChunkProgress(uploadKey);
-      statusEl.textContent = resumeFrom && !resumeFrom.complete ? '🔄 Retomando subida a Drive…' : '☁️ Subiendo video a Drive…';
+      statusEl.textContent = formatTakeSyncStatus({
+        mode,
+        status: resumeFrom && !resumeFrom.complete ? 'resuming' : 'starting'
+      });
 
       const uploadRes = await uploadClipResumable({
         file,
@@ -401,11 +420,11 @@ export function renderTakeStudio({
         apiBase,
         authToken,
         onProgress: p => {
-          statusEl.textContent = p.complete
-            ? '✅ 100% subido y confirmado en Drive.'
-            : (p.status === 'offline_pending_upload'
-              ? '⏳ 0% sincronizado en Drive (vista previa local pendiente de subida).'
-              : `☁️ Subiendo… ${p.percent}%`);
+          statusEl.textContent = formatTakeSyncStatus({
+            mode,
+            status: p.complete ? 'uploaded_to_drive' : (p.status === 'offline_pending_upload' ? 'offline_pending_upload' : 'progress'),
+            percent: p.percent
+          });
         }
       });
 
@@ -429,11 +448,10 @@ export function renderTakeStudio({
         sourceLabel: 'upload',
         localFile: file
       });
-      statusEl.textContent = uploadRes.complete
-        ? '🌟 ¡Toma guardada y confirmada en Drive (100%)!'
-        : (uploadRes.status === 'offline_pending_upload'
-          ? '⏳ Vista previa local lista (0% subido a Drive).'
-          : '⚠️ Subida interrumpida; puedes reanudar.');
+      statusEl.textContent = formatTakeSyncStatus({
+        mode,
+        status: uploadRes.complete ? 'uploaded_to_drive' : (uploadRes.status === 'offline_pending_upload' ? 'offline_pending_upload' : 'error')
+      });
       fileInput.value = '';
     }
   });
@@ -487,13 +505,17 @@ export function renderTakeStudio({
     card.appendChild(el('div', {class: 'cine-scene-list'}, takes.map(tk => {
       const isStar = tk.id === scene.activeTakeId;
       const stale = isTakeFrameStale(scene, tk);
-      const syncLabel = tk.uploadState === 'uploaded_to_drive' ? '☁️ Drive 100%' : '⏳ Local 0%';
+      const syncLabel = formatTakeSyncStatus({
+        mode,
+        status: tk.uploadState === 'uploaded_to_drive' ? 'badge_uploaded' : 'badge_local'
+      });
+      const staleLabel = stale ? ` · ${formatTakeSyncStatus({mode, status: 'stale'})}` : '';
       return el('div', {class: `cine-scene-tile${isStar ? ' cine-scene-tile--selected' : ''}`}, [
         el('div', {class: 'cine-row', style: 'justify-content:space-between;'}, [
           el('strong', {text: `Toma ${tk.number}`}),
           el('span', {class: 'cine-pill', text: isStar ? '⭐ Favorita' : 'Guardada'})
         ]),
-        el('div', {class: 'cine-muted', text: `${syncLabel}${stale ? ' · Cuadro desactualizado' : ''}`}),
+        el('div', {class: 'cine-muted', text: `${syncLabel}${staleLabel}`}),
         tk.lastFrameDataUrl && !stale
           ? el('img', {src: tk.lastFrameDataUrl, loading: 'lazy', class: 'cine-thumb-img', alt: `Cuadro final toma ${tk.number}`})
           : el('div', {class: 'cine-thumb'}, [el('span', {text: stale ? '🔄' : '🎞️'})]),

@@ -14,6 +14,7 @@ export function createInitialEstudioState(overrides = {}) {
     page: 0,
     nextSceneSeq: 1,
     currentTimecodeMs: 0,
+    playbackSceneId: null,
     undoStack: [],
     activeAvatarId: 'ch-leo',
     selectedSceneId: null,
@@ -291,7 +292,7 @@ function sanitizeSceneForStorage(scene) {
         const copy = {...tk};
         delete copy.localFile;
         delete copy.blob;
-        // Las URLs blob: mueren al recargar; conservar referencias persistentes y data URLs.
+        // Las URLs blob: mueren al recargar; conservar mediaUrl, videoUrl, driveFileId y localVideoCacheKey.
         if (typeof copy.playbackUrl === 'string' && copy.playbackUrl.startsWith('blob:')) delete copy.playbackUrl;
         if (typeof copy.objectUrl === 'string' && copy.objectUrl.startsWith('blob:')) delete copy.objectUrl;
         return copy;

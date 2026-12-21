@@ -1,4 +1,4 @@
-// M6-01..M6-06 (R4) · YOD Cine — Shell completo (persistencia recarga, audio doblaje real, timecodeMs en stickers, 0 PIN en cliente)
+// M6-01..M6-06 (R5) · YOD Cine — Shell completo (sync FIFO 0 404/409, IndexedDB video, dubbing controller persistente, sticker sceneId+timecodeMs, 0 jerga niño)
 import {KID_COPY, canPerformClientAction, el} from './lib/estudio-client-core.mjs';
 import {
   appendSceneToState,
@@ -12,21 +12,70 @@ import {
   undoLastMoveInState,
   updateSceneTrimInState
 } from './lib/estudio-state.mjs';
+import {createEstudioApiSync} from './lib/estudio-api-sync.mjs';
+import {loadClipObjectUrlFromCache, saveClipBlobToCache} from './lib/estudio-media-cache.mjs';
 import {createParentalGateModal} from './components/parental-gate.mjs';
 import {renderCastingStudio} from './components/casting-studio.mjs';
 import {renderVoiceStampCreator} from './components/voice-stamp-creator.mjs';
 import {renderStoryboardBoard} from './components/storyboard-board.mjs';
 import {regenerateTakeLastFrameAfterTrim, renderTakeStudio} from './components/take-studio.mjs';
 import {renderSequencePlayer} from './components/sequence-player.mjs';
-import {renderDubbingBooth, uploadDubbingAudio} from './components/dubbing-booth.mjs';
+import {createDubbingSessionController, renderDubbingBooth, uploadDubbingAudio} from './components/dubbing-booth.mjs';
 import {createPremiereTheaterModal} from './components/premiere-theater.mjs';
 import {renderTimecodePins} from './components/timecode-pins.mjs';
 
-const API_BASE = globalThis.YOD_ESTUDIO_API_BASE || '';
-const PROJECT_ID = globalThis.YOD_ESTUDIO_PROJECT_ID || '';
+function getRuntimeConfig() {
+  return {
+    apiBase: globalThis.YOD_ESTUDIO_API_BASE || '',
+    projectId: globalThis.YOD_ESTUDIO_PROJECT_ID || '',
+    authToken: globalThis.YOD_ESTUDIO_SESSION_TOKEN || ''
+  };
+}
 
 const appState = loadEstudioStateSnapshot() || createInitialEstudioState();
 const takeFilesByTakeId = new Map();
+const apiSync = createEstudioApiSync({getConfig: getRuntimeConfig});
+
+function handleDubbingCaptured(sceneId, dubbingData) {
+  const attached = attachDubbingTrackToState(appState, sceneId, dubbingData);
+  if (!attached.ok) return;
+  appState.notice = '🎙️ ¡Voz familiar guardada!';
+  render();
+  const cfg = getRuntimeConfig();
+  if (cfg.apiBase && cfg.projectId && cfg.authToken && dubbingData?.audioDataUrl) {
+    apiSync.runInQueue(async () => {
+      const uploaded = await uploadDubbingAudio({
+        projectId: cfg.projectId,
+        sceneId,
+        expectedRevision: apiSync.getExpectedRevision(appState),
+        audioDataUrl: dubbingData.audioDataUrl,
+        mimeType: dubbingData.mimeType,
+        label: dubbingData.label,
+        apiBase: cfg.apiBase,
+        authToken: cfg.authToken
+      });
+      if (uploaded.persisted && uploaded.track?.mediaUrl) {
+        appState.scenes = appState.scenes.map(s => s.id !== sceneId ? s : {
+          ...s,
+          dubbingTracks: (s.dubbingTracks || []).map(tr => tr.id === attached.track.id ? {...tr, mediaUrl: uploaded.track.mediaUrl, storedFileName: uploaded.track.storedFileName} : tr)
+        });
+        if (Number.isInteger(uploaded.revision)) apiSync.setServerRevision(uploaded.revision);
+        if (Number.isInteger(uploaded.revision)) appState.revision = uploaded.revision;
+        appState.notice = '🎙️ ¡Voz familiar guardada!';
+        render();
+      }
+    });
+  }
+}
+
+const dubbingController = createDubbingSessionController({
+  onStateChange: () => { render(); },
+  onCaptured: handleDubbingCaptured
+});
+
+globalThis.addEventListener?.('beforeunload', () => {
+  dubbingController.cancelAndRelease();
+});
 
 function isParentalUnlocked() {
   if (!appState.parentalToken || !appState.parentalExpiresAt) return false;
@@ -39,16 +88,15 @@ function isParentalUnlocked() {
 }
 
 async function verifyParentalPinOnServer(pin) {
-  if (!API_BASE || !PROJECT_ID || typeof fetch !== 'function') {
+  const {apiBase, projectId, authToken} = getRuntimeConfig();
+  if (!apiBase || !projectId || !authToken || typeof fetch !== 'function') {
     return {ok: false, reason: 'unavailable'};
   }
-  const authToken = globalThis.YOD_ESTUDIO_SESSION_TOKEN || '';
-  if (!authToken) return {ok: false, reason: 'unavailable'};
   try {
-    const resp = await fetch(`${API_BASE}/estudio/parental/verify`, {
+    const resp = await fetch(`${apiBase}/estudio/parental/verify`, {
       method: 'POST',
       headers: {'Content-Type': 'application/json', Authorization: `Bearer ${authToken}`},
-      body: JSON.stringify({projectId: PROJECT_ID, pin})
+      body: JSON.stringify({projectId, pin})
     });
     if (!resp.ok) return {ok: false, reason: resp.status === 403 ? 'invalid' : 'unavailable'};
     const data = await resp.json();
@@ -87,6 +135,7 @@ function switchMode(targetMode) {
 function tryDeleteScene(sceneId) {
   const check = canPerformClientAction({mode: appState.mode, action: 'delete_scene', parentalUnlocked: isParentalUnlocked()});
   if (!check.ok) { appState.notice = check.message; render(); return; }
+  if (dubbingController.getSnapshot().sceneId === sceneId) dubbingController.cancelAndRelease();
   deleteSceneFromState(appState, sceneId);
   render();
 }
@@ -96,30 +145,55 @@ async function triggerFrameRegeneration(sceneId, takeId) {
   const take = scene?.takes?.find(t => t.id === takeId);
   const file = takeFilesByTakeId.get(takeId) || null;
   if (!scene || !take || !file) {
-    appState.notice = '⚠️ Recorte guardado; vuelve a abrir el video local para actualizar su último cuadro.';
+    appState.notice = appState.mode === 'kid'
+      ? '✨ ¡Listo! Vuelve a elegir el video para actualizar la foto.'
+      : '⚠️ Recorte guardado; vuelve a abrir el video local para actualizar su último cuadro.';
     render();
     return;
   }
-  const authToken = globalThis.YOD_ESTUDIO_SESSION_TOKEN || '';
-  const regen = await regenerateTakeLastFrameAfterTrim({
-    scene,
-    take,
-    file,
-    trimOutSec: scene.trim?.outSec ?? scene.durationSec,
-    apiBase: API_BASE,
-    projectId: PROJECT_ID,
-    authToken,
-    expectedRevision: appState.revision
+  const {apiBase, projectId, authToken} = getRuntimeConfig();
+  await apiSync.runInQueue(async () => {
+    const regen = await regenerateTakeLastFrameAfterTrim({
+      scene,
+      take,
+      file,
+      trimOutSec: scene.trim?.outSec ?? scene.durationSec,
+      apiBase,
+      projectId,
+      authToken,
+      expectedRevision: apiSync.getExpectedRevision(appState)
+    });
+    if (regen.ok) {
+      applyRegeneratedLastFrameInState(appState, sceneId, takeId, regen);
+      if (regen.persisted) apiSync.setServerRevision(apiSync.getExpectedRevision(appState) + 1);
+      appState.notice = appState.mode === 'kid'
+        ? '✨ ¡Foto actualizada!'
+        : (regen.persisted ? '🔄 Último cuadro actualizado y guardado tras el recorte.' : '🔄 Último cuadro actualizado localmente tras el recorte.');
+    } else {
+      appState.notice = '⚠️ No pudimos actualizar la foto todavía.';
+    }
+    render();
   });
-  if (regen.ok) {
-    applyRegeneratedLastFrameInState(appState, sceneId, takeId, regen);
-    appState.notice = regen.persisted
-      ? '🔄 Último cuadro actualizado y guardado tras el recorte.'
-      : '🔄 Último cuadro actualizado localmente tras el recorte.';
-  } else {
-    appState.notice = '⚠️ No pudimos regenerar el último cuadro todavía.';
+}
+
+async function rehydrateLocalMediaAndServer() {
+  let changed = false;
+  for (const sc of appState.scenes) {
+    for (const tk of (sc.takes || [])) {
+      if (!tk.playbackUrl && !tk.mediaUrl && tk.localVideoCacheKey) {
+        const restoredUrl = await loadClipObjectUrlFromCache(tk.localVideoCacheKey);
+        if (restoredUrl) {
+          tk.playbackUrl = restoredUrl;
+          changed = true;
+        }
+      }
+    }
   }
-  render();
+  if (apiSync.isConfigured()) {
+    const res = await apiSync.loadProjectFromServer(appState);
+    if (res.ok) changed = true;
+  }
+  if (changed) render();
 }
 
 function render() {
@@ -160,6 +234,9 @@ function render() {
       const created = appendSceneToState(appState, payload, activeAvatar);
       appState.notice = `🎉 ¡Escena ${created.order} lista!`;
       render();
+      apiSync.syncCreateScene({state: appState, localSceneId: created.id, payload}).then(res => {
+        if (res.ok) render();
+      });
     }
   }));
 
@@ -173,12 +250,20 @@ function render() {
     page: appState.page,
     canUndo: appState.undoStack.length > 0,
     conflictMessage: appState.conflictMessage,
-    onSelectScene: id => { appState.selectedSceneId = id; render(); },
+    onSelectScene: id => {
+      if (appState.selectedSceneId !== id && dubbingController.getSnapshot().isActive) {
+        dubbingController.cancelAndRelease();
+      }
+      appState.selectedSceneId = id;
+      appState.playbackSceneId = id;
+      render();
+    },
     onPageChange: nextPage => { appState.page = nextPage; render(); },
     onMoveScene: (fromIdx, toIdx) => {
       if (moveSceneInState(appState, fromIdx, toIdx)) {
         appState.notice = '✨ ¡Orden actualizado!';
         render();
+        apiSync.syncReorderScenes({state: appState});
       }
     },
     onUndoMove: () => {
@@ -186,12 +271,14 @@ function render() {
       if (undone.ok) {
         appState.notice = '↩️ ¡Regresamos al orden anterior!';
         render();
+        apiSync.syncReorderScenes({state: appState});
       }
     },
     onClaimScene: (sceneId, avatarId) => {
       appState.scenes = appState.scenes.map(s => s.id === sceneId ? {...s, ownerAvatarId: avatarId, status: s.status === 'libre' ? 'tomada' : s.status} : s);
       appState.revision += 1;
       render();
+      apiSync.syncPatchScene({state: appState, sceneId, patch: {ownerAvatarId: avatarId, status: 'tomada'}});
     },
     onFilterChange: next => { appState.filters = next; appState.page = 0; render(); },
     onResolveConflict: () => { appState.conflictMessage = ''; render(); },
@@ -203,7 +290,10 @@ function render() {
     mode: appState.mode,
     selectedSceneId: appState.selectedSceneId,
     onOpenPremiere: () => premiereModal.open({title: 'Nuestra Película Familiar', scenes: appState.scenes, characters: appState.characters}),
-    onPlaybackTimeChange: (_sceneId, ms) => { appState.currentTimecodeMs = ms; },
+    onPlaybackTimeChange: (sceneId, ms) => {
+      appState.playbackSceneId = sceneId;
+      appState.currentTimecodeMs = ms;
+    },
     onUpdateSceneEdit: async (sceneId, patch) => {
       if (patch?.trim) {
         const trimmed = updateSceneTrimInState(appState, sceneId, patch.trim);
@@ -212,6 +302,7 @@ function render() {
           render();
           return;
         }
+        await apiSync.syncPatchScene({state: appState, sceneId, patch: {trim: trimmed.scene.trim}});
         if (trimmed.changed && trimmed.scene.activeTakeId) {
           await triggerFrameRegeneration(sceneId, trimmed.scene.activeTakeId);
           return;
@@ -219,6 +310,7 @@ function render() {
       } else {
         appState.scenes = appState.scenes.map(s => s.id === sceneId ? {...s, ...patch} : s);
         appState.revision += 1;
+        await apiSync.syncPatchScene({state: appState, sceneId, patch});
       }
       render();
     }
@@ -227,32 +319,42 @@ function render() {
   const selIdx = appState.scenes.findIndex(s => s.id === appState.selectedSceneId);
   const selectedScene = selIdx >= 0 ? appState.scenes[selIdx] : null;
   if (selectedScene) {
+    const cfg = getRuntimeConfig();
     root.appendChild(renderTakeStudio({
       scene: selectedScene,
       previousScene: selIdx > 0 ? appState.scenes[selIdx - 1] : null,
       characters: appState.characters,
       mode: appState.mode,
-      apiBase: API_BASE,
-      projectId: PROJECT_ID,
-      authToken: globalThis.YOD_ESTUDIO_SESSION_TOKEN || '',
+      apiBase: cfg.apiBase,
+      projectId: cfg.projectId,
+      authToken: cfg.authToken,
       onAppendTake: (sceneId, takeData) => {
         const {localFile, ...serializableTake} = takeData || {};
         let assignedId = null;
+        let cacheKey = null;
         appState.scenes = appState.scenes.map(s => {
           if (s.id !== sceneId) return s;
           const num = (s.takes?.reduce((m, t) => Math.max(m, Number(t.number) || 0), 0) || 0) + 1;
           assignedId = `tk-${sceneId}-${String(num).padStart(2, '0')}`;
-          const nextTakes = [...(s.takes || []), {id: assignedId, number: num, ...serializableTake}];
+          cacheKey = `${sceneId}:${assignedId}`;
+          const nextTakes = [...(s.takes || []), {id: assignedId, number: num, localVideoCacheKey: cacheKey, ...serializableTake}];
           return {...s, takes: nextTakes, activeTakeId: s.activeTakeId || assignedId, status: s.status === 'libre' ? 'en_revision' : s.status};
         });
-        if (localFile && assignedId) takeFilesByTakeId.set(assignedId, localFile);
+        if (localFile && assignedId) {
+          takeFilesByTakeId.set(assignedId, localFile);
+          void saveClipBlobToCache(cacheKey, localFile);
+        }
         appState.revision += 1;
         render();
+        apiSync.syncAppendTake({state: appState, sceneId, localTakeId: assignedId, takeData: serializableTake}).then(res => {
+          if (res.ok) render();
+        });
       },
       onSelectStar: (sceneId, takeId) => {
         appState.scenes = appState.scenes.map(s => s.id === sceneId ? {...s, activeTakeId: takeId} : s);
         appState.revision += 1;
         render();
+        apiSync.syncSelectStarTake({state: appState, sceneId, takeId});
       },
       onRegenerateFrame: triggerFrameRegeneration
     }));
@@ -260,6 +362,7 @@ function render() {
     root.appendChild(renderDubbingBooth({
       scene: selectedScene,
       mode: appState.mode,
+      sessionController: dubbingController,
       onSfxEvent: ev => {
         appState.audio = {
           ...(appState.audio || {musicTracks: [], dubbingTracks: [], sfxEvents: []}),
@@ -268,56 +371,41 @@ function render() {
         saveEstudioStateSnapshot(appState);
         appState.notice = `🔊 Sonido ${ev.label} agregado.`;
       },
-      onDubbingSaved: async (sceneId, dubbingData) => {
-        const expectedServerRev = appState.revision;
-        const attached = attachDubbingTrackToState(appState, sceneId, dubbingData);
-        if (!attached.ok) return;
-        appState.notice = '🎙️ ¡Voz familiar guardada!';
-        render();
-        const authToken = globalThis.YOD_ESTUDIO_SESSION_TOKEN || '';
-        if (API_BASE && PROJECT_ID && authToken && dubbingData?.audioDataUrl) {
-          const uploaded = await uploadDubbingAudio({
-            projectId: PROJECT_ID,
-            sceneId,
-            expectedRevision: expectedServerRev,
-            audioDataUrl: dubbingData.audioDataUrl,
-            mimeType: dubbingData.mimeType,
-            label: dubbingData.label,
-            apiBase: API_BASE,
-            authToken
-          });
-          if (uploaded.persisted && uploaded.track?.mediaUrl) {
-            appState.scenes = appState.scenes.map(s => s.id !== sceneId ? s : {
-              ...s,
-              dubbingTracks: (s.dubbingTracks || []).map(tr => tr.id === attached.track.id ? {...tr, mediaUrl: uploaded.track.mediaUrl, storedFileName: uploaded.track.storedFileName} : tr)
-            });
-            if (Number.isInteger(uploaded.revision)) appState.revision = uploaded.revision;
-            appState.notice = '🎙️ ¡Voz familiar guardada y respaldada!';
-            render();
-          }
-        }
-      }
+      onDubbingSaved: handleDubbingCaptured
     }));
 
     root.appendChild(renderTimecodePins({
       scene: selectedScene,
       mode: appState.mode,
-      getCurrentTimecodeMs: () => appState.currentTimecodeMs,
+      getPlaybackPosition: () => ({
+        sceneId: appState.playbackSceneId || selectedScene.id,
+        timecodeMs: appState.currentTimecodeMs
+      }),
       onAddPin: (sceneId, pin) => {
-        appState.scenes = appState.scenes.map(s => s.id === sceneId ? {...s, pins: [...(s.pins || []), pin]} : s);
-        appState.revision += 1;
-        render();
-      },
-      onTogglePinStatus: (sceneId, pinId) => {
-        appState.scenes = appState.scenes.map(s => s.id !== sceneId ? s : {
-          ...s,
-          pins: (s.pins || []).map(p => p.id === pinId ? {...p, status: p.status === 'resuelta' ? 'abierta' : 'resuelta'} : p)
+        let updatedPins = [];
+        appState.scenes = appState.scenes.map(s => {
+          if (s.id !== sceneId) return s;
+          updatedPins = [...(s.pins || []), pin];
+          return {...s, pins: updatedPins};
         });
         appState.revision += 1;
         render();
+        if (updatedPins.length) apiSync.syncPatchScene({state: appState, sceneId, patch: {pins: updatedPins}});
+      },
+      onTogglePinStatus: (sceneId, pinId) => {
+        let updatedPins = [];
+        appState.scenes = appState.scenes.map(s => {
+          if (s.id !== sceneId) return s;
+          updatedPins = (s.pins || []).map(p => p.id === pinId ? {...p, status: p.status === 'resuelta' ? 'abierta' : 'resuelta'} : p);
+          return {...s, pins: updatedPins};
+        });
+        appState.revision += 1;
+        render();
+        if (updatedPins.length) apiSync.syncPatchScene({state: appState, sceneId, patch: {pins: updatedPins}});
       }
     }));
   }
 }
 
 render();
+void rehydrateLocalMediaAndServer();
