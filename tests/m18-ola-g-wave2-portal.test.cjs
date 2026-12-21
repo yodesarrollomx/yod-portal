@@ -1300,8 +1300,8 @@ test('Menores M2, M3, M4: agent-menu consulta YodRoomWork, room-work-runtime aí
   assert.match(wsSrc, /if\(r\.status===403\)\{[\s\S]*?await r\.json\(\)[\s\S]*?if\(own!==generation\|\|disposed\)throw Error\('session_changed'\);/);
   const wsCss = fs.readFileSync(path.join(ROOT, 'despacho3d/agent-workspace.css'), 'utf8');
   const mobSection = wsCss.slice(wsCss.indexOf('@media(max-width:850px){'));
-  assert.match(mobSection, /\.voice-sidebar \.voice-state-card\{[^}]*max-height:\s*132px;[^}]*overflow-y:\s*auto/);
-  assert.match(mobSection, /\.voice-sidebar \.voice-options\[open\]\{[^}]*position:\s*fixed;[^}]*bottom:\s*136px/);
+  assert.match(mobSection, /\.voice-sidebar \.voice-state-card\{[^}]*max-height:\s*112px;[^}]*overflow-y:\s*auto/);
+  assert.match(mobSection, /\.voice-sidebar \.voice-options\[open\]\{[^}]*position:\s*fixed;[^}]*bottom:\s*114px/);
 
   // R1: reopening same case with open(selection, 'ppp') stays silent so Puesto 2 (Ruiseñor) lands in conversation instead of jumping to PPP
   {
