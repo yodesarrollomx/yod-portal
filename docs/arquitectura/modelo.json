@@ -17646,6 +17646,31 @@
         "Paridad SHA-256 idéntica en los 5 archivos .gs compartidos entre potenciales-yod y yod-agent-cloud.",
         "Privacidad fail-closed por proveedor, borradores de Dirección aislados, claims cercados y contract_version ppp-bridge-v1 en sobres postMessage PPP."
       ]
+    },
+    {
+      "id": "CHG-M6-YOD-CINE-20261221",
+      "components": [
+        "EXT-DRIVE",
+        "EXT-RENDER",
+        "GAS-PORTERO",
+        "STORE-AUTON-ESTADO",
+        "SVC-AUTON-CLOUD",
+        "SYS-YOD-OS"
+      ],
+      "proposal": "M6 YOD Cine (Olas 1-4 certificadas R-09 7/7 FAVORABLE por GPT-6.3 Astra Ultra): estudio colaborativo dual (Modo Nino 5+ con controles tactiles >=60px y cero jerga; Modo Director Pro tras candado parental scrypt+HMAC 15m), boveda privada Drive idempotente (6 carpetas, 0 links publicos), privacy_tier fail-closed para menores, biblia Cine 3D Aventura Vibrante (17/17 marcas filtradas), tablero magnetico paginado 50+ escenas, borrado en cascada de doblaje/SFX y reconciliacion 409, subida resumable con takeId estable y huella SHA-256 por bloques de 2 MiB ligada al idempotencyKey, reproductor double-buffer (<=2 <video> incluso en Estreno), doblaje 3-2-1 persistente, stickers en tiempo real sin reiniciar video, exportacion EDL CMX3600 y worker FFmpeg sin shell injection. Cero archivos PR #398 tocados y despacho3d/agents.js = 470 B.",
+      "approval": "Semaforo Amarillo autorizado por Direccion el 2026-12-21 tras dictamen definitivo R-09 7/7 FAVORABLE de GPT-6.3 Astra Ultra.",
+      "status": "verificado",
+      "tests": [
+        "yod-agent-cloud: 51/51 PASS (m6-*, m17-02, m18-01, m18-ola-ijk + multi-case /estudio/health y CORS GET/POST)",
+        "yod-portal: 84/84 PASS (m6-* incl. E2E real Chromium 50 escenas WebM vp8,opus, versiones, arquitectura, os-navigation, os-ui-consistency)",
+        "Dictamen independiente R-09 (GPT-6.3 Astra Ultra): 7/7 FAVORABLE (Cloud 16/16, Portal 12/12, 6/6 MP4 18 MiB, FFmpeg real 500 s PASS, Qt Chromium 50 escenas PASS)"
+      ],
+      "deployment": "Orden seguro: PR y merge en yod-agent-cloud + despliegue manual en Render yod-cloud-room -> verificacion /healthz, /readyz y /estudio/health -> PR y merge en yod-portal (Cloudflare Pages + GitHub Pages) -> smoke en vivo de /estudio/ y /os/. Portero sin cambios (v121).",
+      "invariants": [
+        "despacho3d/agents.js intacto en 470 bytes exactos y 0 archivos de Sala de Edicion (PR #398) modificados.",
+        "0 enlaces publicos en Drive, 0 proveedor IA por defecto, *_ZERO_RETENTION=true explicito y 0 innerHTML en estudio/.",
+        "0 dependencias nuevas de produccion en yod-agent-cloud y cloud/model-registry.mjs sin cambios en M6."
+      ]
     }
   ],
   "data_contracts": [
@@ -23473,6 +23498,206 @@
         "SYS-YOD-OS",
         "SYS-DESPACHO",
         "SYS-DESPACHO-3D"
+      ]
+    },
+    {
+      "repo": "yodesarrollomx/yod-portal",
+      "prefix": "estudio/",
+      "components": [
+        "SYS-YOD-OS",
+        "SVC-AUTON-CLOUD",
+        "GAS-PORTERO",
+        "EXT-DRIVE"
+      ]
+    },
+    {
+      "repo": "yodesarrollomx/yod-portal",
+      "prefix": "tests/m6-01-02-estudio-ui.test.mjs",
+      "components": [
+        "SYS-YOD-OS",
+        "SVC-AUTON-CLOUD",
+        "GAS-PORTERO",
+        "EXT-DRIVE"
+      ]
+    },
+    {
+      "repo": "yodesarrollomx/yod-portal",
+      "prefix": "tests/m6-03-04-board-and-takes.test.mjs",
+      "components": [
+        "SYS-YOD-OS",
+        "SVC-AUTON-CLOUD",
+        "GAS-PORTERO",
+        "EXT-DRIVE"
+      ]
+    },
+    {
+      "repo": "yodesarrollomx/yod-portal",
+      "prefix": "tests/m6-05-06-cinema-dubbing-pins.test.mjs",
+      "components": [
+        "SYS-YOD-OS",
+        "SVC-AUTON-CLOUD",
+        "GAS-PORTERO",
+        "EXT-DRIVE"
+      ]
+    },
+    {
+      "repo": "yodesarrollomx/yod-portal",
+      "prefix": "tests/m6-07-r4-audiovisual-stress.test.mjs",
+      "components": [
+        "SYS-YOD-OS",
+        "SVC-AUTON-CLOUD",
+        "GAS-PORTERO",
+        "EXT-DRIVE"
+      ]
+    },
+    {
+      "repo": "yodesarrollomx/yod-portal",
+      "prefix": "tests/m6-07-r5-browser-e2e.test.mjs",
+      "components": [
+        "SYS-YOD-OS",
+        "SVC-AUTON-CLOUD",
+        "GAS-PORTERO",
+        "EXT-DRIVE"
+      ]
+    },
+    {
+      "repo": "alexpueblag/yod-agent-cloud",
+      "prefix": "cloud/estudio-bible.mjs",
+      "components": [
+        "SVC-AUTON-CLOUD",
+        "GAS-PORTERO",
+        "EXT-DRIVE",
+        "STORE-AUTON-ESTADO"
+      ]
+    },
+    {
+      "repo": "alexpueblag/yod-agent-cloud",
+      "prefix": "cloud/estudio-drive-vault.mjs",
+      "components": [
+        "SVC-AUTON-CLOUD",
+        "GAS-PORTERO",
+        "EXT-DRIVE",
+        "STORE-AUTON-ESTADO"
+      ]
+    },
+    {
+      "repo": "alexpueblag/yod-agent-cloud",
+      "prefix": "cloud/estudio-export-edl.mjs",
+      "components": [
+        "SVC-AUTON-CLOUD",
+        "GAS-PORTERO",
+        "EXT-DRIVE",
+        "STORE-AUTON-ESTADO"
+      ]
+    },
+    {
+      "repo": "alexpueblag/yod-agent-cloud",
+      "prefix": "cloud/estudio-ffmpeg-worker.mjs",
+      "components": [
+        "SVC-AUTON-CLOUD",
+        "GAS-PORTERO",
+        "EXT-DRIVE",
+        "STORE-AUTON-ESTADO"
+      ]
+    },
+    {
+      "repo": "alexpueblag/yod-agent-cloud",
+      "prefix": "cloud/estudio-media.mjs",
+      "components": [
+        "SVC-AUTON-CLOUD",
+        "GAS-PORTERO",
+        "EXT-DRIVE",
+        "STORE-AUTON-ESTADO"
+      ]
+    },
+    {
+      "repo": "alexpueblag/yod-agent-cloud",
+      "prefix": "cloud/estudio-privacy.mjs",
+      "components": [
+        "SVC-AUTON-CLOUD",
+        "GAS-PORTERO",
+        "EXT-DRIVE",
+        "STORE-AUTON-ESTADO"
+      ]
+    },
+    {
+      "repo": "alexpueblag/yod-agent-cloud",
+      "prefix": "cloud/estudio-routes.mjs",
+      "components": [
+        "SVC-AUTON-CLOUD",
+        "GAS-PORTERO",
+        "EXT-DRIVE",
+        "STORE-AUTON-ESTADO"
+      ]
+    },
+    {
+      "repo": "alexpueblag/yod-agent-cloud",
+      "prefix": "cloud/estudio-schema.mjs",
+      "components": [
+        "SVC-AUTON-CLOUD",
+        "GAS-PORTERO",
+        "EXT-DRIVE",
+        "STORE-AUTON-ESTADO"
+      ]
+    },
+    {
+      "repo": "alexpueblag/yod-agent-cloud",
+      "prefix": "cloud/estudio-script-assistant.mjs",
+      "components": [
+        "SVC-AUTON-CLOUD",
+        "GAS-PORTERO",
+        "EXT-DRIVE",
+        "STORE-AUTON-ESTADO"
+      ]
+    },
+    {
+      "repo": "alexpueblag/yod-agent-cloud",
+      "prefix": "tests/m6-01-estudio-foundation.test.mjs",
+      "components": [
+        "SVC-AUTON-CLOUD",
+        "GAS-PORTERO",
+        "EXT-DRIVE",
+        "STORE-AUTON-ESTADO"
+      ]
+    },
+    {
+      "repo": "alexpueblag/yod-agent-cloud",
+      "prefix": "tests/m6-02-bible-and-story.test.mjs",
+      "components": [
+        "SVC-AUTON-CLOUD",
+        "GAS-PORTERO",
+        "EXT-DRIVE",
+        "STORE-AUTON-ESTADO"
+      ]
+    },
+    {
+      "repo": "alexpueblag/yod-agent-cloud",
+      "prefix": "tests/m6-04-takes-and-continuity.test.mjs",
+      "components": [
+        "SVC-AUTON-CLOUD",
+        "GAS-PORTERO",
+        "EXT-DRIVE",
+        "STORE-AUTON-ESTADO"
+      ]
+    },
+    {
+      "repo": "alexpueblag/yod-agent-cloud",
+      "prefix": "tests/m6-06-pins-and-export.test.mjs",
+      "components": [
+        "SVC-AUTON-CLOUD",
+        "GAS-PORTERO",
+        "EXT-DRIVE",
+        "STORE-AUTON-ESTADO"
+      ]
+    },
+    {
+      "repo": "alexpueblag/yod-agent-cloud",
+      "prefix": "tests/m6-07-r4-integration-and-stress.test.mjs",
+      "components": [
+        "SVC-AUTON-CLOUD",
+        "GAS-PORTERO",
+        "EXT-DRIVE",
+        "STORE-AUTON-ESTADO"
       ]
     }
   ],
