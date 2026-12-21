@@ -393,6 +393,7 @@ function buildParentHostHtml() {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
+  <link rel="icon" href="data:,">
   <title>YOD OS · Host sintético H1</title>
 </head>
 <body style="margin:0;overflow:hidden">
@@ -436,6 +437,10 @@ function startStaticServer() {
   const hostHtml = Buffer.from(buildParentHostHtml(), 'utf8');
   const server = http.createServer((req, res) => {
     const u = new URL(req.url, 'http://127.0.0.1');
+    if (u.pathname === '/favicon.ico') {
+      res.writeHead(204, { 'Cache-Control': 'no-store' }).end();
+      return;
+    }
     if (u.pathname === '/__real-entrypoint-host.html') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
       res.end(hostHtml);
@@ -530,10 +535,12 @@ async function runViewportCheck(browser, base, servedPaths, outDir, cfg) {
 
   try {
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    await page.goto(`${base}/__real-entrypoint-host.html`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${base}/__real-entrypoint-host.html`, { waitUntil: 'load' });
 
-    const frame = page.frames().find(f => f.url().endsWith('/despacho3d/index.html'));
+    const frameHandle = await page.locator('#despachoFrame').elementHandle({ timeout: 30000 });
+    const frame = (await frameHandle?.contentFrame()) || page.frames().find(f => f.url().endsWith('/despacho3d/index.html'));
     assert.ok(frame, `[${label}] debe abrir el iframe real /despacho3d/index.html`);
+    await frame.waitForFunction(() => location.pathname.endsWith('/despacho3d/index.html'), {}, { timeout: 20000 });
 
     // 1. Assert real entrypoint boot: office-shell.mjs -> panel-loader.mjs -> panels/room-work-runtime.mjs -> window.YodRoomWork
     await frame.waitForFunction(() => Boolean(window.officeReady && window.YodOfficeShell && window.YodResidentAgents), {}, { timeout: 60000 });
@@ -542,14 +549,26 @@ async function runViewportCheck(browser, base, servedPaths, outDir, cfg) {
     const entryScripts = await frame.locator('script[type="module"][src]').evaluateAll(nodes => nodes.map(n => n.getAttribute('src')));
     assert.deepEqual(entryScripts, ['office-shell.mjs?v=m1705'], `[${label}] despacho3d/index.html debe arrancar su script real sin stripping`);
 
+    // Wait for BOTH initial resolveCurrent (selection === 'gaston') AND the first full live room-work round
+    // (not just synchronous catalogStatus seeding) so no mid-boot render races with G1 DOM identity checks.
     await frame.waitForFunction(() => {
       const rw = window.YodRoomWork;
       if (!rw || typeof rw.snapshot !== 'function') return false;
       const snap = rw.snapshot();
+      const gaston = snap.find(item => item?.case_id === 'gaston');
+      const ruisenor = snap.find(item => item?.case_id === 'torre-ruisenor');
+      const gastonBtn = document.querySelector('#resident-dock button[data-dock-case="gaston"]');
+      const gastonCard = gastonBtn?.closest('.resident-dock-card');
+      const gastonStatus = gastonCard?.querySelector('small')?.textContent || '';
       return window.YodOfficeShell?.panelLoader?.isLoaded('room-work') === true
+        && window.YodResidentAgents?.getSelection?.()?.case_id === 'gaston'
         && snap.length === 7
-        && snap.every(item => item?.auton_status && item.auton_status.admission !== 'unconfirmed' && item.auton_status.activity !== 'unconfirmed');
-    }, {}, { timeout: 30000 });
+        && snap.every(item => item?.auton_status && item.auton_status.admission !== 'unconfirmed' && item.auton_status.activity !== 'unconfirmed')
+        && gaston?.auton_status?.reason === 'live_execution'
+        && ruisenor?.auton_status?.reason === 'observed_wait'
+        && gastonBtn?.getAttribute('aria-pressed') === 'true'
+        && /Alta\s*·\s*trabajando/i.test(gastonStatus);
+    }, {}, { timeout: 45000 });
 
     assert.equal(servedPaths.has('/despacho3d/office-shell.mjs'), true, `[${label}] debe servirse office-shell.mjs real`);
     assert.equal(servedPaths.has('/despacho3d/panels/room-work-runtime.mjs'), true, `[${label}] debe servirse panels/room-work-runtime.mjs real`);
@@ -595,8 +614,14 @@ async function runViewportCheck(browser, base, servedPaths, outDir, cfg) {
       window.__olaHDockBtnRef = btn;
       return window.YodRoomWork.snapshot().find(s => s.case_id === 'gaston')?.checked_at || 0;
     });
-    await page.waitForTimeout(30);
-    await frame.evaluate(() => window.YodRoomWork.refresh());
+    await page.waitForTimeout(40);
+    // If an in-flight background round was still finishing its finally(), retry refresh() until checked_at genuinely advances.
+    await frame.waitForFunction(prev => {
+      const cur = window.YodRoomWork?.snapshot?.().find(s => s.case_id === 'gaston')?.checked_at || 0;
+      if (cur > prev) return true;
+      void window.YodRoomWork?.refresh?.();
+      return false;
+    }, beforeCheckedAt, { timeout: 20000, polling: 120 });
     const afterRefresh = await frame.evaluate(() => {
       const nowBtn = document.querySelector('#resident-dock button[data-dock-case="la-cercada"]');
       const checkedAt = window.YodRoomWork.snapshot().find(s => s.case_id === 'gaston')?.checked_at || 0;
@@ -644,6 +669,15 @@ async function runViewportCheck(browser, base, servedPaths, outDir, cfg) {
     await tpDrawer.waitFor({ state: 'visible', timeout: 15000 });
     assert.equal(await tpFab.getAttribute('aria-expanded'), 'true', `[${label}] .tp-fab debe marcar aria-expanded=true`);
 
+    // Wait for the fresh /tu-palabra roundtrip triggered by opening .tp-fab (not just cached cards from initial boot).
+    await frame.waitForFunction(() => {
+      const drawer = document.querySelector('.tp-drawer');
+      if (!drawer || drawer.hidden) return false;
+      const refreshBtn = drawer.querySelector('[data-tp-refresh]');
+      const status = drawer.querySelector('.tp-status')?.textContent?.trim() || '';
+      const cards = drawer.querySelectorAll('.tp-card').length;
+      return cards >= 2 && refreshBtn && refreshBtn.disabled === false && status === '';
+    }, {}, { timeout: 15000 });
     await tpDrawer.locator('.tp-card').first().waitFor({ state: 'visible', timeout: 15000 });
     const tpSummary = await frame.evaluate(() => {
       const drawer = document.querySelector('.tp-drawer');

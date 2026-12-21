@@ -284,6 +284,7 @@ function auditarDespachoUnicidad(raiz) {
       const existe = fs.existsSync(absDestino) && fs.statSync(absDestino).isFile();
       if (!existe && !/^\.\.?\//.test(rawPath)) continue;
       const tag = extraerEtiquetaV(query);
+      if (tag && tag.includes('${')) continue;
       const claveDestino = 'despacho3d/' + resuelto;
       if (!destinos.has(claveDestino)) destinos.set(claveDestino, new Map());
       const porTag = destinos.get(claveDestino);

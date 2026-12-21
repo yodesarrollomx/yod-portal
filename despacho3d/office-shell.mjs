@@ -61,7 +61,7 @@ export function mountOfficeShell({
     const rawMsg = String(err?.message || err || 'boot_failed');
     const message = rawMsg.replace(/Bearer\s+\S+/gi, 'Bearer [redacted]').slice(0, 240);
     const entry = { subsystem: String(subsystem || 'unknown'), message, at: Date.now() };
-    try { console.error('[despacho] boot failed (' + entry.subsystem + '):', err); } catch {}
+    try { console.error('[despacho] boot failed (' + entry.subsystem + '):', entry.message); } catch {}
     if (!Array.isArray(win.__yodDespachoBootErrors)) win.__yodDespachoBootErrors = [];
     win.__yodDespachoBootErrors.push(entry);
     if (win.__yodDespachoBootErrors.length > 20) {
