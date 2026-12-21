@@ -1,7 +1,7 @@
 (function(root){
   'use strict';
   // Escena estática del mismo portal: no recibe sesión, rutas ni datos del OS.
-  var FRAME_PATH='../despacho3d/index.html?v=20261218-sala-acuse2';
+  var FRAME_PATH='../despacho3d/index.html?v=20261221-sala-tomas';
 
   function stripOfficeParam(query){
     if(!query)return '';

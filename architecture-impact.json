@@ -1,32 +1,32 @@
 {
-  "model_revision": "2026-12-19.m18-v2.1",
-  "proposal_id": "CHG-M18-V2-PORTAL-20261219",
-  "summary": "Olas I, J y K (remediación adversarial M18 · Portal): reintento seguro en data-continuity sin attempt_id mutable, cableado cancelTurn, limpieza de lanes al cambiar preset, reserva $0 USD, singleflight de pantalla compartida, reconciliación de claims, separación loading/mutating en Tu Palabra, recuperación en computer-use-panel sin perder investigación pagada al reabrir el mismo caso, copy reconnecting en voz, poll/wake de metas y borradores por caso, y suite de regresión Ola I-J-K. 0 archivos PR #398 tocados y despacho3d/agents.js = 470 B.",
+  "model_revision": "2026-12-21.sala-tomas.1",
+  "proposal_id": "CHG-SALA-TOMAS-20261221",
+  "summary": "Dirigir la aprobación de láminas del Embudo a la Sala completa para elegir una toma por lámina. El Embudo no envía marcas afirmativas sin selección.",
   "components": [
-    "EXT-DRIVE",
-    "GAS-PORTERO",
-    "SVC-AUTON-CLOUD",
-    "SYS-AMALAYA",
-    "SYS-CONTROL",
-    "SYS-DESPACHO",
-    "SYS-DESPACHO-3D",
-    "SYS-EMD",
-    "SYS-INVERSION",
+    "SYS-YOD-OS",
+    "SYS-SALA",
+    "SYS-MARKETING",
+    "GAS-SALA",
+    "SYS-MERCADO",
     "SYS-OBRA",
     "SYS-OBRA-CLIENTE",
-    "SYS-POTENCIALES",
-    "SYS-SALA",
     "SYS-TRACK",
-    "SYS-YOD-OS"
+    "SYS-CONTROL",
+    "GAS-PORTERO",
+    "SYS-DESPACHO",
+    "GAS-CATALOGO",
+    "SYS-POTENCIALES"
   ],
   "tests": [
-    "nice -n 19 ionice -c3 node --test --test-concurrency=1 tests/m18-ola-h-guardrails-portal.test.cjs",
-    "nice -n 19 ionice -c3 node --test --test-concurrency=1 tests/m18-ola-ijk-adversarial-remediation.test.mjs",
-    "nice -n 19 ionice -c3 node --test --test-concurrency=1 tests/*.mjs tests/m18-*.cjs tests/versiones.test.cjs tests/m17-05-modular-office.test.cjs tests/m17-06-channel-separation.test.cjs tests/despacho-puesto2.test.cjs",
-    "node scripts/versiones.cjs --check",
     "node scripts/arquitectura.cjs --check",
-    "node verify-os.cjs && node verify-portal.cjs && node verify-accesos.cjs && node verify-obra-app.cjs",
-    "node scripts/verificar-impacto.cjs --model docs/arquitectura/modelo.json --base origin/main --head HEAD --repo yodesarrollomx/yod-portal"
+    "node scripts/verificar-impacto.cjs --repo yodesarrollomx/yod-portal",
+    "node scripts/versiones.cjs --check",
+    "node --test tests/*.cjs",
+    "node verify-os.cjs",
+    "node verify-portal.cjs",
+    "node verify-accesos.cjs",
+    "node verify-obra-app.cjs",
+    "Prueba aislada de derivación a Sala sin POST ni confirmación local. Conservar recuperación de acuses de otros formatos."
   ],
-  "rollback": "Revertir el PR ci/m18-ola-h-guardrails-portal en yodesarrollomx/yod-portal (git revert); se conservan intactos Sala/Embudo (PR #398), despacho3d/agents.js (470 B), Drive, Sheets, Metas y el historial previo en origin/main."
+  "rollback": "Revertir el PR del portal y su versión. Los datos de Sala se conservan."
 }
