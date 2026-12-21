@@ -9,7 +9,7 @@ export function resolveSceneDubbingSrc(scene) {
   return latest?.audioUrl || latest?.audioDataUrl || latest?.mediaUrl || '';
 }
 
-export function createPremiereTheaterModal() {
+export function createPremiereTheaterModal({onClose = null} = {}) {
   const stage = el('div', {class: 'cine-premiere-stage'});
   const videoEl = el('video', {
     'data-slot': 'premiere',
@@ -159,6 +159,7 @@ export function createPremiereTheaterModal() {
     releaseMedia();
     backdrop.hidden = true;
     stage.replaceChildren();
+    onClose?.();
   }
 
   const backdrop = el('div', {

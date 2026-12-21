@@ -123,6 +123,7 @@ export async function uploadClipResumable({
   sceneId,
   apiBase = '',
   authToken = '',
+  uploadAttemptId = '',
   fetchImpl = globalThis.fetch,
   storage = globalThis.sessionStorage,
   onProgress = null
@@ -130,7 +131,11 @@ export async function uploadClipResumable({
   const fileSize = Number(file?.size) || 0;
   const fileName = String(file?.name || 'clip.mp4');
   const mimeType = String(file?.type || 'video/mp4');
-  const uploadKey = `${projectId || 'local'}:${sceneId}:${fileName}:${fileSize}`;
+  const baseKey = `${projectId || 'local'}:${sceneId}:${fileName}:${fileSize}`;
+  const prevProgress = readChunkProgress(baseKey, storage);
+  const uploadKey = uploadAttemptId
+    ? `${baseKey}:${uploadAttemptId}`
+    : (prevProgress?.complete ? `${baseKey}:${Date.now()}-${Math.random().toString(36).slice(2, 8)}` : baseKey);
   const defaultChunkSize = 8 * 1024 * 1024;
   const estTotalChunks = Math.max(1, Math.ceil(fileSize / defaultChunkSize));
 
@@ -382,6 +387,7 @@ export function renderTakeStudio({
   apiBase = '',
   projectId = '',
   authToken = '',
+  beforeUpload = null,
   onAppendTake,
   onSelectStar,
   onRegenerateFrame,
@@ -406,12 +412,16 @@ export function renderTakeStudio({
     onChange: async e => {
       const file = e.target.files?.[0];
       if (!file) return;
-      const uploadKey = `${projectId || 'local'}:${scene.id}:${file.name}:${file.size}`;
-      const resumeFrom = readChunkProgress(uploadKey);
+      const baseUploadKey = `${projectId || 'local'}:${scene.id}:${file.name}:${file.size}`;
+      const resumeFrom = readChunkProgress(baseUploadKey);
+      const isNewTakeAttempt = !resumeFrom || resumeFrom.complete;
+      const uploadAttemptId = isNewTakeAttempt ? `t${takes.length + 1}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}` : '';
       statusEl.textContent = formatTakeSyncStatus({
         mode,
-        status: resumeFrom && !resumeFrom.complete ? 'resuming' : 'starting'
+        status: !isNewTakeAttempt ? 'resuming' : 'starting'
       });
+
+      if (typeof beforeUpload === 'function') await beforeUpload();
 
       const uploadRes = await uploadClipResumable({
         file,
@@ -419,6 +429,7 @@ export function renderTakeStudio({
         sceneId: scene.id,
         apiBase,
         authToken,
+        uploadAttemptId,
         onProgress: p => {
           statusEl.textContent = formatTakeSyncStatus({
             mode,

@@ -114,9 +114,17 @@ async function verifyParentalPinOnServer(pin) {
 
 const root = document.getElementById('app');
 const gateModal = createParentalGateModal({onVerifyAsync: verifyParentalPinOnServer});
-const premiereModal = createPremiereTheaterModal();
+const premiereModal = createPremiereTheaterModal({
+  onClose: () => {
+    if (appState.premiereOpen) {
+      appState.premiereOpen = false;
+      render();
+    }
+  }
+});
 document.body.appendChild(gateModal.element);
 document.body.appendChild(premiereModal.element);
+let activePinsMount = null;
 
 function switchMode(targetMode) {
   if (targetMode === 'director' && appState.mode === 'kid') {
@@ -138,6 +146,55 @@ function tryDeleteScene(sceneId) {
   if (dubbingController.getSnapshot().sceneId === sceneId) dubbingController.cancelAndRelease();
   deleteSceneFromState(appState, sceneId);
   render();
+  apiSync.syncDeleteScene({state: appState, sceneId, parentalToken: appState.parentalToken || ''});
+}
+
+function buildPinsPanel(scene) {
+  return renderTimecodePins({
+    scene,
+    mode: appState.mode,
+    getPlaybackPosition: () => ({
+      sceneId: appState.playbackSceneId || scene.id,
+      timecodeMs: appState.currentTimecodeMs
+    }),
+    onAddPin: (sceneId, pin) => {
+      let updatedPins = [];
+      appState.scenes = appState.scenes.map(s => {
+        if (s.id !== sceneId) return s;
+        updatedPins = [...(s.pins || []), pin];
+        return {...s, pins: updatedPins};
+      });
+      appState.revision += 1;
+      saveEstudioStateSnapshot(appState);
+      refreshPinsPanel(appState.selectedSceneId);
+      if (updatedPins.length) apiSync.syncPatchScene({state: appState, sceneId, patch: {pins: updatedPins}});
+    },
+    onTogglePinStatus: (sceneId, pinId) => {
+      let updatedPins = [];
+      appState.scenes = appState.scenes.map(s => {
+        if (s.id !== sceneId) return s;
+        updatedPins = (s.pins || []).map(p => p.id === pinId ? {...p, status: p.status === 'resuelta' ? 'abierta' : 'resuelta'} : p);
+        return {...s, pins: updatedPins};
+      });
+      appState.revision += 1;
+      saveEstudioStateSnapshot(appState);
+      refreshPinsPanel(appState.selectedSceneId);
+      if (updatedPins.length) apiSync.syncPatchScene({state: appState, sceneId, patch: {pins: updatedPins}});
+    }
+  });
+}
+
+/**
+ * R6 (M6-06): Actualiza únicamente el panel de reacciones/chinches sin reiniciar <video>.
+ */
+function refreshPinsPanel(selectedSceneId) {
+  if (!activePinsMount) return;
+  const sc = appState.scenes.find(s => s.id === selectedSceneId) || null;
+  if (!sc) {
+    activePinsMount.replaceChildren();
+    return;
+  }
+  activePinsMount.replaceChildren(buildPinsPanel(sc));
 }
 
 async function triggerFrameRegeneration(sceneId, takeId) {
@@ -285,36 +342,42 @@ function render() {
     onDeleteScene: tryDeleteScene
   }));
 
-  root.appendChild(renderSequencePlayer({
-    scenes: appState.scenes,
-    mode: appState.mode,
-    selectedSceneId: appState.selectedSceneId,
-    onOpenPremiere: () => premiereModal.open({title: 'Nuestra Película Familiar', scenes: appState.scenes, characters: appState.characters}),
-    onPlaybackTimeChange: (sceneId, ms) => {
-      appState.playbackSceneId = sceneId;
-      appState.currentTimecodeMs = ms;
-    },
-    onUpdateSceneEdit: async (sceneId, patch) => {
-      if (patch?.trim) {
-        const trimmed = updateSceneTrimInState(appState, sceneId, patch.trim);
-        if (!trimmed.ok) {
-          appState.notice = '⚠️ Recorte inválido (verifica In < Out <= duración).';
-          render();
-          return;
+  if (!appState.premiereOpen) {
+    root.appendChild(renderSequencePlayer({
+      scenes: appState.scenes,
+      mode: appState.mode,
+      selectedSceneId: appState.selectedSceneId,
+      onOpenPremiere: () => {
+        appState.premiereOpen = true;
+        render();
+        premiereModal.open({title: 'Nuestra Película Familiar', scenes: appState.scenes, characters: appState.characters});
+      },
+      onPlaybackTimeChange: (sceneId, ms) => {
+        appState.playbackSceneId = sceneId;
+        appState.currentTimecodeMs = ms;
+      },
+      onUpdateSceneEdit: async (sceneId, patch) => {
+        if (patch?.trim) {
+          const trimmed = updateSceneTrimInState(appState, sceneId, patch.trim);
+          if (!trimmed.ok) {
+            appState.notice = '⚠️ Recorte inválido (verifica In < Out <= duración).';
+            render();
+            return;
+          }
+          await apiSync.syncPatchScene({state: appState, sceneId, patch: {trim: trimmed.scene.trim}});
+          if (trimmed.changed && trimmed.scene.activeTakeId) {
+            await triggerFrameRegeneration(sceneId, trimmed.scene.activeTakeId);
+            return;
+          }
+        } else {
+          appState.scenes = appState.scenes.map(s => s.id === sceneId ? {...s, ...patch} : s);
+          appState.revision += 1;
+          await apiSync.syncPatchScene({state: appState, sceneId, patch});
         }
-        await apiSync.syncPatchScene({state: appState, sceneId, patch: {trim: trimmed.scene.trim}});
-        if (trimmed.changed && trimmed.scene.activeTakeId) {
-          await triggerFrameRegeneration(sceneId, trimmed.scene.activeTakeId);
-          return;
-        }
-      } else {
-        appState.scenes = appState.scenes.map(s => s.id === sceneId ? {...s, ...patch} : s);
-        appState.revision += 1;
-        await apiSync.syncPatchScene({state: appState, sceneId, patch});
+        render();
       }
-      render();
-    }
-  }));
+    }));
+  }
 
   const selIdx = appState.scenes.findIndex(s => s.id === appState.selectedSceneId);
   const selectedScene = selIdx >= 0 ? appState.scenes[selIdx] : null;
@@ -328,6 +391,7 @@ function render() {
       apiBase: cfg.apiBase,
       projectId: cfg.projectId,
       authToken: cfg.authToken,
+      beforeUpload: () => apiSync.whenIdle(),
       onAppendTake: (sceneId, takeData) => {
         const {localFile, ...serializableTake} = takeData || {};
         let assignedId = null;
@@ -374,36 +438,10 @@ function render() {
       onDubbingSaved: handleDubbingCaptured
     }));
 
-    root.appendChild(renderTimecodePins({
-      scene: selectedScene,
-      mode: appState.mode,
-      getPlaybackPosition: () => ({
-        sceneId: appState.playbackSceneId || selectedScene.id,
-        timecodeMs: appState.currentTimecodeMs
-      }),
-      onAddPin: (sceneId, pin) => {
-        let updatedPins = [];
-        appState.scenes = appState.scenes.map(s => {
-          if (s.id !== sceneId) return s;
-          updatedPins = [...(s.pins || []), pin];
-          return {...s, pins: updatedPins};
-        });
-        appState.revision += 1;
-        render();
-        if (updatedPins.length) apiSync.syncPatchScene({state: appState, sceneId, patch: {pins: updatedPins}});
-      },
-      onTogglePinStatus: (sceneId, pinId) => {
-        let updatedPins = [];
-        appState.scenes = appState.scenes.map(s => {
-          if (s.id !== sceneId) return s;
-          updatedPins = (s.pins || []).map(p => p.id === pinId ? {...p, status: p.status === 'resuelta' ? 'abierta' : 'resuelta'} : p);
-          return {...s, pins: updatedPins};
-        });
-        appState.revision += 1;
-        render();
-        if (updatedPins.length) apiSync.syncPatchScene({state: appState, sceneId, patch: {pins: updatedPins}});
-      }
-    }));
+    activePinsMount = el('div', {'data-panel': 'timecode-pins'}, [buildPinsPanel(selectedScene)]);
+    root.appendChild(activePinsMount);
+  } else {
+    activePinsMount = null;
   }
 }
 

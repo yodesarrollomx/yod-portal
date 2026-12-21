@@ -201,6 +201,43 @@ test('M6-07 (R4+R5): cero jerga técnica en Modo Niño, sync FIFO sin 404/409, m
   ]);
   assert.deepEqual(seenStatuses, [201, 200, 200]);
 
+  // R6 (M6-03): syncDeleteScene envía POST /estudio/scene/delete con X-YOD-Parental-Token
+  let deletedHeaders = null;
+  let deletedBody = null;
+  const delSync = createEstudioApiSync({
+    getConfig: () => ({apiBase: 'https://api.example', projectId: 'p1', authToken: 'tok'}),
+    fetchImpl: async (url, init) => {
+      assert.match(url, /\/estudio\/scene\/delete$/);
+      deletedHeaders = init.headers;
+      deletedBody = JSON.parse(init.body);
+      return {ok: true, status: 200, json: async () => ({ok: true, revision: 5})};
+    }
+  });
+  delSync.setServerRevision(4);
+  const delRes = await delSync.syncDeleteScene({state: localState, sceneId: s1.id, parentalToken: 'parent-hmac'});
+  assert.equal(delRes.ok, true);
+  assert.equal(deletedHeaders['X-YOD-Parental-Token'], 'parent-hmac');
+  assert.equal(deletedBody.expectedRevision, 4);
+
+  // R6 (M6-05): cancelar mientras getUserMedia está pendiente detiene inmediatamente pistas tardías
+  let resolveLateStream;
+  let lateTracksStopped = 0;
+  const lateCtrl = createDubbingSessionController({
+    mediaDevices: {
+      getUserMedia: () => new Promise(resolve => { resolveLateStream = resolve; })
+    },
+    MediaRecorderImpl: FakeMR,
+    countdownStepMs: 0
+  });
+  const startPromise = lateCtrl.start('sc-001');
+  lateCtrl.cancelAndRelease();
+  resolveLateStream({getTracks: () => [{stop() { lateTracksStopped += 1; }}]});
+  const lateOutcome = await startPromise;
+  assert.equal(lateOutcome.ok, false);
+  assert.equal(lateOutcome.code, 'cancelled_before_start');
+  assert.equal(lateTracksStopped, 1);
+  assert.equal(lateCtrl.getSnapshot().phase, 'idle');
+
   const walk = dir => fs.readdirSync(dir, {withFileTypes: true}).flatMap(e => {
     const p = path.join(dir, e.name);
     return e.isDirectory() ? walk(p) : [p];

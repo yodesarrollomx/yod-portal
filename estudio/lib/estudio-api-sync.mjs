@@ -192,6 +192,33 @@ export function createEstudioApiSync({getConfig, fetchImpl = globalThis.fetch} =
         if (res.ok) recordServerRevision(state, res.data?.revision);
         return res;
       });
+    },
+
+    syncDeleteScene({state, sceneId, parentalToken = ''}) {
+      return runInQueue(async () => {
+        const c = cfg();
+        if (!isConfigured()) return {ok: false, skipped: true};
+        const headers = {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${c.authToken}`
+        };
+        if (parentalToken) headers['X-YOD-Parental-Token'] = parentalToken;
+        const resp = await fetchImpl(`${c.apiBase}/estudio/scene/delete`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            projectId: c.projectId,
+            sceneId,
+            expectedRevision: resolveExpectedRevision(state),
+            uiMode: state.mode === 'director' ? 'director' : 'kid'
+          })
+        });
+        let data = {};
+        try { data = await resp.json(); } catch {}
+        const ok = Boolean(resp?.ok && data?.ok !== false);
+        if (ok) recordServerRevision(state, data?.revision);
+        return {ok, status: resp?.status || 0, data};
+      });
     }
   };
 }

@@ -89,6 +89,7 @@ export async function uploadDubbingAudio({
 export async function startRealDubbingCapture({
   mediaDevices = globalThis.navigator?.mediaDevices,
   MediaRecorderImpl = globalThis.MediaRecorder,
+  isCancelled = null,
   onStopped = null
 } = {}) {
   if (!mediaDevices?.getUserMedia || typeof MediaRecorderImpl !== 'function') {
@@ -105,6 +106,11 @@ export async function startRealDubbingCapture({
       for (const track of (stream?.getTracks?.() || [])) track.stop?.();
     } catch {}
   };
+  // R6 (M6-05): si se canceló o cambió de escena mientras se resolvía el permiso, apagar mic al instante.
+  if (typeof isCancelled === 'function' && isCancelled()) {
+    stopTracks();
+    return {ok: false, code: 'cancelled_before_start'};
+  }
   try {
     const chunks = [];
     const recorder = new MediaRecorderImpl(stream);
@@ -151,6 +157,7 @@ export function createDubbingSessionController({
   let statusText = '';
   let countdownTimer = null;
   let activeCapture = null;
+  let sessionToken = 0;
 
   function notify() {
     onStateChange?.({phase, sceneId, statusText});
@@ -172,12 +179,13 @@ export function createDubbingSessionController({
     notify();
   }
 
-  async function beginRecording(targetSceneId) {
+  async function beginRecording(targetSceneId, myToken) {
     const md = mediaDevices || globalThis.navigator?.mediaDevices;
     const MR = MediaRecorderImpl || globalThis.MediaRecorder;
     const started = await startRealDubbingCapture({
       mediaDevices: md,
       MediaRecorderImpl: MR,
+      isCancelled: () => myToken !== sessionToken,
       onStopped: async ({blob, mimeType, chunkCount}) => {
         activeCapture = null;
         if (chunkCount <= 0) {
@@ -198,6 +206,10 @@ export function createDubbingSessionController({
         onCaptured?.(targetSceneId, payload);
       }
     });
+    if (myToken !== sessionToken) {
+      if (started.ok) started.stop?.();
+      return {ok: false, code: 'cancelled_before_start'};
+    }
     if (!started.ok) {
       resetIdle('No pudimos abrir el micrófono. Revisa el permiso o usa los botones de sonidos.');
       return {ok: false, code: started.code};
@@ -220,18 +232,23 @@ export function createDubbingSessionController({
         notify();
         return {ok: false, code: 'microphone_unavailable'};
       }
+      const myToken = ++sessionToken;
       sceneId = targetSceneId;
       if (countdownStepMs <= 0) {
         phase = 'counting';
         statusText = 'Preparando micrófono…';
         notify();
-        return beginRecording(targetSceneId);
+        return beginRecording(targetSceneId, myToken);
       }
       phase = 'counting';
       let count = 3;
       statusText = `Cuenta regresiva: ${count}…`;
       notify();
       countdownTimer = setInterval(async () => {
+        if (myToken !== sessionToken) {
+          clearTimer();
+          return;
+        }
         count -= 1;
         if (count > 0) {
           statusText = `Cuenta regresiva: ${count}…`;
@@ -239,11 +256,12 @@ export function createDubbingSessionController({
           return;
         }
         clearTimer();
-        await beginRecording(targetSceneId);
+        await beginRecording(targetSceneId, myToken);
       }, countdownStepMs);
       return {ok: true, counting: true};
     },
     stop() {
+      sessionToken += 1;
       clearTimer();
       if (activeCapture) {
         const cap = activeCapture;
@@ -258,6 +276,7 @@ export function createDubbingSessionController({
       return false;
     },
     cancelAndRelease() {
+      sessionToken += 1;
       clearTimer();
       if (activeCapture) {
         const cap = activeCapture;
