@@ -59,7 +59,7 @@ const initialState=(v,id)=>v.state?.case_id===id&&v.state.revision===''&&v.state
 const active=new Set(['queued','running','claimed']);
 const FAST_FALLBACK=new Set(['unavailable','unauthorized','fast_lane_unavailable','model_unavailable','context_unavailable']);
 const FAST_NOTICES={busy:'El autón sigue respondiendo el mensaje anterior. Espera un momento y vuelve a enviar.',rate_limited:'Demasiados mensajes seguidos. Espera unos minutos.',model_failed:'La respuesta no se completó. Tu mensaje no se guardó; puedes volver a enviarlo.',storage_unavailable:'No se pudo guardar temporalmente la respuesta. Puedes reintentar con la misma solicitud sin repetirla.',auth_unavailable:'El servicio del modelo rechazó la conexión. Tu mensaje no se guardó.',provider_busy:'El modelo está saturado. Tu mensaje no se guardó; vuelve a intentarlo.',cancelled:'',request_cancelled:'La acción fue cancelada y no se aplicó.',cancel_uncertain:'No se pudo confirmar la cancelación. Actualiza el expediente para verificar el estado real de tu solicitud.',request_id_payload_mismatch:'El identificador de solicitud ya corresponde a otro mensaje distinto.',request_id_reused:'Ese identificador de solicitud ya fue utilizado.',invalid_request:'No se pudo enviar ese mensaje.',quota_exceeded:'Se alcanzó el tope mensual ordinario. Dirección puede activar la Reserva de Dirección para continuar.',director_reserve_exhausted:'La Reserva de Dirección del mes se agotó.',director_reserve_forbidden:'Solo Dirección puede usar la Reserva de Dirección.',privacy_tier_blocked:'Ese motor no cumple privacidad cero-retención para expedientes privados.'};
-const diagnosticCodes=new Set(['unauthorized','session_changed','timeout','unavailable','despacho_not_ready','invalid_selection','invalid_snapshot','invalid_message','invalid_job','invalid_event','seleccion_invalida','enlace_invalido','outside_os','case_changed','session_pending','transport_busy','lock_busy','response_limit','invalid_response','request_id_payload_mismatch','request_id_reused','request_cancelled','invalid_cursor','incomplete_history']);
+const diagnosticCodes=new Set(['unauthorized','session_changed','timeout','unavailable','despacho_not_ready','invalid_selection','invalid_snapshot','invalid_message','invalid_job','invalid_event','seleccion_invalida','enlace_invalido','outside_os','case_changed','stale_revision','session_pending','transport_busy','lock_busy','response_limit','invalid_response','request_id_payload_mismatch','request_id_reused','request_cancelled','invalid_cursor','incomplete_history']);
 const transientCodes=new Set(['timeout','unavailable','transport_busy','lock_busy','session_pending']);
 const diagnosticCode=e=>diagnosticCodes.has(e?.message)?e.message:'unavailable';
 function checked(v){if(v?.ok===false)throw Error(diagnosticCodes.has(v.error)?v.error:'unavailable');return v;}
@@ -198,7 +198,7 @@ export function validateConversation(v,id){
  return model;
 }
 export class Conversation {
- constructor({transport,notify=()=>{},uuid=()=>crypto.randomUUID(),timeout=55000,fast=null,sessions=null,now=()=>Date.now(),recoveryStore=undefined,actorId=null,getActor=null}){Object.assign(this,{transport,notify,uuid,timeout,now,fastOverride:fast,sessions,recoveryStoreOption:recoveryStore,actorIdOption:actorId,getActorOption:getActor,currentActor:null,lastSnapshotActor:null,sessionPinRelease:null,fastClientRef:null,fastTurns:[],fastNotice:'',fastNoticeRequestId:null,fastNoticesByRequest:new Map(),cancelStates:new Map(),cancelRequestsInFlight:new Map(),lastCancelOutcome:null,slowTouchedRequests:new Set(),diagnosticRequestId:null,fastDownUntil:0,fastAbort:null,selection:null,model:null,pending:null,pendingPayloadHash:null,accepted:null,status:'disconnected',busy:false,epoch:0,profile:null,stale:false,profileListeners:new Set(),attemptSeq:0,lastAttemptId:null,attemptHistory:new Map(),cancelledRequests:new Set(),activeRequestId:null,fallbackRequestId:null,recoverySnapshot:null,paginatedMode:false,pageLimit:null});}
+ constructor({transport,notify=()=>{},uuid=()=>crypto.randomUUID(),timeout=55000,fast=null,sessions=null,now=()=>Date.now(),recoveryStore=undefined,actorId=null,getActor=null}){Object.assign(this,{transport,notify,uuid,timeout,now,fastOverride:fast,sessions,recoveryStoreOption:recoveryStore,actorIdOption:actorId,getActorOption:getActor,currentActor:null,lastSnapshotActor:null,sessionPinRelease:null,fastClientRef:null,fastTurns:[],fastNotice:'',fastNoticeRequestId:null,fastNoticesByRequest:new Map(),cancelStates:new Map(),cancelRequestsInFlight:new Map(),lastCancelOutcome:null,slowTouchedRequests:new Set(),diagnosticRequestId:null,fastDownUntil:0,fastAbort:null,selection:null,model:null,pending:null,pendingFast:null,pendingPayloadHash:null,accepted:null,status:'disconnected',busy:false,epoch:0,profile:null,stale:false,profileListeners:new Set(),attemptSeq:0,lastAttemptId:null,attemptHistory:new Map(),cancelledRequests:new Set(),activeRequestId:null,fallbackRequestId:null,recoverySnapshot:null,paginatedMode:false,pageLimit:null});}
  isSlowTouched(reqId){
   return text(reqId)&&(this.slowTouchedRequests.has(reqId)
    ||this.pending?.request_id===reqId
@@ -333,6 +333,21 @@ export class Conversation {
  subscribeProfile(fn){if(typeof fn!=='function')throw TypeError('A listener is required');this.profileListeners.add(fn);fn(this.getProfile());return()=>this.profileListeners.delete(fn);}
  setProfile(profile){if(JSON.stringify(this.profile)===JSON.stringify(profile))return;this.profile=profile?structuredClone(profile):null;for(const fn of this.profileListeners){try{fn(this.getProfile());}catch{/* A renderer failure must not alter server authorization. */}}}
  forgetProfile(){this.setProfile(null);}
+ get pendingNeedsDraft(){return Boolean(this.pending&&!text(this.pending.message,8000));}
+ discardPendingAfterVerification(requestId=null){
+  if(!this.pending)return false;
+  if(requestId&&this.pending.request_id!==requestId)return false;
+  const reqId=this.pending.request_id,caseId=this.pending.case_id;
+  this.clearPendingReceipt(caseId,reqId);
+  this.clearNoticeForRequest(reqId);
+  this.pending=null;this.pendingPayloadHash=null;
+  this.status=this.selection?this.idleStatus:'disconnected';
+  this.emit();
+  return true;
+ }
+ get cancelableRequestId(){
+  return this.activeRequestId||this.pendingFast?.request_id||this.pending?.request_id||this.accepted?.request_id||this.fastTurns.find(t=>t.phase!=='done')?.request_id||null;
+ }
  fastClient(){
   if(this.fastOverride)return this.fastOverride;
   const transport=typeof this.transport==='function'?this.transport():this.transport;
@@ -341,11 +356,14 @@ export class Conversation {
    const mint=this.sessions?.ensure
     ? p=>this.sessions.ensure(p.case_id,q=>transport.mintFastSession(q),{priority:true,channel:'human_ui'})
     : p=>transport.mintFastSession({...p,channel:'human_ui'});
-   this.fastClientRef={transport,client:createFastLaneClient({mint,channel:'human_ui'})};
+   const forgetSession=this.sessions?.forget
+    ? id=>this.sessions.forget(id,'human_ui')
+    : undefined;
+   this.fastClientRef={transport,client:createFastLaneClient({mint,channel:'human_ui',...(forgetSession?{forgetSession}:{})})};
   }
   return this.fastClientRef.client;
  }
- get fastPending(){return this.fastTurns.some(t=>t.phase==='done');}
+ get fastPending(){return this.fastTurns.some(t=>t.phase==='done'||t.phase==='thinking'||t.phase==='streaming');}
  get hasMoreHistory(){return this.model?.pagination?.has_more===true&&text(this.model?.pagination?.next_cursor,256);}
  get canSend(){
   if(this.busy||this.stale||!this.selection?.can_enqueue||!this.selection?.agent_ready||!this.model)return false;
@@ -444,10 +462,13 @@ export class Conversation {
    ...(this.model?.messages||[]).filter(m=>m.request_id).map(m=>m.request_id)
   ]);
   const storedPendingReq=this.loadPendingReceipt(caseId)?.request_id||null;
+  const remoteIds=new Set();
   for(const op of res.operations){
    if(!op||!text(op.request_id))continue;
+   remoteIds.add(op.request_id);
    if(op.state==='cancelled'){
     this.fastTurns=this.fastTurns.filter(t=>t.request_id!==op.request_id);
+    if(this.pendingFast?.request_id===op.request_id)this.pendingFast=null;
     // R5-02: A Cloud fast-lane-only tombstone NEVER proves cancellation of a slow/fallback job in Portero.
     const touchesPortero=porteroLiveReqs.has(op.request_id)
      ||this.isSlowTouched(op.request_id)
@@ -474,6 +495,7 @@ export class Conversation {
    if(persistedAssistants.has(op.request_id)){
     this.clearNoticeForRequest(op.request_id);
     if(this.cancelStates.get(op.request_id)==='uncertain')this.cancelStates.set(op.request_id,'rejected');
+    if(this.pendingFast?.request_id===op.request_id)this.pendingFast=null;
     this.clearPendingReceipt(caseId,op.request_id);
     this.fastTurns=this.fastTurns.filter(t=>t.request_id!==op.request_id);
     continue;
@@ -483,6 +505,7 @@ export class Conversation {
     this.clearNoticeForRequest(op.request_id);
     if(this.cancelStates.get(op.request_id)==='uncertain')this.cancelStates.set(op.request_id,'rejected');
     if(this.pending?.request_id===op.request_id){this.pending=null;this.pendingPayloadHash=null;}
+    if(this.pendingFast?.request_id===op.request_id)this.pendingFast=null;
     this.clearPendingReceipt(caseId,op.request_id);
     if(existing){
      existing.reply=op.result.reply;existing.phase='done';existing.saved=op.state==='confirmed';existing.finished=this.now();
@@ -491,10 +514,14 @@ export class Conversation {
     }
    }else if(op.state==='in_progress'||op.state==='generated_pending_persist'||op.state==='committing'){
     if(!existing){
-     this.fastTurns.push({id:op.request_id,request_id:op.request_id,message:op.message||'',reply:op.result?.reply||'',phase:'thinking',saved:false,meta:op.result||null,created_at:op.created_at||new Date(this.now()).toISOString(),finished:0});
+     this.fastTurns.push({id:op.request_id,request_id:op.request_id,message:op.message||'',reply:op.result?.reply||'',phase:'thinking',saved:false,meta:op.result||null,created_at:op.created_at||new Date(this.now()).toISOString(),finished:0,from_server:true});
     }
    }
   }
+  this.fastTurns=this.fastTurns.filter(t=>{
+   if(t.from_server&&t.phase==='thinking'&&t.request_id!==this.activeRequestId&&!remoteIds.has(t.request_id))return false;
+   return true;
+  });
   this.reconcileFast();
  }
  // R4-02 + R5-02 + R6-01: Explicit 4-state cancel protocol (requested -> confirmed | rejected | uncertain).
@@ -503,7 +530,7 @@ export class Conversation {
  // - Re-checks isSlowTouched(target) AFTER await client.cancel() so a concurrent slow enqueue (confirmed or lost-ACK)
  //   NEVER gets confirmed by a Cloud fast_lane_only / portero_confirmed=false 200.
  async cancel(requestId=null){
-  const target=text(requestId)?requestId:(this.activeRequestId||this.pending?.request_id||this.accepted?.request_id||this.fastTurns.find(t=>t.phase!=='done')?.request_id||null);
+  const target=text(requestId)?requestId:this.cancelableRequestId;
   if(!text(target)||!this.selection?.case_id)return false;
   if(this.cancelRequestsInFlight.has(target))return this.cancelRequestsInFlight.get(target);
   const epoch=this.epoch,caseId=this.selection.case_id;
@@ -514,6 +541,7 @@ export class Conversation {
    if(this.activeRequestId===target){this.fastAbort?.abort();this.fastAbort=null;this.activeRequestId=null;}
    this.fastTurns=this.fastTurns.filter(t=>t.request_id!==target);
    if(this.pending?.request_id===target){this.pending=null;this.pendingPayloadHash=null;}
+   if(this.pendingFast?.request_id===target)this.pendingFast=null;
    this.clearPendingReceipt(caseId,target);
    if(this.accepted?.request_id===target)this.accepted=null;
    if(this.fallbackRequestId===target)this.fallbackRequestId=null;
@@ -546,7 +574,7 @@ export class Conversation {
   const client=this.fastClient();
   const hasFastCancel=!!(client&&typeof client.cancel==='function');
   const tr=typeof this.transport==='function'?this.transport():this.transport;
-  const porteroCancelMethod=typeof tr?.cancelTurn==='function'?'cancelTurn':(typeof tr?.cancel==='function'?'cancel':null);
+  const porteroCancelMethod=typeof tr?.cancelTurn==='function'?'cancelTurn':(typeof tr?.cancelRequest==='function'?'cancelRequest':(typeof tr?.cancel==='function'?'cancel':null));
 
   this.cancelStates.set(target,'requested');
   this.lastCancelOutcome={request_id:target,state:'requested'};
@@ -691,7 +719,7 @@ export class Conversation {
   if(!transport||typeof transport[method]!=='function')throw Error('unavailable');
   let timer;try{return await Promise.race([transport[method](structuredClone(payload)),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('timeout')),this.timeout);})]);}finally{clearTimeout(timer);}
  }
- close(){this.epoch++;this.releaseSessionPin();this.fastAbort?.abort();this.fastAbort=null;this.activeRequestId=null;this.fallbackRequestId=null;this.fastTurns=[];this.fastNotice='';this.fastNoticeRequestId=null;this.fastNoticesByRequest.clear();this.cancelStates.clear();this.cancelRequestsInFlight.clear();this.lastCancelOutcome=null;this.slowTouchedRequests.clear();this.diagnosticRequestId=null;this.fastClientRef=null;this.requestedCaseId=null;this.selection=null;this.currentActor=null;this.lastSnapshotActor=null;this.model=null;this.pending=null;this.pendingPayloadHash=null;this.accepted=null;this.diagnostic=null;this.stale=false;this.paginatedMode=false;this.pageLimit=null;this.status='disconnected';this.busy=false;this.emit();}
+ close(){this.epoch++;this.releaseSessionPin();this.fastAbort?.abort();this.fastAbort=null;this.activeRequestId=null;this.fallbackRequestId=null;this.fastTurns=[];this.fastNotice='';this.fastNoticeRequestId=null;this.fastNoticesByRequest.clear();this.cancelStates.clear();this.cancelRequestsInFlight.clear();this.lastCancelOutcome=null;this.slowTouchedRequests.clear();this.diagnosticRequestId=null;this.fastClientRef=null;this.requestedCaseId=null;this.selection=null;this.currentActor=null;this.lastSnapshotActor=null;this.model=null;this.pending=null;this.pendingFast=null;this.pendingPayloadHash=null;this.accepted=null;this.diagnostic=null;this.stale=false;this.paginatedMode=false;this.pageLimit=null;this.status='disconnected';this.busy=false;this.emit();}
  async readHistoryPage(caseId,{cursor=null,limit=null}={}){
   const payload={case_id:caseId,...(cursor!==null?{cursor}:{}),...(limit!==null?{limit}:{})};
   const raw=checked(await this.call('read',payload));
@@ -786,6 +814,7 @@ export class Conversation {
    assertCompleteTotals(assembled);
    this.model=assembled;
    if(this.pending&&(jobs.some(j=>j.request_id===this.pending.request_id)||messages.some(m=>m.request_id===this.pending.request_id))){this.clearPendingReceipt(this.selection.case_id,this.pending.request_id);this.clearNoticeForRequest(this.pending.request_id);this.pending=null;this.pendingPayloadHash=null;this.status=this.idleStatus;}
+   if(this.accepted&&(jobs.some(j=>j.request_id===this.accepted.request_id||j.id===this.accepted.job_id)||messages.some(m=>m.job_id===this.accepted.job_id||(this.accepted.request_id&&m.request_id===this.accepted.request_id&&m.role==='assistant')))){if(this.accepted.request_id)this.clearNoticeForRequest(this.accepted.request_id);this.accepted=null;if(!this.pending)this.status=this.idleStatus;}
    this.reconcileFast();
    return true;
   }catch(error){
@@ -858,27 +887,45 @@ export class Conversation {
     extraOpts.use_director_reserve=true;
    }
   }
+  let finalSeen=null;
   try{
    const result=await client.turn({case_id:caseId,message:msgText,request_id:requestId,attempt_id:attemptId,...extraOpts,signal:controller.signal,onEvent:(name,data)=>{
     if(epoch!==this.epoch||this.cancelledRequests.has(requestId))return;
     if(name==='route')turn.meta={provider:data.provider||null,canonical_id:data.canonical_id||null,model:data.model,tier:data.tier,effort:data.effort,router:data.router,preset:data.preset||null,fallback_from:data.fallback_from||null,estimated_cost_micro_usd:Number.isSafeInteger(data.estimated_cost_micro_usd)?data.estimated_cost_micro_usd:null};
     else if(name==='delta'&&typeof data?.text==='string'){turn.reply+=data.text;turn.phase='streaming';}
+    else if(name==='final'&&data&&typeof data==='object'){finalSeen=data;turn.reply=typeof data.reply==='string'?data.reply:turn.reply;turn.phase='done';turn.finished=this.now();turn.saved=data.saved===true;turn.meta={...turn.meta,provider:data.provider||turn.meta?.provider||null,canonical_id:data.canonical_id||turn.meta?.canonical_id||null,model:data.model||turn.meta?.model,tier:data.tier||turn.meta?.tier,preset:data.preset||turn.meta?.preset||null,fallback_from:data.fallback_from||turn.meta?.fallback_from||null,ttft_ms:data.ttft_ms,total_ms:data.total_ms};}
     else return;
     this.emit();
    }});
    if(epoch!==this.epoch||this.cancelledRequests.has(requestId)){this.fastTurns=this.fastTurns.filter(t=>t.request_id!==requestId);return false;}
-   turn.reply=result.final.reply;turn.phase='done';turn.finished=this.now();turn.saved=result.saved===true;
-   turn.meta={...turn.meta,provider:result.final.provider||turn.meta?.provider||null,canonical_id:result.final.canonical_id||turn.meta?.canonical_id||null,model:result.final.model,tier:result.final.tier,preset:result.final.preset||turn.meta?.preset||null,fallback_from:result.final.fallback_from||turn.meta?.fallback_from||null,ttft_ms:result.final.ttft_ms,total_ms:result.final.total_ms};
+   const fin=result?.final||finalSeen||{};
+   turn.reply=typeof fin.reply==='string'?fin.reply:turn.reply;turn.phase='done';turn.finished=this.now();turn.saved=(result?.saved===true)||(fin.saved===true);
+   turn.meta={...turn.meta,provider:fin.provider||turn.meta?.provider||null,canonical_id:fin.canonical_id||turn.meta?.canonical_id||null,model:fin.model||turn.meta?.model,tier:fin.tier||turn.meta?.tier,preset:fin.preset||turn.meta?.preset||null,fallback_from:fin.fallback_from||turn.meta?.fallback_from||null,ttft_ms:fin.ttft_ms,total_ms:fin.total_ms};
+   if(this.pendingFast?.request_id===requestId)this.pendingFast=null;
    this.clearNoticeForRequest(requestId);
    if(this.cancelStates.get(requestId)==='uncertain')this.cancelStates.set(requestId,'rejected');
    this.status=this.idleStatus;return true;
   }catch(error){
    if(epoch!==this.epoch)return false;
+   if(finalSeen&&!this.cancelledRequests.has(requestId)){
+    turn.phase='done';if(!turn.finished)turn.finished=this.now();
+    if(error?.saveRejected===true)turn.saved=false;
+    if(this.pendingFast?.request_id===requestId)this.pendingFast=null;
+    this.clearNoticeForRequest(requestId);
+    this.status=this.idleStatus;
+    return true;
+   }
    this.fastTurns=this.fastTurns.filter(t=>t!==turn);this.status=this.idleStatus;
    if(this.cancelledRequests.has(requestId))return false;
    if(FAST_FALLBACK.has(error?.code)&&!error.started){this.fastDownUntil=this.now()+60000;this.fallbackRequestId=requestId;return 'fallback';}
+   if(error?.started===true||error?.code==='storage_unavailable'||error?.saveRejected===true){
+    this.pendingFast={case_id:caseId,request_id:requestId,message:msgText,code:error?.code||'unavailable'};
+    const msg=FAST_NOTICES[error?.code]||'No se pudo confirmar si la solicitud se procesó. Reintentar verificará la misma solicitud sin duplicarla.';
+    this.setFastNotice(msg,requestId);
+    return false;
+   }
    // R2-05: Bind uncertainty/error notice to this exact request_id so later reconciliation clears it cleanly.
-   this.setFastNotice(FAST_NOTICES[error?.code]??'No se pudo completar la respuesta. Tu mensaje no se guardó.',requestId);
+   this.setFastNotice(FAST_NOTICES[error?.code]??'No se pudo completar la respuesta. Revisa el expediente antes de repetir.',requestId);
    return false;
   }finally{
    if(this.fastAbort===controller){this.fastAbort=null;if(this.activeRequestId===requestId)this.activeRequestId=null;}
@@ -889,7 +936,19 @@ export class Conversation {
   const sendEpoch=this.epoch;
   let logicalRequestId=null;
   if(!this.pending&&this.canSend&&typeof message==='string'&&message.trim()&&message.length<=8000&&this.now()>=this.fastDownUntil&&this.fastClient()){
-   logicalRequestId=this.uuid();
+   if(this.pendingFast&&this.pendingFast.case_id===this.selection?.case_id){
+    const trackedReqId=this.pendingFast.request_id;
+    await this.syncServerOperations(this.selection.case_id,this.epoch);
+    if(sendEpoch!==this.epoch)return false;
+    if(this.pendingFast&&this.pendingFast.message===message.trim()){
+     logicalRequestId=this.pendingFast.request_id;
+    }else if(!this.pendingFast){
+     if(this.fastTurns.some(t=>t.request_id===trackedReqId&&(t.phase==='done'||t.phase==='thinking'||t.phase==='streaming'))){
+      return true;
+     }
+    }
+   }
+   if(!text(logicalRequestId))logicalRequestId=this.uuid();
    const outcome=await this.sendFast(message,logicalRequestId,turnOptions);
    if(outcome!=='fallback')return outcome;
    const carriedId=this.fallbackRequestId||logicalRequestId;this.fallbackRequestId=null;

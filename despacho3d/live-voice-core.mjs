@@ -34,7 +34,7 @@ if (open) {
     '<div class="voice-actions"><button id="voice-start" disabled>Hablar</button><button id="voice-interrupt" hidden>Escúchame</button><button id="voice-screen-share" type="button" disabled>Compartir pestaña (Ver contigo)</button><button id="voice-stop" hidden disabled>Finalizar</button></div>' +
     '<details class="voice-options"><summary>Audio y conexión</summary><button id="voice-mute" disabled>Silenciar micrófono</button><p class="voice-note">Voz generada por IA.</p>' +
     '<p id="voice-timing" class="voice-note"></p><p id="voice-context" role="status">El expediente se comprueba al conectar.</p><button id="voice-retry-context" hidden>Recuperar expediente</button></details></section>' +
-    '<details class="station-chat"><summary>Conversación</summary><div id="station-messages" role="log" aria-live="off"></div><form id="station-message-form"><label for="station-message">Mensaje</label><textarea id="station-message" maxlength="6000" required placeholder="Qué resolvemos ahora…"></textarea><button id="station-send" disabled>Enviar</button></form><p id="station-message-status" role="status"></p><button id="station-write" hidden>Terminar voz y escribir</button><button id="station-refresh">Actualizar historial</button></details>' +
+    '<details class="station-chat"><summary>Conversación</summary><div id="station-messages" role="log" aria-live="off"></div><form id="station-message-form"><label for="station-message">Mensaje</label><textarea id="station-message" maxlength="6000" required placeholder="Qué resolvemos ahora…"></textarea><button id="station-send" disabled>Enviar</button><button id="station-cancel" type="button" hidden>Cancelar solicitud</button></form><p id="station-message-status" role="status"></p><button id="station-write" hidden>Terminar voz y escribir</button><button id="station-refresh">Actualizar historial</button></details>' +
     '<p id="voice-save" role="status">Sin conversación nueva.</p><p id="voice-previous" class="voice-note" hidden></p>' +
     '<section class="voice-transcript-details"><h3 id="voice-transcript-label">Conversación de voz</h3><div id="voice-transcript" role="log" aria-label="Transcripción de voz" aria-live="off"></div><button id="voice-download" disabled>Descargar transcripción</button><p class="voice-note">Copia local; el estado de guardado aparece arriba.</p></section>';
   const layout=document.createElement('div'),sidebar=document.createElement('div'),workspaceHost=document.createElement('div');
@@ -207,6 +207,9 @@ if (open) {
     const hasEngine=selection?.can_enqueue===true&&selection?.agent_ready!==false&&selection?.record_only!==true;
     node('station-send').disabled=accessPaused||!hasEngine||(textPending?voiceState.text_sending:live?voiceState.phase!=='listening'||voiceState.text_sending:!state.canSend);
     node('station-send').textContent=textPending?'Comprobar envío':state.pending?'Reintentar mismo mensaje':'Enviar';
+    const cancelId=live?null:state.cancelableRequestId;
+    const cancelBtn=node('station-cancel');
+    if(cancelBtn){cancelBtn.hidden=!cancelId;cancelBtn.disabled=!cancelId||state.cancelStates?.get(cancelId)==='requested';}
     node('station-write').hidden=!live;node('station-write').disabled=dialog.dataset.voicePhase==='closing';
     const unavailableNotice=state.diagnostic?.code==='timeout'?'El historial tardó demasiado en responder. Pulsa Actualizar historial.':state.diagnostic?.code==='transport_busy'?'El puesto sigue cargando; pulsa Actualizar historial en un momento.':'No se pudo cargar el historial. Puedes actualizar.';
     const messageStatus=(sameVoiceCase?voiceState.text_notice:'')||(!hasEngine?'La conversación no está habilitada en este puesto. Puedes consultar el tablero y el expediente.':live?'Puedes escribir mientras conversas. El mensaje llegará a esta misma voz.':state.fastNotice||(state.pending?'Guardado pendiente. Actualizar comprobará la misma solicitud.':state.busy?(state.hasMoreHistory?'Cargando historial reciente…':'Consultando…'):state.status==='unavailable'?unavailableNotice:state.status==='processing'&&state.canSend?'Puedes conversar mientras continúa el trabajo anterior.':''));
@@ -259,6 +262,7 @@ if (open) {
     return submission.promise;
   }
   node('station-message-form').addEventListener('submit',sendStationMessage);
+  node('station-cancel').addEventListener('click',()=>{const reqId=chat.cancelableRequestId;if(reqId)void chat.cancel(reqId);});
   node('station-refresh').addEventListener('click',()=>{chat._lastIdlePollAt=Date.now();if(!(selection?.can_enqueue===true&&selection?.agent_ready!==false&&selection?.record_only!==true))return;void voice.refresh();void(chat.selection?chat.refresh():chat.open(AUTONES_MULTIPLES?selection?.case_id:null));void modelSelector.refresh(selection.case_id);});
   node('station-write').addEventListener('click',async()=>{
     if(!selection||accessPaused)return;const own=generation;suppressEncounter();node('station-write').disabled=true;
@@ -308,9 +312,10 @@ if (open) {
       const displayMediaSupported = typeof navigator !== 'undefined' && typeof navigator.mediaDevices?.getDisplayMedia === 'function';
       const modelSupportsScreen = live ? state.screen_share_supported !== false : selVoice?.screen_frames_supported !== false;
       const screenActive = state.screen_share_active === true;
+      const screenStarting = state.screen_share_starting === true;
       node('voice-screen-share').hidden = !displayMediaSupported;
-      node('voice-screen-share').disabled = !displayMediaSupported || !view.listening || accessPaused || !modelSupportsScreen || screenActive;
-      setText('voice-screen-share', screenActive ? 'Compartiendo pestaña…' : 'Compartir pestaña (Ver contigo)');
+      node('voice-screen-share').disabled = !displayMediaSupported || !view.listening || accessPaused || !modelSupportsScreen || screenActive || screenStarting;
+      setText('voice-screen-share', screenActive ? 'Compartiendo pestaña…' : screenStarting ? 'Eligiendo pestaña…' : 'Compartir pestaña (Ver contigo)');
       node('voice-screen-pill').hidden = !screenActive;
       dialog.classList.toggle('has-screen-share', screenActive);
       setText('voice-context',view.context);

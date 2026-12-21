@@ -153,14 +153,21 @@ export function mountTuPalabra({
   }
   ensureStyles(doc);
 
-  let epoch = 0;
+  let loadEpoch = 0;
+  let mutationEpoch = 0;
   let disposed = false;
-  let busy = false;
+  let loading = false;
+  let mutating = false;
   let forbidden = false;
   let filter = 'all';
   let scope = initialScope === 'global' ? 'global' : 'case';
+  let activeCaseId = getCase() || null;
   let data = null;
   let notice = '';
+  const pendingDecisions = new Map();
+  const pendingMilestones = new Map();
+  const isBusy = () => loading || mutating;
+  const canUseCaseScope = () => Boolean(getCase());
 
   const el = (tag, text, cls) => {
     const n = doc.createElement(tag);
@@ -216,15 +223,16 @@ export function mountTuPalabra({
     const scopeBtn = el('button', scope === 'global' ? 'Ver este expediente' : 'Ver toda la oficina', 'tp-btn');
     scopeBtn.type = 'button';
     scopeBtn.setAttribute('data-tp-scope', scope);
-    scopeBtn.disabled = busy;
+    scopeBtn.disabled = isBusy() || (scope === 'global' && !canUseCaseScope());
     scopeBtn.addEventListener('click', () => {
+      if (scope === 'global' && !canUseCaseScope()) return;
       scope = scope === 'global' ? 'case' : 'global';
       void load();
     });
-    const refreshBtn = el('button', busy ? 'Actualizando…' : 'Actualizar', 'tp-btn');
+    const refreshBtn = el('button', isBusy() ? 'Actualizando…' : 'Actualizar', 'tp-btn');
     refreshBtn.type = 'button';
     refreshBtn.setAttribute('data-tp-refresh', 'true');
-    refreshBtn.disabled = busy;
+    refreshBtn.disabled = isBusy();
     refreshBtn.addEventListener('click', () => { void load(); });
     headerActions.append(scopeBtn, refreshBtn);
     header.append(titleWrap, headerActions);
@@ -276,7 +284,7 @@ export function mountTuPalabra({
 
       let draftLink = null;
       if (item.kind === 'draft' && item.draft) {
-        const builtDraft = buildYellowDraftElements(item.draft, {doc});
+        const builtDraft = buildYellowDraftElements(item.draft, {doc, interactive: item.status !== 'rejected'});
         if (builtDraft) {
           card.append(builtDraft.box);
           draftLink = builtDraft.actionLink;
@@ -316,7 +324,7 @@ export function mountTuPalabra({
           const msBtn = el('button', 'Pedir Consejo completo (3 modelos en paralelo)', 'tp-btn tp-btn-milestone');
           msBtn.type = 'button';
           msBtn.setAttribute('data-tp-milestone', item.session_id || item.item_id);
-          msBtn.disabled = busy || !canWrite();
+          msBtn.disabled = isBusy() || !canWrite();
           msBtn.addEventListener('click', () => { void runMilestone(item); });
           actions.append(msBtn);
           if (typeof onOpenCouncil === 'function') {
@@ -330,19 +338,19 @@ export function mountTuPalabra({
           const approveBtn = el('button', item.kind === 'draft' ? 'Aprobar borrador' : 'Aprobar', 'tp-btn tp-btn-primary');
           approveBtn.type = 'button';
           approveBtn.setAttribute('data-tp-decide', 'approved');
-          approveBtn.disabled = busy || !canWrite();
+          approveBtn.disabled = isBusy() || !canWrite();
           approveBtn.addEventListener('click', () => { void decide(item, 'approved'); });
 
           const rejectBtn = el('button', item.kind === 'draft' ? 'Descartar' : 'Pedir ajuste', 'tp-btn');
           rejectBtn.type = 'button';
           rejectBtn.setAttribute('data-tp-decide', 'rejected');
-          rejectBtn.disabled = busy || !canWrite();
+          rejectBtn.disabled = isBusy() || !canWrite();
           rejectBtn.addEventListener('click', () => { void decide(item, 'rejected'); });
 
           const resolveBtn = el('button', 'Marcar resuelto', 'tp-btn');
           resolveBtn.type = 'button';
           resolveBtn.setAttribute('data-tp-decide', 'resolved');
-          resolveBtn.disabled = busy || !canWrite();
+          resolveBtn.disabled = isBusy() || !canWrite();
           resolveBtn.addEventListener('click', () => { void decide(item, 'resolved'); });
 
           actions.append(approveBtn, rejectBtn, resolveBtn);
@@ -379,26 +387,28 @@ export function mountTuPalabra({
 
   async function load() {
     if (disposed) return false;
-    const own = ++epoch;
-    busy = true;
+    const own = ++loadEpoch;
+    loading = true;
     if (!forbidden) {
       notice = 'Consultando «Tu Palabra»…';
       paint();
     }
     try {
       const qs = scope === 'global' ? '?scope=global' : '';
-      const out = await request('/tu-palabra' + qs, {method: 'GET'});
-      if (disposed || own !== epoch) return false;
+      const reqOpts = scope === 'case' && getCase() ? {method: 'GET', caseId: getCase()} : {method: 'GET'};
+      const out = await request('/tu-palabra' + qs, reqOpts);
+      if (disposed || own !== loadEpoch) return false;
       if (!out || out.ok !== true || !Array.isArray(out.items)) {
         throw Object.assign(new Error('unavailable'), {code: 'unavailable'});
       }
       forbidden = false;
+      activeCaseId = getCase() || activeCaseId;
       data = out;
       notice = '';
       try { onCountChange(out.counts?.pending || 0, {forbidden: false, counts: out.counts}); } catch {}
       return true;
     } catch (err) {
-      if (disposed || own !== epoch) return false;
+      if (disposed || own !== loadEpoch) return false;
       if (isForbiddenError(err)) {
         hideForbidden();
         return false;
@@ -406,90 +416,137 @@ export function mountTuPalabra({
       notice = 'No se pudo consultar «Tu Palabra» ahora. Tus recibos guardados se conservan.';
       return false;
     } finally {
-      if (!disposed && own === epoch) {
-        busy = false;
+      if (!disposed && own === loadEpoch) {
+        loading = false;
         if (!forbidden) paint();
       }
     }
   }
 
   async function decide(item, decision, note = '') {
-    if (disposed || busy || forbidden || !canWrite() || !item?.item_id) return false;
-    const own = epoch;
-    busy = true;
+    if (disposed || mutating || forbidden || !canWrite() || !item?.item_id) return false;
+    const own = ++mutationEpoch;
+    const prev = pendingDecisions.get(item.item_id);
+    const sameAttempt = prev && prev.decision === decision && (prev.note || '') === (note || '');
+    const attempt = sameAttempt ? prev : {
+      request_id: uuid(),
+      decision,
+      note: note || '',
+      expected_revision: item.revision,
+      expected_updated_at: item.updated_at || item.receipt?.updated_at || null
+    };
+    pendingDecisions.set(item.item_id, attempt);
+    mutating = true;
     notice = 'Guardando tu decisión…';
     paint();
     try {
       const out = await request('/tu-palabra/decide', {
         method: 'POST',
         body: {
-          request_id: uuid(),
+          request_id: attempt.request_id,
           ...(item.case_id ? {case_id: item.case_id} : {}),
           item_id: item.item_id,
           decision,
-          ...(note ? {note} : {})
+          ...(attempt.note ? {note: attempt.note} : {}),
+          ...(attempt.expected_revision !== undefined ? {expected_revision: attempt.expected_revision} : {}),
+          ...(attempt.expected_updated_at ? {expected_updated_at: attempt.expected_updated_at} : {})
         }
       });
-      if (disposed || own !== epoch) return false;
+      if (disposed || own !== mutationEpoch) return false;
       if (out?.ok !== true) throw Object.assign(new Error(out?.error || 'unavailable'), {code: out?.error || 'unavailable'});
+      pendingDecisions.delete(item.item_id);
       notice = 'Decisión guardada con recibo durable.';
-      busy = false;
+      mutating = false;
       try { if (typeof onDecisionSynced === 'function') onDecisionSynced(item, decision, out); } catch {}
       await load();
       return true;
     } catch (err) {
-      if (disposed || own !== epoch) return false;
+      if (disposed || own !== mutationEpoch) return false;
+      const code = err?.code || err?.message || '';
       if (isForbiddenError(err)) {
+        pendingDecisions.delete(item.item_id);
         hideForbidden();
         return false;
       }
-      notice = (err?.code || err?.message) === 'webauthn_ppp_required'
-        ? 'Las propuestas PPP requieren verificación criptográfica WebAuthn en el tablero PPP.'
-        : 'No se pudo guardar la decisión. Intenta de nuevo.';
+      if (code === 'already_decided' || code === 'stale_revision' || code === 'conflict' || err?.status === 409) {
+        pendingDecisions.delete(item.item_id);
+        notice = 'Este pendiente cambió o ya fue decidido. Actualizamos la vista para mostrar el estado real.';
+        mutating = false;
+        await load();
+        return false;
+      }
+      if (code === 'webauthn_ppp_required') {
+        pendingDecisions.delete(item.item_id);
+        notice = 'Las propuestas PPP requieren verificación criptográfica WebAuthn en el tablero PPP.';
+        return false;
+      }
+      notice = 'No se pudo confirmar la decisión. Reintentar conservará el mismo identificador sin duplicar.';
       return false;
     } finally {
-      if (!disposed && own === epoch) {
-        busy = false;
+      if (!disposed && own === mutationEpoch) {
+        mutating = false;
         if (!forbidden) paint();
       }
     }
   }
 
   async function runMilestone(item) {
-    if (disposed || busy || forbidden || !canWrite()) return false;
-    const own = epoch;
-    busy = true;
+    if (disposed || mutating || forbidden || !canWrite()) return false;
+    const own = ++mutationEpoch;
+    const msKey = item?.session_id || item?.item_id || '__default__';
+    const prev = pendingMilestones.get(msKey);
+    const attempt = prev || {
+      request_id: uuid(),
+      session_id: item?.session_id || null,
+      expected_revision: item?.revision
+    };
+    pendingMilestones.set(msKey, attempt);
+    mutating = true;
     notice = 'Consultando Consejo completo (3 modelos en paralelo)…';
     paint();
     try {
       const payload = {
-        request_id: uuid(),
-        ...(item?.session_id ? {session_id: item.session_id} : {})
+        request_id: attempt.request_id,
+        ...(attempt.session_id ? {session_id: attempt.session_id} : {}),
+        ...(attempt.expected_revision !== undefined ? {expected_revision: attempt.expected_revision} : {})
       };
       const out = await request('/council/run-milestone', {
         method: 'POST',
         ...(item?.case_id ? {caseId: item.case_id} : {}),
         body: payload
       });
-      if (disposed || own !== epoch) return false;
+      if (disposed || own !== mutationEpoch) return false;
       if (out?.ok !== true) throw Object.assign(new Error(out?.error || 'unavailable'), {code: out?.error || 'unavailable'});
+      pendingMilestones.delete(msKey);
       notice = 'Consejo completo (3 modelos en paralelo) listo.';
-      busy = false;
+      mutating = false;
       await load();
       return true;
     } catch (err) {
-      if (disposed || own !== epoch) return false;
+      if (disposed || own !== mutationEpoch) return false;
+      const code = err?.code || err?.message || '';
       if (isForbiddenError(err)) {
+        pendingMilestones.delete(msKey);
         hideForbidden();
         return false;
       }
-      notice = (err?.code || err?.message) === 'privacy_tier_blocked'
-        ? 'Un modelo configurado para el Consejo no cumple privacidad para este expediente.'
-        : 'No se pudo ejecutar el Consejo en paralelo. Intenta de nuevo.';
+      if (code === 'stale_revision' || code === 'conflict' || err?.status === 409) {
+        pendingMilestones.delete(msKey);
+        notice = 'El dictamen cambió mientras se solicitaba. Actualizamos la vista.';
+        mutating = false;
+        await load();
+        return false;
+      }
+      if (code === 'privacy_tier_blocked') {
+        pendingMilestones.delete(msKey);
+        notice = 'Un modelo configurado para el Consejo no cumple privacidad para este expediente.';
+        return false;
+      }
+      notice = 'No se pudo confirmar la ejecución del Consejo. Reintentar conservará el mismo identificador.';
       return false;
     } finally {
-      if (!disposed && own === epoch) {
-        busy = false;
+      if (!disposed && own === mutationEpoch) {
+        mutating = false;
         if (!forbidden) paint();
       }
     }
@@ -498,6 +555,11 @@ export function mountTuPalabra({
   return {
     open(caseId = null) {
       if (caseId && getCase() && caseId !== getCase()) return false;
+      if (caseId && activeCaseId && caseId !== activeCaseId) {
+        pendingDecisions.clear();
+        pendingMilestones.clear();
+      }
+      activeCaseId = caseId || getCase() || activeCaseId;
       forbidden = false;
       return load();
     },
@@ -514,10 +576,15 @@ export function mountTuPalabra({
     isForbidden: () => forbidden,
     getSnapshot: () => (data ? structuredClone(data) : null),
     clear() {
-      epoch++;
-      busy = false;
+      loadEpoch++;
+      mutationEpoch++;
+      loading = false;
+      mutating = false;
       data = null;
       notice = '';
+      activeCaseId = getCase() || null;
+      pendingDecisions.clear();
+      pendingMilestones.clear();
       forbidden = false;
       container.replaceChildren();
       container.hidden = true;
@@ -525,9 +592,13 @@ export function mountTuPalabra({
     dispose() {
       if (disposed) return;
       disposed = true;
-      epoch++;
-      busy = false;
+      loadEpoch++;
+      mutationEpoch++;
+      loading = false;
+      mutating = false;
       data = null;
+      pendingDecisions.clear();
+      pendingMilestones.clear();
       container.replaceChildren();
       container.hidden = true;
     }
@@ -641,6 +712,17 @@ export function mountTuPalabraLauncher({
       }
     },
     refresh: () => tray.refresh(),
+    clear: () => {
+      openState = false;
+      drawer.hidden = true;
+      fab.setAttribute('aria-expanded', 'false');
+      tray.clear();
+    },
+    onCaseChange(caseId = null) {
+      tray.clear();
+      if (disposed) return false;
+      return tray.open(caseId);
+    },
     isForbidden: () => tray.isForbidden(),
     tray,
     dispose() {

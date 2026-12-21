@@ -181,7 +181,15 @@ export function createAgentsModal({
   chatTextarea.placeholder = 'Escribe un mensaje';
   const sendBtn = el('button', 'Enviar', 'btn btn-small');
   sendBtn.type = 'submit';
-  chatForm.append(chatTextarea, sendBtn);
+  const cancelBtn = el('button', 'Cancelar solicitud', 'btn btn-small');
+  cancelBtn.type = 'button';
+  cancelBtn.dataset.action = 'cancel-request';
+  cancelBtn.hidden = true;
+  cancelBtn.addEventListener('click', () => {
+    const reqId = conversation.cancelableRequestId;
+    if (reqId) void conversation.cancel(reqId);
+  }, { signal: abortController.signal });
+  chatForm.append(chatTextarea, sendBtn, cancelBtn);
   const voiceBar = el('div', null, 'conversation-voice');
   voiceBar.setAttribute('aria-label', 'Voz de la conversación');
   chatHost.append(chatLog, chatAlerts, chatForm, voiceBar);
@@ -227,6 +235,9 @@ export function createAgentsModal({
     const val = chatTextarea.value;
     sendBtn.disabled = !conversation.canSend || (!conversation.pending && !val.trim());
     sendBtn.textContent = conversation.status === 'unconfirmed' ? 'Reintentar mismo mensaje' : 'Enviar';
+    const cancelId = conversation.cancelableRequestId;
+    cancelBtn.hidden = !cancelId;
+    cancelBtn.disabled = !cancelId || conversation.cancelStates?.get(cancelId) === 'requested';
   }
 
   chatTextarea.addEventListener('input', () => {
@@ -487,7 +498,9 @@ export function createAgentsModal({
         chatAlerts.append(p);
       }
       if (conversation.status === 'unconfirmed') {
-        const p = el('p', 'No se ha confirmado el guardado. Reintentar conserva el mismo mensaje y su identificador.', 'conversation-notice');
+        const p = el('p', conversation.pendingNeedsDraft
+          ? 'No se ha confirmado el guardado tras recargar la página. Escribe el mismo mensaje para verificarlo o reintentar con el mismo identificador.'
+          : 'No se ha confirmado el guardado. Reintentar conserva el mismo mensaje y su identificador.', 'conversation-notice');
         p.setAttribute('role', 'alert');
         chatAlerts.append(p);
       }

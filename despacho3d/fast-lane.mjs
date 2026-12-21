@@ -120,10 +120,16 @@ export async function* readEvents(body) {
   }
 }
 
-export function createFastLaneClient({mint, fetchImpl = (...args) => globalThis.fetch(...args), now = () => Date.now(), channel} = {}) {
+export function createFastLaneClient({mint, forgetSession = null, fetchImpl = (...args) => globalThis.fetch(...args), now = () => Date.now(), channel, connectTimeoutMs = 45000, streamIdleTimeoutMs = 60000} = {}) {
   if (typeof mint !== 'function') throw new TypeError('mint is required');
   let session = null, minting = null, mintingCaseId = null, lastCacheMeta = null;
-  const forget = () => { session = null; lastCacheMeta = null; };
+  const forget = (cid = session?.case_id) => {
+    session = null;
+    lastCacheMeta = null;
+    if (cid && typeof forgetSession === 'function') {
+      try { forgetSession(cid); } catch {}
+    }
+  };
   async function ensure(caseId) {
     if (session && session.case_id === caseId && session.expires_at - now() > 60000) return session;
     if (minting && mintingCaseId === caseId) return minting;
@@ -194,34 +200,77 @@ export function createFastLaneClient({mint, fetchImpl = (...args) => globalThis.
     if (use_director_reserve === true) {
       payload.use_director_reserve = true;
     }
+    // ORD-03: Bounded connect timeout + SSE idle watchdog so turn() never hangs forever.
+    const reqCtrl = new AbortController();
+    const onParentAbort = () => reqCtrl.abort();
+    if (signal) {
+      if (signal.aborted) reqCtrl.abort();
+      else signal.addEventListener('abort', onParentAbort, {once: true});
+    }
+    let connectTimer = setTimeout(() => reqCtrl.abort(), connectTimeoutMs);
+    let idleTimer = null;
+    const clearTimers = () => {
+      if (connectTimer) { clearTimeout(connectTimer); connectTimer = null; }
+      if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
+    };
+    const armIdle = () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => reqCtrl.abort(), streamIdleTimeoutMs);
+    };
     let response;
     try {
-      response = await fetchImpl(current.endpoint + '/fast/turn', {method: 'POST', cache: 'no-store', credentials: 'omit', signal,
+      response = await fetchImpl(current.endpoint + '/fast/turn', {method: 'POST', cache: 'no-store', credentials: 'omit', signal: reqCtrl.signal,
         headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + current.token}, body: JSON.stringify(payload)});
-    } catch (error) { throw new FastLaneError(signal?.aborted ? 'cancelled' : 'unavailable'); }
-    if (response.status === 401) { forget(); void response.body?.cancel?.(); if (retried) throw new FastLaneError('unauthorized'); return turn({case_id, message, request_id, attempt_id, model_override, use_director_reserve, signal, onEvent}, true); }
-    if (!response.ok) { let code = 'unavailable'; try { code = known((await response.json()).error); } catch { /* keep generic */ } throw new FastLaneError(response.status === 429 && code === 'unavailable' ? 'rate_limited' : code); }
-    if (!response.body) throw new FastLaneError('unavailable');
-    let reply = '', final = null, saved = null, started = false;
+      if (connectTimer) { clearTimeout(connectTimer); connectTimer = null; }
+    } catch (error) {
+      clearTimers();
+      signal?.removeEventListener?.('abort', onParentAbort);
+      throw new FastLaneError(signal?.aborted ? 'cancelled' : 'unavailable');
+    }
+    if (response.status === 401) {
+      clearTimers();
+      signal?.removeEventListener?.('abort', onParentAbort);
+      forget(case_id);
+      void response.body?.cancel?.();
+      if (retried) throw new FastLaneError('unauthorized');
+      return turn({case_id, message, request_id, attempt_id, model_override, use_director_reserve, signal, onEvent}, true);
+    }
+    if (!response.ok) {
+      clearTimers();
+      signal?.removeEventListener?.('abort', onParentAbort);
+      let code = 'unavailable'; try { code = known((await response.json()).error); } catch { /* keep generic */ }
+      throw new FastLaneError(response.status === 429 && code === 'unavailable' ? 'rate_limited' : code);
+    }
+    if (!response.body) {
+      clearTimers();
+      signal?.removeEventListener?.('abort', onParentAbort);
+      throw new FastLaneError('unavailable');
+    }
+    let reply = '', final = null, saved = null, started = false, saveRejected = false;
     try {
+      armIdle();
       for await (const {name, data} of readEvents(response.body)) {
+        armIdle();
         if (signal?.aborted) throw new FastLaneError('cancelled', {started});
         if (name === 'ack') started = true;
         if (name === 'delta' && typeof data?.text === 'string') reply += data.text;
         if (name === 'final' && typeof data?.reply === 'string') { final = data; reply = data.reply; }
         if (name === 'saved') saved = true;
-        if (name === 'save_pending') saved = false;
+        if (name === 'save_pending') { saved = false; if (data?.rejected === true) saveRejected = true; }
         if (name === 'error') throw new FastLaneError(known(data?.code), {started});
         onEvent(name, data);
         if (saved !== null && final) break;
       }
     } catch (error) {
       if (error instanceof FastLaneError) throw error;
-      if (final) return {final, saved: false};            // the answer arrived; only the confirmation was cut
+      if (final) return {final, saved: false, ...(saveRejected ? {rejected: true} : {})}; // the answer arrived; only the confirmation was cut
       throw new FastLaneError(signal?.aborted ? 'cancelled' : 'unavailable', {started});
+    } finally {
+      clearTimers();
+      signal?.removeEventListener?.('abort', onParentAbort);
     }
     if (!final) throw new FastLaneError('unavailable', {started});
-    return {final, saved: saved === true};
+    return {final, saved: saved === true, ...(saveRejected ? {rejected: true} : {})};
   }
   async function cancel({case_id, request_id, operation = 'conversation_turn'} = {}, retried = false) {
     if (!REQUEST_ID.test(request_id || '') || !REQUEST_ID.test(operation || '')) throw new FastLaneError('invalid_request');
@@ -231,7 +280,7 @@ export function createFastLaneClient({mint, fetchImpl = (...args) => globalThis.
       response = await fetchImpl(current.endpoint + '/fast/cancel', {method: 'POST', cache: 'no-store', credentials: 'omit',
         headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + current.token}, body: JSON.stringify({request_id, operation})});
     } catch { throw new FastLaneError('unavailable'); }
-    if (response.status === 401) { forget(); if (retried) throw new FastLaneError('unauthorized'); return cancel({case_id, request_id, operation}, true); }
+    if (response.status === 401) { forget(case_id); if (retried) throw new FastLaneError('unauthorized'); return cancel({case_id, request_id, operation}, true); }
     let data = null; try { data = await response.json(); } catch { /* keep null */ }
     if (!response.ok) throw new FastLaneError(known(data?.error));
     return data;
@@ -391,18 +440,24 @@ export function createFastLaneClient({mint, fetchImpl = (...args) => globalThis.
     if (!response.ok) throw new FastLaneError(known(data?.error || (response.status === 403 ? 'director_only_forbidden' : 'unavailable')), {status: response.status});
     return data;
   }
-  async function tuPalabraDecide({case_id, request_id, item_id, decision, note = ''} = {}, retried = false) {
+  async function tuPalabraDecide({case_id, request_id, item_id, decision, note = '', expected_revision = undefined, expected_updated_at = undefined} = {}, retried = false) {
     if (!REQUEST_ID.test(request_id || '') || typeof item_id !== 'string' || !item_id) throw new FastLaneError('invalid_request');
     const current = await ensure(case_id);
+    const body = {
+      request_id, item_id, decision,
+      ...(note ? {note} : {}),
+      ...(expected_revision !== undefined && expected_revision !== null ? {expected_revision} : {}),
+      ...(expected_updated_at ? {expected_updated_at} : {})
+    };
     let response;
     try {
       response = await fetchImpl(current.endpoint + '/tu-palabra/decide', {
         method: 'POST', cache: 'no-store', credentials: 'omit',
         headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + current.token},
-        body: JSON.stringify({request_id, item_id, decision, ...(note ? {note} : {})})
+        body: JSON.stringify(body)
       });
     } catch { throw new FastLaneError('unavailable'); }
-    if (response.status === 401) { forget(); if (retried) throw new FastLaneError('unauthorized', {status: 401}); return tuPalabraDecide({case_id, request_id, item_id, decision, note}, true); }
+    if (response.status === 401) { forget(case_id); if (retried) throw new FastLaneError('unauthorized', {status: 401}); return tuPalabraDecide({case_id, request_id, item_id, decision, note, expected_revision, expected_updated_at}, true); }
     let data = null; try { data = await response.json(); } catch { /* keep null */ }
     if (!response.ok) throw new FastLaneError(known(data?.error || (response.status === 403 ? 'director_only_forbidden' : 'unavailable')), {status: response.status});
     return data;
@@ -556,5 +611,24 @@ export function createFastLaneClient({mint, fetchImpl = (...args) => globalThis.
     if (!response.ok) throw new FastLaneError(known(data?.error), {status: response.status});
     return data;
   }
-  return {warm, hello, turn, cancel, history, operations, billingStatus, models, saveModelPolicy, createGoal, goalStatus, reviewGoal, listGoals, tuPalabra, tuPalabraRead, tuPalabraDecide, runCouncilMilestone, listDrafts, createGmailDraft, createWhatsAppDraft, webauthnEnrollOptions, webauthnFormatCredential, computerCapabilities, computerResearch, lastCacheMeta: () => lastCacheMeta ? {...lastCacheMeta} : null, forget};
+  async function completeGmailDraft(caseIdOrPayload, payload = null, retried = false) {
+    const isObj = caseIdOrPayload && typeof caseIdOrPayload === 'object';
+    const case_id = isObj ? caseIdOrPayload.case_id : caseIdOrPayload;
+    const raw = isObj ? {...caseIdOrPayload} : {...(payload || {})};
+    delete raw.case_id;
+    const current = await ensure(case_id);
+    let response;
+    try {
+      response = await fetchImpl(current.endpoint + '/drafts/gmail/complete', {
+        method: 'POST', cache: 'no-store', credentials: 'omit',
+        headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + current.token},
+        body: JSON.stringify(raw)
+      });
+    } catch { throw new FastLaneError('unavailable'); }
+    if (response.status === 401) { forget(case_id); if (retried) throw new FastLaneError('unauthorized', {status: 401}); return completeGmailDraft(caseIdOrPayload, payload, true); }
+    let data = null; try { data = await response.json(); } catch { /* keep null */ }
+    if (!response.ok) throw new FastLaneError(known(data?.error), {status: response.status});
+    return data;
+  }
+  return {warm, hello, turn, cancel, history, operations, billingStatus, models, saveModelPolicy, createGoal, goalStatus, reviewGoal, listGoals, tuPalabra, tuPalabraRead, tuPalabraDecide, runCouncilMilestone, listDrafts, createGmailDraft, completeGmailDraft, createWhatsAppDraft, webauthnEnrollOptions, webauthnFormatCredential, computerCapabilities, computerResearch, lastCacheMeta: () => lastCacheMeta ? {...lastCacheMeta} : null, forget};
 }

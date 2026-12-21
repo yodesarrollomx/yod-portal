@@ -15,8 +15,8 @@ export function createPortalLoadPlan({createCoordinator=createLoadCoordinator,on
     epoch=next;caseId='';generation++;home.clear();data.setSession(next);core.setContext(context());
   }
   function select(id) {
-    if(epoch===null)return;
-    // Every explicit intent gets a generation, including A→B→A.
+    if(epoch===null||id===caseId)return;
+    // Every explicit case transition gets a generation, including A→B→A.
     caseId=id;generation++;core.setContext(context());
     for(const entry of cases){
       if(entry.selectedAt!==null)entry.handle.cancel();

@@ -4,7 +4,7 @@ export const FRAME_DIAGNOSTIC_CODES = new Set([
   'invalid_selection', 'invalid_snapshot', 'invalid_message', 'invalid_job', 'invalid_event',
   'seleccion_invalida', 'enlace_invalido', 'outside_os', 'case_changed', 'session_pending',
   'transport_busy', 'lock_busy', 'response_limit', 'invalid_response',
-  'request_id_payload_mismatch', 'request_id_reused', 'request_cancelled',
+  'request_id_payload_mismatch', 'request_id_reused', 'request_cancelled', 'stale_revision',
   'invalid_cursor', 'incomplete_history', 'rate_limited', 'quota_exceeded',
   'billing_unavailable', 'reverse_rpc_retired'
 ]);
@@ -61,7 +61,8 @@ export function createFrameTransport(win, timeout = 55000) {
     resolveCurrent: p => request('resolveCurrent', p),
     read: p => request('read', p),
     enqueue: p => request('enqueue', p),
-    cancelRequest: p => request('cancelRequest', p),
+    cancelTurn: p => request('cancelTurn', p),
+    cancelRequest: p => request('cancelTurn', p),
     readGoals: p => request('readGoals', p),
     createGoal: p => request('createGoal', p),
     reviewGoal: p => request('reviewGoal', p),

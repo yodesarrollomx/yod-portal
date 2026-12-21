@@ -82,6 +82,7 @@ export function createScreenShareController({
   let activeSessionId = null;
   let activeCaseId = null;
   let inFlightCapture = false;
+  let startSeq = 0;
 
   const publish = () => {
     const snap = getState();
@@ -234,6 +235,7 @@ export function createScreenShareController({
       throw err;
     }
     starting = true;
+    const ownSeq = ++startSeq;
     lastStopReason = null;
     activeSessionId = sessionId;
     activeCaseId = caseId;
@@ -260,7 +262,7 @@ export function createScreenShareController({
       }
 
       // If stop() was invoked while user was still in the browser picker, abort cleanly
-      if (!starting) {
+      if (!starting || ownSeq !== startSeq) {
         try { vTrack.stop?.(); } catch {}
         return false;
       }
@@ -281,6 +283,15 @@ export function createScreenShareController({
         if (typeof videoEl.play === 'function') {
           await Promise.resolve(videoEl.play()).catch(() => {});
         }
+      }
+
+      // CW-17: Re-verify stop/ended state AFTER awaiting videoEl.play() before marking active=true.
+      if (!starting || ownSeq !== startSeq || !stream || !videoTrack || videoTrack.readyState === 'ended') {
+        starting = false;
+        active = false;
+        releaseMediaResources();
+        publish();
+        return false;
       }
 
       if (win && typeof win.addEventListener === 'function') {
@@ -317,6 +328,7 @@ export function createScreenShareController({
 
   async function stop(reason = 'user_stopped') {
     const wasActiveOrStarting = active || starting || Boolean(stream) || Boolean(videoTrack);
+    startSeq++;
     active = false;
     starting = false;
     const stopReason = String(reason || 'user_stopped');

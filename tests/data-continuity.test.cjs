@@ -38,10 +38,10 @@ test('P4: timeout does not repeat mutation, reads for reconciliation and accepts
  assert.equal((await c.write('enqueue',payload,run,yes,async()=>{reads++;})).error,'timeout');assert.equal(calls,1);assert.equal(reads,1);
  d.resolve(ok('actual ack'));await tick();assert.equal((await c.write('enqueue',payload,run,yes)).result.value,'actual ack');assert.equal(calls,1);assert.ok(changes>=2);
 });
-test('P4: permanent lost ACK stays unconfirmed even after successful read, never invented',async()=>{
+test('P4: settled lost ACK reconciles via read before allowing idempotent retry with same ID',async()=>{
  const c=await fixture();let calls=0,reads=0;const run=()=>{calls++;throw Error('lost');};
  await c.write('createGoal',payload,run,yes);const r=await c.write('createGoal',payload,run,yes,async()=>{reads++;});
- assert.equal(r.error,'unavailable');assert.equal(r.result,null);assert.equal(calls,1);assert.equal(reads,1);
+ assert.equal(r.error,'unavailable');assert.equal(r.result,null);assert.equal(calls,2);assert.equal(reads,1);
 });
 test('P4: conflict returns exact rejection and leaves supplied draft untouched',async()=>{
  const c=await fixture(),draft=structuredClone(payload),rejection={result:{ok:false,error:'stale_revision'},error:null};

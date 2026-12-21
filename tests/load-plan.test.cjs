@@ -90,7 +90,7 @@ test('P4: bridge guard retains IDs and runs read reconciliation before any uncer
  c.YodDespachoConversation.bind({isAuthorized:()=>true,getEpoch:()=>1,getIframeWindow:()=>frame,getTransport:()=>transport,
   scheduleWrite:(m,v,run,current)=>p.writeCase(m,v,run,current,async()=>{reads++;})});
  const send=id=>receive({origin:c.location.origin,source:frame,data:{type:'yod:case:request',version:1,id,method:'enqueue',payload:{case_id:'A',request_id:'original',expected_revision:'r1',message:'draft'}}});
- await send('first');await send('second');assert.equal(posts,1);assert.equal(reads,1);assert.equal(replies.length,2);assert.equal(replies[1].error,'timeout');p.revoke();
+ await send('first');await send('second');assert.equal(posts,2);assert.equal(reads,1);assert.equal(replies.length,2);assert.equal(replies[1].error,'timeout');p.revoke();
 });
 test('P4: invalidation does not reuse a pending pre-write flight',async()=>{
  const p=await plan(),d=deferred();let calls=0;p.select('A');

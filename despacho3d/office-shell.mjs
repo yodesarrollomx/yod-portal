@@ -557,7 +557,10 @@ export function mountOfficeShell({
         try {
           const chosen = await authorized.select(id, { onResolved: raw => selectionHandoff.capture(attempt, raw) });
           const ready = chosen && selectionHandoff.current(attempt) && isCurrent() && ['idle', 'error'].includes(voicePhase) ? await resident.selectCase(id) : false;
-          if (ready) prepareCatalog();
+          if (ready) {
+            prepareCatalog();
+            tuPalabraRuntime?.onCaseChange?.(id);
+          }
           return ready;
         } finally {
           selectionHandoff.finish(attempt);
