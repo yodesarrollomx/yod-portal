@@ -1,4 +1,4 @@
-import {isPuesto2,mountPuestoAgente,presentationLocation} from './puesto-agente.mjs?v=m1803';
+import {isPuesto2,mountPuestoAgente,presentationLocation} from './puesto-agente.mjs?v=m1705';
 import {createAgentInteraction,parseDirectUserCommand,nativeVolumeWrite,workspacePresentationVisible,renderInteractionCards} from './agent-interaction.mjs?v=m1705';
 import {officeFastSessions} from './office-preparation.mjs?v=m1705';
 import {AUTONES_MULTIPLES} from './office-config.mjs?v=m1705';

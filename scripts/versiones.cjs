@@ -21,9 +21,11 @@
       lo que está dentro de comentarios, <style> o scripts en línea.
    2. Constantes JS que inyectan etiquetas en runtime: tabla explícita REGLAS_JS (abajo). --check
       falla también si una regla ya no encuentra su constante (se renombró y la tabla quedó ciega).
+   3. Unicidad de ?v= dentro de despacho3d/: cada módulo/hoja destino (.mjs/.js/.css) debe llevar una
+      sola etiqueta base v= en todos sus importadores/HTML de despacho3d/ (ignorando &retry=...). --check
+      falla con código 1 si detecta 2 o más etiquetas divergentes para el mismo archivo destino.
 
-   Todavía fuera de la tabla (decisión pendiente, no un olvido): los imports con ?v= propio dentro de
-   despacho3d/ (cada módulo lleva el suyo), os/load-plan-boot.js y os/load-plan.mjs (imports v2p*),
+   Todavía fuera de la tabla de versiones.json: os/load-plan-boot.js y os/load-plan.mjs (imports v2p*),
    os/salud-catalogo.json (dato, no código) y vendor/html2canvas (?v=1.4.1 es la versión real de la librería). */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -223,6 +225,89 @@ function procesarJs(archivo, texto, reglas, versiones) {
   return { salida: aplicarEdiciones(texto, ediciones), referencias, faltantes };
 }
 
+/* ───────────── unicidad de ?v= en despacho3d/ (H3) ───────────── */
+
+const RE_REF_DESPACHO = /(['"`])((?:\.\.?\/|[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+\.(?:mjs|js|css))(\?[^'"`\s#]*)?(?:#[^'"`\s]*)?\1/g;
+
+function enmascararComentarios(texto, ext) {
+  const mantenerLineas = s => s.replace(/[^\n]/g, ' ');
+  if (ext === '.html') return texto.replace(/<!--[\s\S]*?-->/g, mantenerLineas);
+  if (ext === '.css') return texto.replace(/\/\*[\s\S]*?\*\//g, mantenerLineas);
+  return texto
+    .replace(/\/\*[\s\S]*?\*\//g, mantenerLineas)
+    .replace(/(^|[^:\\])\/\/[^\n]*/g, (m, pre) => pre + mantenerLineas(m.slice(pre.length)));
+}
+
+function extraerEtiquetaV(query) {
+  if (!query) return null;
+  const m = /(?:^\?|&)v=([^&#]*)/.exec(query);
+  return m ? m[1] : null;
+}
+
+function recorrerDespacho(dirActual, raizDespacho, salida = []) {
+  let entradas;
+  try { entradas = fs.readdirSync(dirActual, { withFileTypes: true }); } catch (_e) { return salida; }
+  for (const entrada of entradas.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+    const completo = path.join(dirActual, entrada.name);
+    if (entrada.isDirectory()) {
+      if (entrada.name === 'vendor') continue;
+      recorrerDespacho(completo, raizDespacho, salida);
+    } else if (entrada.isFile() && /\.(?:html|mjs|js|css)$/i.test(entrada.name)) {
+      salida.push(path.relative(raizDespacho, completo).replace(/\\/g, '/'));
+    }
+  }
+  return salida;
+}
+
+function auditarDespachoUnicidad(raiz) {
+  const dirDespacho = path.join(raiz, 'despacho3d');
+  let stat;
+  try { stat = fs.statSync(dirDespacho); } catch (_e) { return []; }
+  if (!stat.isDirectory()) return [];
+
+  const archivos = recorrerDespacho(dirDespacho, dirDespacho);
+  const destinos = new Map(); // 'despacho3d/<rel>' -> Map<tag|null, Array<{archivo, linea, spec}>>
+
+  for (const rel of archivos) {
+    const abs = path.join(dirDespacho, rel);
+    const ext = path.extname(rel).toLowerCase();
+    const original = fs.readFileSync(abs, 'utf8');
+    const limpio = enmascararComentarios(original, ext);
+    const dirRel = path.posix.dirname(rel);
+    for (const m of limpio.matchAll(RE_REF_DESPACHO)) {
+      const rawPath = m[2];
+      const query = m[3] || '';
+      if (/^(?:[a-z][a-z0-9+.-]*:|\/)/i.test(rawPath) || rawPath.includes('${')) continue;
+      const resuelto = path.posix.normalize(path.posix.join(dirRel === '.' ? '' : dirRel, rawPath));
+      if (!resuelto || resuelto === '..' || resuelto.startsWith('../')) continue;
+      const absDestino = path.join(dirDespacho, resuelto);
+      const existe = fs.existsSync(absDestino) && fs.statSync(absDestino).isFile();
+      if (!existe && !/^\.\.?\//.test(rawPath)) continue;
+      const tag = extraerEtiquetaV(query);
+      if (tag && tag.includes('${')) continue;
+      const claveDestino = 'despacho3d/' + resuelto;
+      if (!destinos.has(claveDestino)) destinos.set(claveDestino, new Map());
+      const porTag = destinos.get(claveDestino);
+      if (!porTag.has(tag)) porTag.set(tag, []);
+      porTag.get(tag).push({
+        archivo: 'despacho3d/' + rel,
+        linea: lineaDe(original, m.index),
+        spec: rawPath + query
+      });
+    }
+  }
+
+  const skew = [];
+  for (const [destino, porTag] of [...destinos.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))) {
+    if (porTag.size <= 1) continue;
+    const etiquetas = [...porTag.entries()]
+      .sort((a, b) => String(a[0] ?? '').localeCompare(String(b[0] ?? '')))
+      .map(([etiqueta, ubicaciones]) => ({ etiqueta, ubicaciones }));
+    skew.push({ destino, etiquetas });
+  }
+  return skew;
+}
+
 /* ───────────── orquestación ───────────── */
 
 function leerTexto(raiz, relativo) {
@@ -246,7 +331,8 @@ function auditar(raiz, reglas = REGLAS_JS) {
     const { salida, referencias, faltantes } = procesarJs(ruta, original, reglas, versiones);
     archivos.push({ ruta, original, salida, referencias, faltantes });
   }
-  return { versiones, archivos };
+  const despachoSkew = auditarDespachoUnicidad(raiz);
+  return { versiones, archivos, despachoSkew };
 }
 
 function describirTag(actual) {
@@ -270,7 +356,7 @@ function main(argv = process.argv.slice(2), io = { log: console.log, error: cons
   try { opciones = leerArgumentos(argv); } catch (e) { io.error(e.message + '\n' + USO); return 2; }
   let resultado;
   try { resultado = auditar(opciones.raiz); } catch (e) { io.error('versiones: ' + e.message); return 1; }
-  const { versiones, archivos } = resultado;
+  const { versiones, archivos, despachoSkew = [] } = resultado;
   const cabecera = 'propia=' + versiones.propia + ' potenciales=' + versiones.potenciales;
   const referencias = archivos.reduce((n, a) => n + a.referencias.length, 0);
   const faltantes = archivos.flatMap(a => a.faltantes.map(nombre => a.ruta + ': la regla "' + nombre + '" ya no encuentra su constante (¿se renombró? actualiza REGLAS_JS en scripts/versiones.cjs)'));
@@ -280,11 +366,18 @@ function main(argv = process.argv.slice(2), io = { log: console.log, error: cons
   if (opciones.check) {
     for (const a of desviadas) for (const r of a.referencias.filter(x => x.cambia)) io.log(a.ruta + ':' + r.linea + ': ' + describirTag(r.actual) + ' (esperado ' + r.esperado + ') · ' + r.destino);
     for (const aviso of faltantes) io.log(aviso);
-    if (desviaciones || faltantes.length) {
-      io.log('versiones: ' + desviaciones + ' etiqueta(s) fuera de ' + ARCHIVO_VERSIONES + ' en ' + desviadas.length + ' archivo(s)' + (faltantes.length ? ' y ' + faltantes.length + ' regla(s) sin constante' : '') + '. Corrige con: node scripts/versiones.cjs --aplicar');
+    for (const s of despachoSkew) {
+      const detalle = s.etiquetas.map(e => 'v=' + describirTag(e.etiqueta) + ' [' + e.ubicaciones.map(u => u.archivo + ':' + u.linea).join(', ') + ']').join(' vs ');
+      io.log(s.destino + ': etiquetas ?v= divergentes en despacho3d/ -> ' + detalle);
+    }
+    if (desviaciones || faltantes.length || despachoSkew.length) {
+      io.log('versiones: ' + desviaciones + ' etiqueta(s) fuera de ' + ARCHIVO_VERSIONES + ' en ' + desviadas.length + ' archivo(s)' +
+        (faltantes.length ? ', ' + faltantes.length + ' regla(s) sin constante' : '') +
+        (despachoSkew.length ? ', ' + despachoSkew.length + ' módulo(s) con ?v= divergente en despacho3d/' : '') +
+        (desviaciones ? '. Corrige con: node scripts/versiones.cjs --aplicar' : '. Unifica las etiquetas ?v= divergentes en despacho3d/.'));
       return 1;
     }
-    io.log('versiones: ' + referencias + ' referencias en ' + archivos.length + ' archivos con ' + cabecera + ': correcto');
+    io.log('versiones: ' + referencias + ' referencias en ' + archivos.length + ' archivos con ' + cabecera + ' (0 desfases ?v= en despacho3d/): correcto');
     return 0;
   }
 
@@ -302,4 +395,4 @@ function main(argv = process.argv.slice(2), io = { log: console.log, error: cons
 
 if (require.main === module) process.exitCode = main();
 
-module.exports = { REGLAS_JS, ARCHIVO_VERSIONES, validarVersiones, leerVersiones, claseDeDestino, conEtiqueta, procesarHtml, procesarJs, paginasHtml, auditar, main };
+module.exports = { REGLAS_JS, ARCHIVO_VERSIONES, validarVersiones, leerVersiones, claseDeDestino, conEtiqueta, procesarHtml, procesarJs, paginasHtml, extraerEtiquetaV, auditarDespachoUnicidad, auditar, main };
