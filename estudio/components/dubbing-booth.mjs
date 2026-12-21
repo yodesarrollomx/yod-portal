@@ -1,4 +1,4 @@
-// M6-05 (endurecido Ola 3) · YOD Cine — Cabina de Doblaje Familiar (3-2-1 real con MediaRecorder) y Caja de Sonidos SFX
+// M6-05 (R4) · YOD Cine — Cabina de Doblaje Familiar (3-2-1 real con MediaRecorder, persistencia HTTP y reproducción <audio>)
 import {el} from '../lib/estudio-client-core.mjs';
 
 export const SFX_PAD_CATALOG = Object.freeze([
@@ -30,6 +30,56 @@ export function playSfxTone(freq = 523.25) {
   } catch {
     return false;
   }
+}
+
+export function blobToDataUrl(blob) {
+  if (!blob) return Promise.resolve(null);
+  if (typeof FileReader === 'function') {
+    return new Promise(resolve => {
+      const reader = new FileReader();
+      reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(blob);
+    });
+  }
+  if (typeof blob.arrayBuffer === 'function' && typeof Buffer !== 'undefined') {
+    return blob.arrayBuffer().then(ab => {
+      const mime = String(blob.type || 'audio/webm').split(';')[0];
+      return `data:${mime};base64,${Buffer.from(ab).toString('base64')}`;
+    });
+  }
+  return Promise.resolve(null);
+}
+
+export async function uploadDubbingAudio({
+  projectId,
+  sceneId,
+  expectedRevision = 1,
+  audioDataUrl,
+  mimeType = 'audio/webm',
+  label = 'Voz familiar',
+  apiBase = '',
+  authToken = '',
+  fetchImpl = globalThis.fetch
+} = {}) {
+  if (!apiBase || !projectId || !authToken || !audioDataUrl || typeof fetchImpl !== 'function') {
+    return {ok: false, persisted: false, status: 'local_only'};
+  }
+  const resp = await fetchImpl(`${apiBase}/estudio/audio/dubbing`, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json', Authorization: `Bearer ${authToken}`},
+    body: JSON.stringify({
+      projectId,
+      sceneId,
+      expectedRevision,
+      audioDataUrl,
+      mimeType,
+      label
+    })
+  });
+  if (!resp?.ok) return {ok: false, persisted: false, httpStatus: resp?.status || 0};
+  const data = await resp.json();
+  return {ok: Boolean(data?.ok), persisted: Boolean(data?.ok), track: data?.track || null, revision: data?.revision || null};
 }
 
 /**
@@ -88,6 +138,7 @@ export async function startRealDubbingCapture({
 export function renderDubbingBooth({scene, mode, onSfxEvent, onDubbingSaved}) {
   const card = el('section', {class: 'cine-card'});
   const statusEl = el('div', {class: 'cine-muted', 'aria-live': 'polite'});
+  const tracks = Array.isArray(scene?.dubbingTracks) ? scene.dubbingTracks : [];
   let counting = false;
   let activeCapture = null;
 
@@ -132,12 +183,23 @@ export function renderDubbingBooth({scene, mode, onSfxEvent, onDubbingSaved}) {
         clearInterval(timer);
         counting = false;
         const started = await startRealDubbingCapture({
-          onStopped: ({blob, mimeType, chunkCount}) => {
-            statusEl.textContent = chunkCount > 0
-              ? '🎉 ¡Voz familiar grabada!'
-              : 'No se capturó audio; intenta de nuevo.';
-            if (scene && chunkCount > 0) {
-              onDubbingSaved?.(scene.id, {label: 'Voz familiar', mimeType, blob, createdAt: new Date().toISOString()});
+          onStopped: async ({blob, mimeType, chunkCount}) => {
+            if (chunkCount <= 0) {
+              statusEl.textContent = 'No se capturó audio; intenta de nuevo.';
+              return;
+            }
+            const audioDataUrl = await blobToDataUrl(blob);
+            const audioUrl = typeof URL?.createObjectURL === 'function' ? URL.createObjectURL(blob) : null;
+            statusEl.textContent = '🎉 ¡Voz familiar guardada!';
+            if (scene) {
+              onDubbingSaved?.(scene.id, {
+                label: 'Voz familiar',
+                mimeType,
+                sizeBytes: blob?.size ?? null,
+                audioUrl,
+                audioDataUrl,
+                createdAt: new Date().toISOString()
+              });
             }
           }
         });
@@ -154,6 +216,16 @@ export function renderDubbingBooth({scene, mode, onSfxEvent, onDubbingSaved}) {
   });
 
   card.appendChild(el('div', {class: 'cine-row', style: 'margin-bottom:12px;'}, [recBtn, stopBtn, statusEl]));
+
+  if (tracks.length) {
+    card.appendChild(el('div', {class: 'cine-row', style: 'margin-bottom:12px;flex-direction:column;align-items:stretch;'}, tracks.map(tr => {
+      const src = tr.audioUrl || tr.audioDataUrl || tr.mediaUrl || '';
+      return el('div', {class: 'cine-row', style: 'justify-content:space-between;'}, [
+        el('span', {class: 'cine-pill', text: `🎙️ ${tr.label || 'Voz familiar'}`}),
+        src ? el('audio', {controls: true, src, preload: 'metadata'}) : el('span', {class: 'cine-muted', text: 'Audio guardado'})
+      ]);
+    })));
+  }
 
   const padRow = el('div', {class: 'cine-grid'}, SFX_PAD_CATALOG.map(sfx =>
     el('button', {

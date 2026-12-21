@@ -317,6 +317,9 @@ export async function regenerateTakeLastFrameAfterTrim({
 
   const lastFrameRef = `E${String(scene.order).padStart(3, '0')}-t${String(take.number || 1).padStart(2, '0')}-tr${trimRevision}.png`;
   let persisted = false;
+  let lastFrameBytes = null;
+  let lastFrameSha256 = null;
+  let lastFrameMediaUrl = null;
   if (apiBase && projectId && authToken && typeof fetchImpl === 'function') {
     const resp = await fetchImpl(`${apiBase}/estudio/takes/continuity-frame`, {
       method: 'POST',
@@ -327,11 +330,20 @@ export async function regenerateTakeLastFrameAfterTrim({
         takeId: take.id,
         expectedRevision,
         lastFrameRef,
+        lastFramePngDataUrl: lastFrameDataUrl,
         lastFrameAtSec: effectiveOut,
         trimRevision
       })
     });
     persisted = Boolean(resp?.ok);
+    if (persisted && typeof resp.json === 'function') {
+      try {
+        const data = await resp.json();
+        lastFrameBytes = data?.take?.lastFrameBytes ?? null;
+        lastFrameSha256 = data?.take?.lastFrameSha256 ?? null;
+        lastFrameMediaUrl = data?.take?.lastFrameMediaUrl ?? null;
+      } catch {}
+    }
   }
   return {
     ok: true,
@@ -339,6 +351,9 @@ export async function regenerateTakeLastFrameAfterTrim({
     lastFrameDataUrl,
     lastFrameRef,
     lastFrameAtSec: effectiveOut,
+    lastFrameBytes,
+    lastFrameSha256,
+    lastFrameMediaUrl,
     trimRevision
   };
 }
@@ -395,6 +410,7 @@ export function renderTakeStudio({
       });
 
       const lastFrameDataUrl = await extractLastFramePngFromFile(file, {trimOutSec: scene.trim?.outSec ?? null});
+      const playbackUrl = typeof URL?.createObjectURL === 'function' ? URL.createObjectURL(file) : null;
       const trimRevision = Number.isInteger(scene.trimRevision) ? scene.trimRevision : 1;
       onAppendTake?.(scene.id, {
         fileName: file.name,
@@ -404,6 +420,7 @@ export function renderTakeStudio({
         storedFileName: uploadRes.storedFileName || null,
         uploadState: uploadRes.complete ? 'uploaded_to_drive' : uploadRes.status,
         uploadedBytes: uploadRes.uploadedBytes || 0,
+        playbackUrl,
         lastFrameDataUrl,
         lastFrameRef: lastFrameDataUrl ? `E${String(scene.order).padStart(3, '0')}-t${String(takes.length + 1).padStart(2, '0')}-tr${trimRevision}.png` : null,
         lastFrameAtSec: scene.trim?.outSec ?? scene.durationSec ?? 10,

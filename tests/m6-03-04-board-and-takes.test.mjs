@@ -209,12 +209,21 @@ test('M6-04 (R3-6): recorte 10s -> 6s invalida PNG previo, regenera nuevo cuadro
     authToken: 'tok',
     expectedRevision: st.revision,
     extractImpl: async (_f, opts) => `data:image/png;base64,NEW_${opts.trimOutSec}S`,
-    fetchImpl: async (url, init) => { persistedCalls.push({url, body: JSON.parse(init.body)}); return {ok: true, status: 200}; }
+    fetchImpl: async (url, init) => {
+      persistedCalls.push({url, body: JSON.parse(init.body)});
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ok: true, take: {lastFrameBytes: 33, lastFrameSha256: 'a'.repeat(64), lastFrameMediaUrl: '/estudio/media/frame?projectId=p1&file=E001-t01-tr2.png'}})
+      };
+    }
   });
   assert.equal(regen.ok, true);
   assert.equal(regen.persisted, true);
   assert.equal(persistedCalls[0].body.trimRevision, 2);
   assert.equal(persistedCalls[0].body.lastFrameAtSec, 6);
+  assert.equal(persistedCalls[0].body.lastFramePngDataUrl, 'data:image/png;base64,NEW_6S');
+  assert.equal(regen.lastFrameBytes, 33);
   applyRegeneratedLastFrameInState(st, 'sc-001', 'tk-1', regen);
   const pkgFresh = buildClientUniversalPackage({scene: st.scenes[1], previousScene: st.scenes[0], characters: st.characters});
   assert.equal(pkgFresh.continuityLastFrameRef, 'E001-t01-tr2.png');

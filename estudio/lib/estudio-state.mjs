@@ -1,6 +1,8 @@
 // M6 (R3-4, R3-5, R3-6) · Estado puro testable para YOD Cine (IDs monotónicos, Undo exacto, trimRevision)
 import {reorderSceneArray} from '../components/storyboard-board.mjs';
 
+export const ESTUDIO_STATE_STORAGE_KEY = 'yod_cine_state_v2';
+
 export function createInitialEstudioState(overrides = {}) {
   return {
     mode: 'kid',
@@ -11,10 +13,12 @@ export function createInitialEstudioState(overrides = {}) {
     revision: 1,
     page: 0,
     nextSceneSeq: 1,
+    currentTimecodeMs: 0,
     undoStack: [],
     activeAvatarId: 'ch-leo',
     selectedSceneId: null,
     filters: {actId: 'all', characterId: 'all', status: 'all'},
+    audio: {musicTracks: [], dubbingTracks: [], sfxEvents: []},
     characters: [
       {
         id: 'ch-leo',
@@ -243,4 +247,125 @@ export function applyRegeneratedLastFrameInState(state, sceneId, takeId, framePa
   state.scenes = nextScenes;
   state.revision += 1;
   return {ok: true, scene: updatedScene, take: updatedTake};
+}
+
+/**
+ * R4 (M6-05): Adjunta una pista de doblaje real a la escena y al timeline de audio (nunca descartar).
+ */
+export function attachDubbingTrackToState(state, sceneId, trackData = {}) {
+  const idx = state.scenes.findIndex(s => s.id === sceneId);
+  if (idx === -1) return {ok: false, code: 'scene_not_found'};
+  if (!state.audio) state.audio = {musicTracks: [], dubbingTracks: [], sfxEvents: []};
+  if (!Array.isArray(state.audio.dubbingTracks)) state.audio.dubbingTracks = [];
+  const num = state.audio.dubbingTracks.length + 1;
+  const track = {
+    id: trackData.id || `dub-${sceneId}-${String(num).padStart(2, '0')}`,
+    sceneId,
+    label: String(trackData.label || 'Voz familiar').slice(0, 80),
+    mimeType: String(trackData.mimeType || 'audio/webm'),
+    sizeBytes: Number.isFinite(Number(trackData.sizeBytes)) ? Number(trackData.sizeBytes) : null,
+    mediaUrl: trackData.mediaUrl || null,
+    audioUrl: trackData.audioUrl || null,
+    audioDataUrl: trackData.audioDataUrl || null,
+    storedFileName: trackData.storedFileName || null,
+    startSec: Number.isFinite(Number(trackData.startSec)) ? Math.max(0, Number(trackData.startSec)) : 0,
+    createdAt: trackData.createdAt || new Date().toISOString()
+  };
+  const nextScenes = [...state.scenes];
+  const scene = nextScenes[idx];
+  nextScenes[idx] = {...scene, dubbingTracks: [...(scene.dubbingTracks || []), track]};
+  state.scenes = nextScenes;
+  state.audio = {
+    ...state.audio,
+    dubbingTracks: [...state.audio.dubbingTracks, track]
+  };
+  state.revision += 1;
+  return {ok: true, track, scene: nextScenes[idx]};
+}
+
+function sanitizeSceneForStorage(scene) {
+  return {
+    ...scene,
+    takes: Array.isArray(scene.takes)
+      ? scene.takes.map(tk => {
+        const copy = {...tk};
+        delete copy.localFile;
+        delete copy.blob;
+        // Las URLs blob: mueren al recargar; conservar referencias persistentes y data URLs.
+        if (typeof copy.playbackUrl === 'string' && copy.playbackUrl.startsWith('blob:')) delete copy.playbackUrl;
+        if (typeof copy.objectUrl === 'string' && copy.objectUrl.startsWith('blob:')) delete copy.objectUrl;
+        return copy;
+      })
+      : [],
+    dubbingTracks: Array.isArray(scene.dubbingTracks)
+      ? scene.dubbingTracks.map(tr => {
+        const copy = {...tr};
+        delete copy.blob;
+        if (typeof copy.audioUrl === 'string' && copy.audioUrl.startsWith('blob:')) delete copy.audioUrl;
+        return copy;
+      })
+      : []
+  };
+}
+
+/**
+ * R4 (M6-03 persistencia): Guarda y restaura el tablero completo al recargar la página.
+ * Por seguridad infantil, al recargar siempre inicia en mode: 'kid'.
+ */
+export function saveEstudioStateSnapshot(state, storage = globalThis.localStorage) {
+  try {
+    if (!storage || typeof storage.setItem !== 'function') return false;
+    const cleanScenes = (state.scenes || []).map(sanitizeSceneForStorage);
+    const snapshot = {
+      schema: 'yod-cine-client-state/v2',
+      revision: Number(state.revision) || 1,
+      nextSceneSeq: Number(state.nextSceneSeq) || 1,
+      selectedSceneId: state.selectedSceneId || null,
+      activeAvatarId: state.activeAvatarId || 'ch-leo',
+      filters: state.filters || {actId: 'all', characterId: 'all', status: 'all'},
+      characters: Array.isArray(state.characters) ? state.characters : [],
+      scenes: cleanScenes,
+      audio: {
+        musicTracks: Array.isArray(state.audio?.musicTracks) ? state.audio.musicTracks : [],
+        dubbingTracks: Array.isArray(state.audio?.dubbingTracks)
+          ? state.audio.dubbingTracks.map(tr => {
+            const copy = {...tr};
+            delete copy.blob;
+            if (typeof copy.audioUrl === 'string' && copy.audioUrl.startsWith('blob:')) delete copy.audioUrl;
+            return copy;
+          })
+          : [],
+        sfxEvents: Array.isArray(state.audio?.sfxEvents) ? state.audio.sfxEvents : []
+      }
+    };
+    storage.setItem(ESTUDIO_STATE_STORAGE_KEY, JSON.stringify(snapshot));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function loadEstudioStateSnapshot(storage = globalThis.localStorage) {
+  try {
+    if (!storage || typeof storage.getItem !== 'function') return null;
+    const raw = storage.getItem(ESTUDIO_STATE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || parsed.schema !== 'yod-cine-client-state/v2' || !Array.isArray(parsed.scenes)) return null;
+    return createInitialEstudioState({
+      mode: 'kid',
+      parentalToken: null,
+      parentalExpiresAt: 0,
+      revision: Number.isInteger(parsed.revision) && parsed.revision >= 1 ? parsed.revision : 1,
+      nextSceneSeq: Number.isInteger(parsed.nextSceneSeq) && parsed.nextSceneSeq >= 1 ? parsed.nextSceneSeq : (parsed.scenes.length + 1),
+      selectedSceneId: parsed.selectedSceneId || null,
+      activeAvatarId: parsed.activeAvatarId || 'ch-leo',
+      filters: parsed.filters || {actId: 'all', characterId: 'all', status: 'all'},
+      characters: Array.isArray(parsed.characters) && parsed.characters.length ? parsed.characters : createInitialEstudioState().characters,
+      scenes: parsed.scenes,
+      audio: parsed.audio || {musicTracks: [], dubbingTracks: [], sfxEvents: []}
+    });
+  } catch {
+    return null;
+  }
 }

@@ -1,4 +1,4 @@
-// M6-06 · YOD Cine — Stickers de reacción táctiles (Modo Niño) y Chinches por mm:ss.ms (Modo Director)
+// M6-06 (R4) · YOD Cine — Stickers de reacción en timecodeMs real (Modo Niño) y Chinches por mm:ss.ms (Modo Director)
 import {el} from '../lib/estudio-client-core.mjs';
 
 export const REACTION_STICKERS = Object.freeze(['⭐', '🔥', '😂', '❤️', '😮']);
@@ -12,35 +12,51 @@ export function formatTimecodeMs(ms = 0) {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(millis).padStart(3, '0')}`;
 }
 
-export function renderTimecodePins({scene, mode, onAddPin, onTogglePinStatus}) {
+export function createReactionStickerPin({sticker, timecodeMs = 0} = {}) {
+  return {
+    id: `pin-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    kind: 'sticker',
+    sticker,
+    timecodeMs: Math.max(0, Math.round(Number(timecodeMs) || 0)),
+    status: 'abierta'
+  };
+}
+
+export function renderTimecodePins({scene, mode, currentTimecodeMs = 0, getCurrentTimecodeMs = null, onAddPin, onTogglePinStatus}) {
   const card = el('section', {class: 'cine-card'});
   if (!scene) return el('div', {hidden: true});
   const pins = Array.isArray(scene.pins) ? scene.pins : [];
+
+  const readTimecode = () => {
+    const val = typeof getCurrentTimecodeMs === 'function' ? getCurrentTimecodeMs() : currentTimecodeMs;
+    return Math.max(0, Math.round(Number(val) || 0));
+  };
 
   card.appendChild(el('h2', {
     style: 'margin:0 0 10px;font-family:var(--font-display);',
     text: mode === 'kid' ? '⭐ ¡Pon una estampa!' : `📍 Chinches por tiempo exacto (${pins.length})`
   }));
 
-  // Stickers táctiles gigantes para niños
+  // Stickers táctiles gigantes para niños (capturan el instante real de reproducción)
   card.appendChild(el('div', {class: 'cine-row', style: 'margin-bottom:12px;'}, REACTION_STICKERS.map(sticker =>
     el('button', {
       type: 'button',
       class: 'cine-btn cine-btn--ghost',
       text: sticker,
       'aria-label': `Reacción ${sticker}`,
-      onClick: () => onAddPin?.(scene.id, {
-        id: `pin-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        kind: 'sticker',
-        sticker,
-        timecodeMs: 0,
-        status: 'abierta'
-      })
+      onClick: () => onAddPin?.(scene.id, createReactionStickerPin({sticker, timecodeMs: readTimecode()}))
     })
   )));
 
   if (mode === 'director') {
-    const tcInput = el('input', {class: 'cine-input', style: 'width:130px;', placeholder: 'ms (ej. 3500)', type: 'number', min: '0', value: '3500'});
+    const tcInput = el('input', {
+      class: 'cine-input',
+      style: 'width:130px;',
+      placeholder: 'ms (ej. 3500)',
+      type: 'number',
+      min: '0',
+      value: String(readTimecode())
+    });
     const noteInput = el('input', {class: 'cine-input', style: 'flex:1;min-width:180px;', placeholder: 'Nota técnica en ese instante…'});
     card.appendChild(el('div', {class: 'cine-row', style: 'margin-bottom:12px;'}, [
       tcInput,
@@ -56,7 +72,7 @@ export function renderTimecodePins({scene, mode, onAddPin, onTogglePinStatus}) {
             id: `pin-${Date.now()}`,
             kind: 'director_pin',
             note: text,
-            timecodeMs: Math.max(0, Number(tcInput.value) || 0),
+            timecodeMs: Math.max(0, Number(tcInput.value) || readTimecode()),
             status: 'abierta'
           });
           noteInput.value = '';

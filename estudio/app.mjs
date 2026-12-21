@@ -1,11 +1,14 @@
-// M6-01..M6-06 (R3 + Ola 3) · YOD Cine — Shell completo (0 PIN en cliente, IDs monotónicos, Undo exacto, trimRevision, Drive resumable)
+// M6-01..M6-06 (R4) · YOD Cine — Shell completo (persistencia recarga, audio doblaje real, timecodeMs en stickers, 0 PIN en cliente)
 import {KID_COPY, canPerformClientAction, el} from './lib/estudio-client-core.mjs';
 import {
   appendSceneToState,
   applyRegeneratedLastFrameInState,
+  attachDubbingTrackToState,
   createInitialEstudioState,
   deleteSceneFromState,
+  loadEstudioStateSnapshot,
   moveSceneInState,
+  saveEstudioStateSnapshot,
   undoLastMoveInState,
   updateSceneTrimInState
 } from './lib/estudio-state.mjs';
@@ -15,14 +18,14 @@ import {renderVoiceStampCreator} from './components/voice-stamp-creator.mjs';
 import {renderStoryboardBoard} from './components/storyboard-board.mjs';
 import {regenerateTakeLastFrameAfterTrim, renderTakeStudio} from './components/take-studio.mjs';
 import {renderSequencePlayer} from './components/sequence-player.mjs';
-import {renderDubbingBooth} from './components/dubbing-booth.mjs';
+import {renderDubbingBooth, uploadDubbingAudio} from './components/dubbing-booth.mjs';
 import {createPremiereTheaterModal} from './components/premiere-theater.mjs';
 import {renderTimecodePins} from './components/timecode-pins.mjs';
 
 const API_BASE = globalThis.YOD_ESTUDIO_API_BASE || '';
 const PROJECT_ID = globalThis.YOD_ESTUDIO_PROJECT_ID || '';
 
-const appState = createInitialEstudioState();
+const appState = loadEstudioStateSnapshot() || createInitialEstudioState();
 const takeFilesByTakeId = new Map();
 
 function isParentalUnlocked() {
@@ -120,6 +123,7 @@ async function triggerFrameRegeneration(sceneId, takeId) {
 }
 
 function render() {
+  saveEstudioStateSnapshot(appState);
   document.documentElement.setAttribute('data-mode', appState.mode);
   root.replaceChildren();
   const activeAvatar = appState.characters.find(c => c.id === appState.activeAvatarId) || appState.characters[0];
@@ -199,6 +203,7 @@ function render() {
     mode: appState.mode,
     selectedSceneId: appState.selectedSceneId,
     onOpenPremiere: () => premiereModal.open({title: 'Nuestra Película Familiar', scenes: appState.scenes, characters: appState.characters}),
+    onPlaybackTimeChange: (_sceneId, ms) => { appState.currentTimecodeMs = ms; },
     onUpdateSceneEdit: async (sceneId, patch) => {
       if (patch?.trim) {
         const trimmed = updateSceneTrimInState(appState, sceneId, patch.trim);
@@ -255,13 +260,49 @@ function render() {
     root.appendChild(renderDubbingBooth({
       scene: selectedScene,
       mode: appState.mode,
-      onSfxEvent: ev => { appState.notice = `🔊 Sonido ${ev.label} agregado.`; },
-      onDubbingSaved: () => { appState.notice = '🎙️ ¡Voz familiar guardada!'; render(); }
+      onSfxEvent: ev => {
+        appState.audio = {
+          ...(appState.audio || {musicTracks: [], dubbingTracks: [], sfxEvents: []}),
+          sfxEvents: [...(appState.audio?.sfxEvents || []), ev]
+        };
+        saveEstudioStateSnapshot(appState);
+        appState.notice = `🔊 Sonido ${ev.label} agregado.`;
+      },
+      onDubbingSaved: async (sceneId, dubbingData) => {
+        const expectedServerRev = appState.revision;
+        const attached = attachDubbingTrackToState(appState, sceneId, dubbingData);
+        if (!attached.ok) return;
+        appState.notice = '🎙️ ¡Voz familiar guardada!';
+        render();
+        const authToken = globalThis.YOD_ESTUDIO_SESSION_TOKEN || '';
+        if (API_BASE && PROJECT_ID && authToken && dubbingData?.audioDataUrl) {
+          const uploaded = await uploadDubbingAudio({
+            projectId: PROJECT_ID,
+            sceneId,
+            expectedRevision: expectedServerRev,
+            audioDataUrl: dubbingData.audioDataUrl,
+            mimeType: dubbingData.mimeType,
+            label: dubbingData.label,
+            apiBase: API_BASE,
+            authToken
+          });
+          if (uploaded.persisted && uploaded.track?.mediaUrl) {
+            appState.scenes = appState.scenes.map(s => s.id !== sceneId ? s : {
+              ...s,
+              dubbingTracks: (s.dubbingTracks || []).map(tr => tr.id === attached.track.id ? {...tr, mediaUrl: uploaded.track.mediaUrl, storedFileName: uploaded.track.storedFileName} : tr)
+            });
+            if (Number.isInteger(uploaded.revision)) appState.revision = uploaded.revision;
+            appState.notice = '🎙️ ¡Voz familiar guardada y respaldada!';
+            render();
+          }
+        }
+      }
     }));
 
     root.appendChild(renderTimecodePins({
       scene: selectedScene,
       mode: appState.mode,
+      getCurrentTimecodeMs: () => appState.currentTimecodeMs,
       onAddPin: (sceneId, pin) => {
         appState.scenes = appState.scenes.map(s => s.id === sceneId ? {...s, pins: [...(s.pins || []), pin]} : s);
         appState.revision += 1;

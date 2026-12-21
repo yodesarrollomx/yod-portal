@@ -1,8 +1,29 @@
-// M6-05 (endurecido Ola 3) · YOD Cine — Sala de Estreno a pantalla completa (telón, cuenta regresiva, avance de escenas y créditos)
+// M6-05 (R4) · YOD Cine — Sala de Estreno a pantalla completa (reproducción real <video> + doblaje <audio> + créditos)
 import {el} from '../lib/estudio-client-core.mjs';
+import {resolveSceneVideoSrc} from './sequence-player.mjs';
+
+export function resolveSceneDubbingSrc(scene) {
+  const tracks = Array.isArray(scene?.dubbingTracks) ? scene.dubbingTracks : [];
+  if (!tracks.length) return '';
+  const latest = tracks[tracks.length - 1];
+  return latest?.audioUrl || latest?.audioDataUrl || latest?.mediaUrl || '';
+}
 
 export function createPremiereTheaterModal() {
   const stage = el('div', {class: 'cine-premiere-stage'});
+  const videoEl = el('video', {
+    'data-slot': 'premiere',
+    controls: true,
+    playsInline: true,
+    hidden: true,
+    style: 'width:100%;max-height:58vh;border-radius:14px;background:#090d1a;margin-bottom:10px;'
+  });
+  const dubAudioEl = el('audio', {
+    'data-slot': 'premiere-dub',
+    hidden: true,
+    preload: 'auto'
+  });
+
   let countdownTimer = null;
   let currentScenes = [];
   let currentCharacters = [];
@@ -16,7 +37,50 @@ export function createPremiereTheaterModal() {
     }
   }
 
+  function releaseMedia() {
+    videoEl.pause?.();
+    videoEl.removeAttribute?.('src');
+    if ('src' in videoEl) videoEl.src = '';
+    videoEl.load?.();
+    videoEl.hidden = true;
+
+    dubAudioEl.pause?.();
+    dubAudioEl.removeAttribute?.('src');
+    if ('src' in dubAudioEl) dubAudioEl.src = '';
+    dubAudioEl.load?.();
+  }
+
+  videoEl.addEventListener?.('ended', () => {
+    if (sceneIndex + 1 < currentScenes.length) {
+      sceneIndex += 1;
+      renderScene();
+    } else {
+      renderCredits();
+    }
+  });
+  videoEl.addEventListener?.('timeupdate', () => {
+    const sc = currentScenes[sceneIndex];
+    const outSec = Number(sc?.trim?.outSec);
+    if (Number.isFinite(outSec) && outSec > 0 && videoEl.currentTime >= outSec) {
+      videoEl.pause?.();
+      dubAudioEl.pause?.();
+      if (sceneIndex + 1 < currentScenes.length) {
+        sceneIndex += 1;
+        renderScene();
+      } else {
+        renderCredits();
+      }
+    }
+  });
+  videoEl.addEventListener?.('play', () => {
+    if (dubAudioEl.src) dubAudioEl.play?.()?.catch?.(() => {});
+  });
+  videoEl.addEventListener?.('pause', () => {
+    dubAudioEl.pause?.();
+  });
+
   function renderCredits() {
+    releaseMedia();
     stage.replaceChildren(
       el('div', {class: 'cine-curtain-banner', text: '👏 ¡FIN DEL ESTRENO!'}),
       el('h2', {style: 'margin:10px 0;font-family:var(--font-display);color:#ffc93c;text-align:center;', text: currentTitle}),
@@ -31,10 +95,37 @@ export function createPremiereTheaterModal() {
       return;
     }
     const sc = currentScenes[sceneIndex];
+    const videoSrc = resolveSceneVideoSrc(sc);
+    const dubSrc = resolveSceneDubbingSrc(sc);
+
+    if (videoSrc) {
+      videoEl.src = videoSrc;
+      videoEl.hidden = false;
+      videoEl.currentTime = Number(sc.trim?.inSec || 0);
+    } else {
+      videoEl.pause?.();
+      videoEl.removeAttribute?.('src');
+      if ('src' in videoEl) videoEl.src = '';
+      videoEl.hidden = true;
+    }
+
+    if (dubSrc) {
+      dubAudioEl.src = dubSrc;
+    } else {
+      dubAudioEl.pause?.();
+      dubAudioEl.removeAttribute?.('src');
+      if ('src' in dubAudioEl) dubAudioEl.src = '';
+    }
+
+    const mediaBlock = videoSrc
+      ? videoEl
+      : el('div', {style: 'font-size:2.4rem;text-align:center;margin-bottom:10px;', text: `${sc.place?.icon || '🎬'} ${sc.emotion?.icon || ''}`});
+
     stage.replaceChildren(
       el('div', {class: 'cine-curtain-banner', text: `🎬 Escena ${sceneIndex + 1} de ${currentScenes.length}`}),
       el('h2', {style: 'margin:12px 0;font-family:var(--font-display);color:#ffc93c;text-align:center;', text: sc.title || `Escena ${sc.order}`}),
-      el('div', {style: 'font-size:2.4rem;text-align:center;margin-bottom:10px;', text: `${sc.place?.icon || '🎬'} ${sc.emotion?.icon || ''}`}),
+      mediaBlock,
+      dubAudioEl,
       el('div', {class: 'cine-row', style: 'justify-content:center;'}, [
         el('button', {
           type: 'button',
@@ -55,6 +146,7 @@ export function createPremiereTheaterModal() {
 
   function close() {
     clearTimers();
+    releaseMedia();
     backdrop.hidden = true;
     stage.replaceChildren();
   }
@@ -81,8 +173,11 @@ export function createPremiereTheaterModal() {
 
   return {
     element: backdrop,
+    getVideoElement: () => videoEl,
+    getDubbingAudioElement: () => dubAudioEl,
     open({title = 'Nuestra Película', scenes = [], characters = [], skipCountdown = false}) {
       clearTimers();
+      releaseMedia();
       currentTitle = title;
       currentScenes = [...scenes].sort((a, b) => (a.order || 0) - (b.order || 0));
       currentCharacters = characters;
