@@ -20,6 +20,9 @@ export function createInitialEstudioState(overrides = {}) {
     selectedSceneId: null,
     filters: {actId: 'all', characterId: 'all', status: 'all'},
     audio: {musicTracks: [], dubbingTracks: [], sfxEvents: []},
+    stage: 'story',
+    film: {title: '', logline: '', director: '', subtitles: true, musicVolume: 0.6},
+    trash: [],
     characters: [
       {
         id: 'ch-leo',
@@ -69,7 +72,11 @@ export function generateNextSceneId(state) {
 
 export function appendSceneToState(state, payload = {}, activeAvatar = null) {
   const newId = generateNextSceneId(state);
-  const order = state.scenes.length + 1;
+  // Con acto elegido, la escena entra al final de ESE acto; sin él, al final de la película.
+  const wantedAct = /^act-[123]$/.test(payload.actId || '') ? payload.actId : null;
+  let insertAt = state.scenes.length;
+  if (wantedAct) while (insertAt > 0 && String(state.scenes[insertAt - 1].actId || 'act-1') > wantedAct) insertAt -= 1;
+  const order = insertAt + 1;
   const selectedCharIds = Array.isArray(payload.selectedCharIds) ? payload.selectedCharIds : [];
   const place = payload.place || {id: 'casa', icon: '🏡', label: 'Casa'};
   const emotion = payload.emotion || {id: 'alegre', icon: '😄', label: 'Muy felices'};
@@ -78,9 +85,9 @@ export function appendSceneToState(state, payload = {}, activeAvatar = null) {
 
   const scene = {
     id: newId,
-    actId: order <= 15 ? 'act-1' : order <= 40 ? 'act-2' : 'act-3',
+    actId: wantedAct || (order <= 15 ? 'act-1' : order <= 40 ? 'act-2' : 'act-3'),
     order,
-    title: spokenText || `${place.icon} ${place.label} · ${emotion.icon}`,
+    title: spokenText.slice(0, 160) || `${place.icon} ${place.label} · ${emotion.icon}`,
     place,
     emotion,
     shot,
@@ -97,7 +104,7 @@ export function appendSceneToState(state, payload = {}, activeAvatar = null) {
     trimRevision: 1,
     compiledPrompt: payload.compiledPrompt || ''
   };
-  state.scenes = [...state.scenes, scene];
+  state.scenes = [...state.scenes.slice(0, insertAt), scene, ...state.scenes.slice(insertAt)].map((s, i) => (s.order === i + 1 ? s : {...s, order: i + 1}));
   state.selectedSceneId = newId;
   state.revision += 1;
   return scene;
@@ -138,11 +145,18 @@ export function moveSceneInState(state, fromIdx, toIdx) {
     sceneId: moved.id,
     fromIdx,
     toIdx,
+    prevActId: moved.actId,
     prevBeforeId: fromIdx > 0 ? state.scenes[fromIdx - 1].id : null,
     prevAfterId: fromIdx + 1 < state.scenes.length ? state.scenes[fromIdx + 1].id : null
   };
   state.undoStack = [...state.undoStack.slice(-19), entry];
-  state.scenes = reorderSceneArray(state.scenes, fromIdx, toIdx);
+  const next = reorderSceneArray(state.scenes, fromIdx, toIdx);
+  // La escena movida toma el acto donde quedó, para que los actos nunca se revuelvan.
+  const before = next[toIdx - 1]?.actId; const after = next[toIdx + 1]?.actId; let act = next[toIdx].actId;
+  if (before && act < before) act = before;
+  if (after && act > after) act = after;
+  next[toIdx] = {...next[toIdx], actId: act};
+  state.scenes = next;
   state.revision += 1;
   return true;
 }
@@ -172,7 +186,7 @@ export function undoLastMoveInState(state) {
     insertAt = Math.min(Math.max(0, entry.fromIdx), remaining.length);
   }
 
-  remaining.splice(insertAt, 0, moved);
+  remaining.splice(insertAt, 0, entry.prevActId ? {...moved, actId: entry.prevActId} : moved);
   state.scenes = remaining.map((s, i) => ({...s, order: i + 1}));
   state.revision += 1;
   return {ok: true, sceneId: entry.sceneId, restoredIndex: insertAt};
@@ -297,6 +311,78 @@ export function attachDubbingTrackToState(state, sceneId, trackData = {}) {
   return {ok: true, track, scene: nextScenes[idx]};
 }
 
+const obj = v => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
+const list = v => (Array.isArray(v) ? v.filter(obj) : []);
+const fin = (v, d) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
+
+/** Repara lo guardado: un dato dañado se corrige o se descarta, nunca tumba la pantalla. */
+export function repairScenes(rawScenes) {
+  const seen = new Set();
+  let act = 'act-1';
+  return list(rawScenes).filter(s => typeof s.id === 'string' && s.id && !seen.has(s.id) && seen.add(s.id)).map((s, i) => {
+    act = /^act-[123]$/.test(s.actId) ? s.actId : act;
+    const durationSec = Math.max(0.1, fin(s.durationSec, 10));
+    const takes = list(s.takes).filter(t => typeof t.id === 'string');
+    const inSec = Math.max(0, fin(s.trim?.inSec, 0)); const outSec = fin(s.trim?.outSec, durationSec);
+    return {
+      ...s, order: i + 1, actId: act, title: String(s.title ?? `Escena ${i + 1}`).slice(0, 160), durationSec, takes,
+      activeTakeId: takes.some(t => t.id === s.activeTakeId) ? s.activeTakeId : (takes[takes.length - 1]?.id || null),
+      trim: outSec > inSec ? {inSec, outSec} : {inSec: 0, outSec: durationSec},
+      transition: ['cut', 'fade', 'dissolve', 'cartoon_iris'].includes(s.transition) ? s.transition : 'cut',
+      place: obj(s.place) || {id: 'casa', icon: '🏡', label: 'Casa'}, emotion: obj(s.emotion) || {id: 'alegre', icon: '😄', label: 'Felices'}, shot: obj(s.shot) || {id: 'lejos', icon: '🔭', label: 'Lejos'},
+      characterRefs: Array.isArray(s.characterRefs) ? s.characterRefs.filter(x => typeof x === 'string') : [],
+      pins: list(s.pins), dubbingTracks: list(s.dubbingTracks)
+    };
+  });
+}
+
+/** Al medir la duración real de una toma, la escena y el recorte se ajustan a ella. */
+export function fitSceneToTake(state, sceneId, takeId) {
+  state.scenes = state.scenes.map(s => {
+    if (s.id !== sceneId) return s;
+    const d = Number(s.takes?.find(t => t.id === takeId)?.durationSec);
+    return d > 0 ? {...s, durationSec: d, trim: {inSec: 0, outSec: d}, trimRevision: (s.trimRevision || 1) + 1} : s;
+  });
+  state.revision += 1;
+}
+
+/** Quitar una escena la manda a la papelera con sus sonidos; se puede regresar. */
+export function trashScene(state, sceneId) {
+  const index = state.scenes.findIndex(s => s.id === sceneId);
+  if (index < 0) return {ok: false};
+  const item = {scene: state.scenes[index], index, sfx: (state.audio?.sfxEvents || []).filter(e => e?.sceneId === sceneId), dubs: (state.audio?.dubbingTracks || []).filter(e => e?.sceneId === sceneId)};
+  const all = [item, ...(state.trash || [])];
+  state.trash = all.slice(0, 20);
+  deleteSceneFromState(state, sceneId);
+  state.selectedSceneId = state.scenes[Math.min(index, state.scenes.length - 1)]?.id || null;
+  return {ok: true, purged: all.slice(20)};
+}
+export function restoreFromTrash(state, sceneId = null) {
+  const at = sceneId ? (state.trash || []).findIndex(x => x.scene?.id === sceneId) : 0;
+  const item = state.trash?.[at];
+  if (!item?.scene) return {ok: false};
+  state.trash = state.trash.filter((_, i) => i !== at);
+  const next = [...state.scenes];
+  let index = Math.min(item.index, next.length);
+  while (index > 0 && next[index - 1].actId > item.scene.actId) index -= 1;
+  while (index < next.length && next[index].actId < item.scene.actId) index += 1;
+  next.splice(index, 0, item.scene);
+  state.scenes = next.map((s, i) => ({...s, order: i + 1}));
+  state.audio = {...state.audio, sfxEvents: [...(state.audio?.sfxEvents || []), ...(item.sfx || [])], dubbingTracks: [...(state.audio?.dubbingTracks || []), ...(item.dubs || [])]};
+  state.selectedSceneId = item.scene.id;
+  state.revision += 1;
+  return {ok: true, sceneId: item.scene.id};
+}
+
+function slimTrack(tr) {
+  const copy = {...tr};
+  delete copy.blob;
+  // La voz ya vive en la caja grande del navegador (IndexedDB): no se repite en la chica.
+  if (copy.localAudioCacheKey) delete copy.audioDataUrl;
+  if (typeof copy.audioUrl === 'string' && copy.audioUrl.startsWith('blob:')) delete copy.audioUrl;
+  return copy;
+}
+
 function sanitizeSceneForStorage(scene) {
   return {
     ...scene,
@@ -305,20 +391,15 @@ function sanitizeSceneForStorage(scene) {
         const copy = {...tk};
         delete copy.localFile;
         delete copy.blob;
+        delete copy.missing;
+        if (copy.frameCached) delete copy.lastFrameDataUrl;
         // Las URLs blob: mueren al recargar; conservar mediaUrl, videoUrl, driveFileId y localVideoCacheKey.
         if (typeof copy.playbackUrl === 'string' && copy.playbackUrl.startsWith('blob:')) delete copy.playbackUrl;
         if (typeof copy.objectUrl === 'string' && copy.objectUrl.startsWith('blob:')) delete copy.objectUrl;
         return copy;
       })
       : [],
-    dubbingTracks: Array.isArray(scene.dubbingTracks)
-      ? scene.dubbingTracks.map(tr => {
-        const copy = {...tr};
-        delete copy.blob;
-        if (typeof copy.audioUrl === 'string' && copy.audioUrl.startsWith('blob:')) delete copy.audioUrl;
-        return copy;
-      })
-      : []
+    dubbingTracks: Array.isArray(scene.dubbingTracks) ? scene.dubbingTracks.map(slimTrack) : []
   };
 }
 
@@ -337,18 +418,14 @@ export function saveEstudioStateSnapshot(state, storage = globalThis.localStorag
       selectedSceneId: state.selectedSceneId || null,
       activeAvatarId: state.activeAvatarId || 'ch-leo',
       filters: state.filters || {actId: 'all', characterId: 'all', status: 'all'},
+      stage: state.stage || 'story',
+      film: state.film || {},
+      trash: (state.trash || []).map(x => ({...x, scene: sanitizeSceneForStorage(x.scene), dubs: (x.dubs || []).map(slimTrack)})),
       characters: Array.isArray(state.characters) ? state.characters : [],
       scenes: cleanScenes,
       audio: {
         musicTracks: Array.isArray(state.audio?.musicTracks) ? state.audio.musicTracks : [],
-        dubbingTracks: Array.isArray(state.audio?.dubbingTracks)
-          ? state.audio.dubbingTracks.map(tr => {
-            const copy = {...tr};
-            delete copy.blob;
-            if (typeof copy.audioUrl === 'string' && copy.audioUrl.startsWith('blob:')) delete copy.audioUrl;
-            return copy;
-          })
-          : [],
+        dubbingTracks: Array.isArray(state.audio?.dubbingTracks) ? state.audio.dubbingTracks.map(slimTrack) : [],
         sfxEvents: Array.isArray(state.audio?.sfxEvents) ? state.audio.sfxEvents : []
       }
     };
@@ -364,20 +441,30 @@ export function loadEstudioStateSnapshot(storage = globalThis.localStorage) {
     if (!storage || typeof storage.getItem !== 'function') return null;
     const raw = storage.getItem(ESTUDIO_STATE_STORAGE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (!parsed || parsed.schema !== 'yod-cine-client-state/v2' || !Array.isArray(parsed.scenes)) return null;
+    let parsed = null;
+    try { parsed = JSON.parse(raw); } catch {}
+    if (!parsed || parsed.schema !== 'yod-cine-client-state/v2' || !Array.isArray(parsed.scenes)) {
+      // Se aparta una copia antes de empezar de nuevo: nunca se pisa trabajo en silencio.
+      try { storage.setItem(`${ESTUDIO_STATE_STORAGE_KEY}_apartado`, raw); } catch {}
+      return null;
+    }
+    const scenes = repairScenes(parsed.scenes);
+    const base = createInitialEstudioState();
     return createInitialEstudioState({
       mode: 'kid',
       parentalToken: null,
       parentalExpiresAt: 0,
       revision: Number.isInteger(parsed.revision) && parsed.revision >= 1 ? parsed.revision : 1,
       nextSceneSeq: Number.isInteger(parsed.nextSceneSeq) && parsed.nextSceneSeq >= 1 ? parsed.nextSceneSeq : (parsed.scenes.length + 1),
-      selectedSceneId: parsed.selectedSceneId || null,
+      selectedSceneId: scenes.some(x => x.id === parsed.selectedSceneId) ? parsed.selectedSceneId : (scenes[0]?.id || null),
+      stage: typeof parsed.stage === 'string' ? parsed.stage : 'story',
+      film: {...base.film, ...(obj(parsed.film) || {})},
+      trash: list(parsed.trash).filter(x => obj(x.scene)).map(x => ({...x, scene: repairScenes([x.scene])[0]})).filter(x => x.scene),
       activeAvatarId: parsed.activeAvatarId || 'ch-leo',
       filters: parsed.filters || {actId: 'all', characterId: 'all', status: 'all'},
-      characters: Array.isArray(parsed.characters) && parsed.characters.length ? parsed.characters : createInitialEstudioState().characters,
-      scenes: parsed.scenes,
-      audio: parsed.audio || {musicTracks: [], dubbingTracks: [], sfxEvents: []}
+      characters: list(parsed.characters).filter(c => c.id && c.name).length ? list(parsed.characters).filter(c => c.id && c.name) : base.characters,
+      scenes,
+      audio: {musicTracks: list(parsed.audio?.musicTracks), dubbingTracks: list(parsed.audio?.dubbingTracks), sfxEvents: list(parsed.audio?.sfxEvents)}
     });
   } catch {
     return null;

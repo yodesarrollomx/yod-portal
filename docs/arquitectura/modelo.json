@@ -17723,6 +17723,28 @@
         "Cualquier escritura que sí aparece en el día sigue invalidando su memoria rápida.",
         "No cambian decisiones, permisos, gasto ni publicación."
       ]
+    },
+    {
+      "id": "CHG-M6-YOD-CINE-MESA-20261221",
+      "components": [
+        "SYS-YOD-OS"
+      ],
+      "proposal": "YOD Cine: reestructurar la pantalla como mesa de edición en siete etapas (guion, reparto, escenas, tomas, montaje, sonido, estreno) con un monitor y una línea de tiempo fijos. Un motor único reproduce la película completa con transiciones, voces, efectos y música, muestra el cuadro de storyboard cuando falta un video y guarda la película como archivo en el equipo. Corrige 25 de 30 pruebas de estrés que fallaban en d044139.",
+      "approval": "Dirección pidió en chat el 21-dic-2026 (14:50 HMO) tronarlo, corregirlo y reestructurarlo. La publicación espera su visto bueno.",
+      "status": "propuesto",
+      "tests": [
+        "node --test tests/m6-01-02-estudio-ui.test.mjs tests/m6-03-04-board-and-takes.test.mjs tests/m6-05-06-cinema-dubbing-pins.test.mjs tests/m6-07-r4-audiovisual-stress.test.mjs tests/m6-08-mesa-edicion.test.mjs",
+        "node --test tests/m6-07-r5-browser-e2e.test.mjs",
+        "node scripts/arquitectura.cjs --check"
+      ],
+      "deployment": "Fusionar este PR publica estudio/ en Pages. No requiere Render ni Apps Script.",
+      "invariants": [
+        "Sólo cambia estudio/ y sus pruebas; Portero, Render, variables, Sala de Edición y despacho3d/agents.js (470 bytes) intactos.",
+        "Con sesión de servidor la clave de adulto se verifica sólo en el servidor. Sin servidor, una multiplicación evita que un niño quite escenas o guarde el archivo; no protege datos remotos.",
+        "0 innerHTML, 0 dependencias nuevas, 0 envíos de fotos, voces o videos: todo queda en el navegador.",
+        "Máximo 2 <video> en la página, también durante el estreno y la exportación.",
+        "No sustituye la Noche de Estreno ni PM6-02."
+      ]
     }
   ],
   "data_contracts": [
@@ -23610,6 +23632,13 @@
         "SVC-AUTON-CLOUD",
         "GAS-PORTERO",
         "EXT-DRIVE"
+      ]
+    },
+    {
+      "repo": "yodesarrollomx/yod-portal",
+      "prefix": "tests/m6-08-mesa-edicion.test.mjs",
+      "components": [
+        "SYS-YOD-OS"
       ]
     },
     {

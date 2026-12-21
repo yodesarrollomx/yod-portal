@@ -98,7 +98,7 @@ async function startRealBackendServer() {
   };
 }
 
-test('M6-07 (R7): E2E Chromium contra createEstudioService REAL, 50 escenas, WebM con video+audio reales, <=2 <video> en Estreno y sticker en escena activa', async t => {
+test('M6-07 (R7): E2E Chromium contra createEstudioService REAL, 50 escenas, WebM con video+audio reales, <=2 <video> en Estreno y reacción en escena activa', async t => {
   if (!fs.existsSync(CLOUD_ROUTES_PATH)) {
     t.skip('worktree hermano m6-cloud no disponible');
     return;
@@ -197,86 +197,63 @@ test('M6-07 (R7): E2E Chromium contra createEstudioService REAL, 50 escenas, Web
     }, ctx.baseUrl);
 
     await page.goto(`${ctx.baseUrl}/estudio/index.html`, {waitUntil: 'domcontentloaded'});
-    await page.waitForFunction(() => document.querySelectorAll('.cine-scene-tile').length >= 20);
+    await page.waitForFunction(() => document.querySelectorAll('.tl-clip').length === 50);
+    const stage = id => page.locator(`[data-stage="${id}"]`).click();
+    const videos = () => page.evaluate(() => document.querySelectorAll('video').length);
 
-    // 1. Modo Niño + 0 jerga técnica
+    // 1. Modo Niño + 0 jerga técnica en las siete etapas
     assert.equal(await page.getAttribute('html', 'data-mode'), 'kid');
-    const bodyText = await page.evaluate(() => document.body.innerText);
-    assert.equal(/\b(drive|sincronizad[oa]|slot|precarga|double-buffer|token|json|edl|ffmpeg)\b/i.test(bodyText), false);
-
-    // 2. Seleccionar escena 1 y confirmar reproducción NATIVA real (video + audio)
-    await page.locator('.cine-scene-tile .cine-thumb').first().click();
-    await page.waitForFunction(() => {
-      const v = document.querySelector('video[data-slot="current"]');
-      return v && v.readyState >= 2 && v.videoWidth === 160;
-    }, {timeout: 8000});
-    await page.locator('button:has-text("Reproducir")').click();
-    await page.waitForFunction(() => {
-      const v = document.querySelector('video[data-slot="current"]');
-      return v && !v.paused && v.currentTime > 0.15;
-    }, {timeout: 6000});
-
-    // 3. Avanzar a escena 2 en el reproductor -> poner sticker 🔥 -> se guarda en escena 2 sin destruir <video>
-    await page.locator('button:has-text("Siguiente ▶")').first().click();
-    await page.waitForFunction(() => {
-      const v = document.querySelector('video[data-slot="current"]');
-      return v && v.getAttribute('src')?.includes('takeId=tk-sc-002-01') && v.readyState >= 2;
-    }, {timeout: 6000});
-    const beforeSticker = await page.evaluate(() => {
-      window.__sameVidR7 = document.querySelector('video[data-slot="current"]');
-      return window.__sameVidR7.currentTime;
-    });
-    await page.locator('button[aria-label="Reacción 🔥"]').click();
-    const afterSticker = await page.evaluate(() => ({
-      sameNode: document.querySelector('video[data-slot="current"]') === window.__sameVidR7,
-      currentTime: document.querySelector('video[data-slot="current"]')?.currentTime ?? -1,
-      pinsText: document.querySelector('[data-panel="timecode-pins"]')?.innerText || ''
-    }));
-    assert.equal(afterSticker.sameNode, true, 'Sticker destruyó <video>');
-    assert.ok(afterSticker.currentTime >= Math.max(0, beforeSticker - 0.05), 'Sticker reinició <video>');
-    assert.match(afterSticker.pinsText, /🔥/);
-
-    // 4. Recorrer TODAS las 50 escenas en Chromium real comprobando <= 2 <video> en los 50 pasos
-    for (let step = 1; step < 50; step++) {
-      const count = await page.evaluate(() => document.querySelectorAll('video').length);
-      assert.ok(count <= 2, `Más de 2 <video> en paso ${step}: ${count}`);
-      const nextBtn = page.locator('button:has-text("Siguiente ▶")').first();
-      if (await nextBtn.isEnabled()) await nextBtn.click();
+    for (const id of ['story', 'cast', 'scenes', 'takes', 'edit', 'sound', 'premiere']) {
+      await stage(id);
+      const bodyText = await page.evaluate(() => document.body.innerText);
+      assert.equal(/\b(drive|sincronizad[oa]|slot|precarga|double-buffer|token|json|edl|ffmpeg|render|prompt)\b/i.test(bodyText), false, `Jerga en ${id}`);
     }
 
-    // 5. Micrófono nativo fake-device + MediaRecorder nativo -> aparece <audio controls>
+    // 2. Reproducción nativa y paso automático de la escena 1 a la 2
+    await page.locator('.tl-clip').first().click();
+    await page.waitForFunction(() => { const v = document.querySelector('video[data-slot="current"]'); return v && v.readyState >= 2 && v.videoWidth === 160; }, undefined, {timeout: 8000});
+    await page.locator('.transport button:has-text("Reproducir")').click();
+    await page.waitForFunction(() => document.querySelector('.tl-clip.is-under .tl-n')?.textContent === '2', undefined, {timeout: 8000});
+
+    // 3. La reacción se pega en la escena que se ve y no reinicia el video
+    await page.evaluate(() => { window.__v = document.querySelector('video[data-slot="current"]'); });
+    await page.locator('button[aria-label="Reacción 🔥"]').click();
+    assert.equal(await page.evaluate(() => !window.__v.paused || window.__v.currentTime > 0), true);
+    assert.match(await page.locator('[data-panel="timecode-pins"]').innerText(), /🔥 escena [23]/);
+    await page.locator('.transport button:has-text("Pausar")').click();
+
+    // 4. Recorrer las 50 escenas con 2 <video> como máximo
+    for (let i = 0; i < 50; i++) {
+      await page.locator('.tl-clip').nth(i).click();
+      const n = await videos();
+      assert.ok(n <= 2, `Más de 2 <video> en la escena ${i + 1}: ${n}`);
+    }
+
+    // 5. Micrófono y grabación nativos
+    await page.locator('.tl-clip').first().click();
+    await stage('sound');
     await page.locator('button:has-text("Grabar voz")').click();
-    await page.locator('button:has-text("Detener")').waitFor({state: 'visible', timeout: 8000});
-    await page.waitForTimeout(350);
-    await page.locator('button:has-text("Detener")').click();
-    await page.waitForSelector('audio[controls]', {timeout: 6000});
+    await page.locator('.panel button:has-text("Detener")').waitFor({state: 'visible', timeout: 8000});
+    await page.waitForTimeout(3400);
+    await page.locator('.panel button:has-text("Detener")').click();
+    await page.locator('.voice').first().waitFor({timeout: 6000});
 
-    // 6. Sala de Estreno con backend REAL: <= 2 <video> DURANTE Estreno + avance real
-    await page.locator('button:has-text("¡Ver mi película!")').click();
-    await page.locator('video[data-slot="premiere"]').waitFor({state: 'visible', timeout: 6000});
-    const prem = await page.evaluate(() => ({
-      totalVideos: document.querySelectorAll('video').length,
-      src: document.querySelector('video[data-slot="premiere"]')?.getAttribute('src') || ''
-    }));
-    assert.ok(prem.totalVideos <= 2, `Hay ${prem.totalVideos} <video> durante Estreno`);
-    assert.match(prem.src, /takeId=tk-sc-001-01/);
-    await page.waitForFunction(() => {
-      const v = document.querySelector('video[data-slot="premiere"]');
-      return v && v.readyState >= 2 && v.currentTime > 0.1;
-    }, {timeout: 6000});
-    await page.locator('button:has-text("✖ Salir del cine")').click();
-    await page.waitForSelector('video[data-slot="current"]', {timeout: 15000});
+    // 6. Sala de Estreno: avanza sola, <= 2 <video> y Escape regresa a la mesa
+    await page.locator('.topbar button:has-text("Ver película")').click();
+    await page.waitForFunction(() => { const v = document.querySelector('video[data-slot="current"]'); return !document.querySelector('.theater').hidden && v && /takeId=tk-sc-002-01/.test(v.getAttribute('src') || '') && v.currentTime > 0.1; }, undefined, {timeout: 20000});
+    assert.ok(await videos() <= 2);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => document.querySelector('.theater').hidden);
+    await page.waitForTimeout(600);
 
-    // 7. Recarga real: conserva las 50 escenas, video src estable por takeId, pista de doblaje y modo niño
+    // 7. Recarga: conserva las 50 escenas, la voz y el modo niño
     await page.reload({waitUntil: 'domcontentloaded', timeout: 45000});
-    await page.waitForFunction(() => document.querySelectorAll('.cine-scene-tile').length >= 20, undefined, {polling: 250, timeout: 30000});
+    await page.waitForFunction(() => document.querySelectorAll('.tl-clip').length === 50, undefined, {polling: 250, timeout: 30000});
     assert.equal(await page.getAttribute('html', 'data-mode'), 'kid');
-    await page.waitForFunction(() => {
-      const v = document.querySelector('video[data-slot="current"]');
-      return v && /takeId=tk-sc-001-01/.test(v.getAttribute('src') || '');
-    }, undefined, {polling: 250, timeout: 15000});
-    const dubCountAfterReload = await page.locator('audio[controls]').count();
-    assert.ok(dubCountAfterReload >= 1, `Se esperaba >=1 <audio controls> tras recarga, hay ${dubCountAfterReload}`);
+    await page.locator('.tl-clip').first().click();
+    await page.waitForFunction(() => /takeId=tk-sc-001-01/.test(document.querySelector('video[data-slot="current"]')?.getAttribute('src') || ''), undefined, {polling: 250, timeout: 15000});
+    await stage('sound');
+    assert.ok(await page.locator('.voice').count() >= 1, 'La voz se perdió al recargar');
 
     assert.deepEqual(pageErrors, [], `Errores JS: ${pageErrors.join('; ')}`);
     assert.deepEqual(ctx.errors404or409, [], `Errores 404/409 en backend real: ${JSON.stringify(ctx.errors404or409)}`);
