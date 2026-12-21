@@ -1,10 +1,14 @@
-// M6-01..M6-04 (R2) · YOD Cine — Shell interactivo (0 PIN en cliente, verificación async en servidor, 100+ escenas + Deshacer)
+// M6-01..M6-06 (R2 + Ola 3) · YOD Cine — Shell completo (0 PIN en cliente, 100+ escenas, double-buffer, doblaje, estreno, chinches)
 import {KID_COPY, canPerformClientAction, el} from './lib/estudio-client-core.mjs';
 import {createParentalGateModal} from './components/parental-gate.mjs';
 import {renderCastingStudio} from './components/casting-studio.mjs';
 import {renderVoiceStampCreator} from './components/voice-stamp-creator.mjs';
 import {reorderSceneArray, renderStoryboardBoard} from './components/storyboard-board.mjs';
 import {renderTakeStudio} from './components/take-studio.mjs';
+import {renderSequencePlayer} from './components/sequence-player.mjs';
+import {renderDubbingBooth} from './components/dubbing-booth.mjs';
+import {createPremiereTheaterModal} from './components/premiere-theater.mjs';
+import {renderTimecodePins} from './components/timecode-pins.mjs';
 
 const API_BASE = globalThis.YOD_ESTUDIO_API_BASE || '';
 const PROJECT_ID = globalThis.YOD_ESTUDIO_PROJECT_ID || '';
@@ -52,10 +56,6 @@ function isParentalUnlocked() {
   return true;
 }
 
-/**
- * R2 🔴 #2: Verificación parental EXCLUSIVAMENTE en servidor (POST /estudio/parental/verify).
- * Fail-closed si no hay endpoint/sesión conectada: jamás valida un PIN hardcoded en cliente.
- */
 async function verifyParentalPinOnServer(pin) {
   if (!API_BASE || !PROJECT_ID || typeof fetch !== 'function') {
     return {ok: false, reason: 'unavailable'};
@@ -83,9 +83,10 @@ async function verifyParentalPinOnServer(pin) {
 }
 
 const root = document.getElementById('app');
-
 const gateModal = createParentalGateModal({onVerifyAsync: verifyParentalPinOnServer});
+const premiereModal = createPremiereTheaterModal();
 document.body.appendChild(gateModal.element);
+document.body.appendChild(premiereModal.element);
 
 function switchMode(targetMode) {
   if (targetMode === 'director' && appState.mode === 'kid') {
@@ -163,6 +164,8 @@ function render() {
           charNames: appState.characters.filter(c => payload.selectedCharIds.includes(c.id)).map(c => `${c.avatarIcon} ${c.name}`),
           takes: [],
           activeTakeId: null,
+          pins: [],
+          transition: 'cut',
           trim: {inSec: 0, outSec: 10},
           compiledPrompt: payload.compiledPrompt
         }
@@ -212,10 +215,22 @@ function render() {
     onDeleteScene: tryDeleteScene
   }));
 
+  root.appendChild(renderSequencePlayer({
+    scenes: appState.scenes,
+    mode: appState.mode,
+    onOpenPremiere: () => premiereModal.open({title: 'Nuestra Película Familiar', scenes: appState.scenes, characters: appState.characters}),
+    onUpdateSceneEdit: (sceneId, patch) => {
+      appState.scenes = appState.scenes.map(s => s.id === sceneId ? {...s, ...patch} : s);
+      appState.revision += 1;
+      render();
+    }
+  }));
+
   const selIdx = appState.scenes.findIndex(s => s.id === appState.selectedSceneId);
-  if (selIdx >= 0) {
+  const selectedScene = selIdx >= 0 ? appState.scenes[selIdx] : null;
+  if (selectedScene) {
     root.appendChild(renderTakeStudio({
-      scene: appState.scenes[selIdx],
+      scene: selectedScene,
       previousScene: selIdx > 0 ? appState.scenes[selIdx - 1] : null,
       characters: appState.characters,
       mode: appState.mode,
@@ -232,6 +247,31 @@ function render() {
       },
       onSelectStar: (sceneId, takeId) => {
         appState.scenes = appState.scenes.map(s => s.id === sceneId ? {...s, activeTakeId: takeId} : s);
+        appState.revision += 1;
+        render();
+      }
+    }));
+
+    root.appendChild(renderDubbingBooth({
+      scene: selectedScene,
+      mode: appState.mode,
+      onSfxEvent: ev => { appState.notice = `🔊 Sonido ${ev.label} agregado.`; },
+      onDubbingSaved: () => { appState.notice = '🎙️ ¡Voz familiar guardada!'; render(); }
+    }));
+
+    root.appendChild(renderTimecodePins({
+      scene: selectedScene,
+      mode: appState.mode,
+      onAddPin: (sceneId, pin) => {
+        appState.scenes = appState.scenes.map(s => s.id === sceneId ? {...s, pins: [...(s.pins || []), pin]} : s);
+        appState.revision += 1;
+        render();
+      },
+      onTogglePinStatus: (sceneId, pinId) => {
+        appState.scenes = appState.scenes.map(s => s.id !== sceneId ? s : {
+          ...s,
+          pins: (s.pins || []).map(p => p.id === pinId ? {...p, status: p.status === 'resuelta' ? 'abierta' : 'resuelta'} : p)
+        });
         appState.revision += 1;
         render();
       }

@@ -174,3 +174,26 @@ html, body { margin: 0; padding: 0; font-family: var(--font-ui); background: var
   display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border-radius: 999px;
   background: var(--bg-surface); border: 1px solid var(--border-card); font-size: 0.82rem; font-weight: 700;
 }
+.cine-player-stage {
+  border-radius: var(--cine-radius-lg); padding: 28px 16px; text-align: center;
+  background: linear-gradient(135deg, #10172b, #233863); color: #f5f7fc;
+  display: flex; flex-direction: column; gap: 8px; align-items: center;
+}
+.cine-premiere-box {
+  width: 100%; max-width: 720px; background: #0d1220; border: 4px solid var(--cine-gold);
+  border-radius: var(--cine-radius-xl); padding: 24px; box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72);
+}
+.cine-curtain-banner {
+  padding: 14px; border-radius: var(--cine-radius-lg); text-align: center; font-weight: 900;
+  font-family: var(--font-display); font-size: 1.5rem; color: #fff8e8;
+  background: linear-gradient(90deg, #991b1b, #c81e3a, #991b1b);
+  animation: cineCurtain 700ms ease-out;
+}
+.cine-credits-roll {
+  margin-top: 14px; text-align: center; font-family: var(--font-display); font-weight: 800;
+  color: #6ef0bd; letter-spacing: 0.04em;
+}
+@keyframes cineCurtain {
+  0% { transform: scaleY(0.2); opacity: 0.4; }
+  100% { transform: scaleY(1); opacity: 1; }
+}
