@@ -53,43 +53,6 @@ export function normalizeYellowDraft(raw) {
     : '';
   const whatsappUrl = isSafeWhatsAppUrl(rawWaUrl) ? rawWaUrl : null;
   const preview = String(raw.preview || raw.body || raw.message || '').trim().slice(0, 600);
-  async function completeGmail(raw) {
-    if (disposed || busy || !canWrite() || !raw) return false;
-    const own = ++epoch;
-    busy = true;
-    notice = 'Completando borrador en Gmail con el mismo folio…';
-    paint();
-    try {
-      const out = await request('/drafts/gmail/complete', {
-        method: 'POST',
-        body: {
-          ...(raw.id ? {draft_record_id: raw.id} : {}),
-          ...(raw.request_id ? {request_id: raw.request_id} : {})
-        }
-      });
-      if (disposed || own !== epoch) return false;
-      if (out?.ok !== true) throw Object.assign(new Error(out?.error || 'unavailable'), {code: out?.error || 'unavailable'});
-      busy = false;
-      try { if (typeof onDraftUpdated === 'function') onDraftUpdated(out); } catch {}
-      await load();
-      return true;
-    } catch (err) {
-      if (disposed || own !== epoch) return false;
-      if (isForbiddenError(err)) {
-        hideForbidden();
-        return false;
-      }
-      notice = (err?.code || err?.message) === 'gmail_compose_consent_required'
-        ? 'Aún falta otorgar el permiso único gmail.compose en Apps Script.'
-        : 'No se pudo completar el borrador en Gmail ahora. Intenta de nuevo.';
-      return false;
-    } finally {
-      if (!disposed && own === epoch) {
-        busy = false;
-        if (!container.hidden) paint();
-      }
-    }
-  }
 
   return {
     id: String(raw.id || raw.request_id || draftId || ''),
@@ -199,44 +162,6 @@ export function buildYellowDraftElements(rawDraft, {doc, interactive = true} = {
       const note = el('span', 'Texto largo para enlace wa.me: copia la vista previa para pegarla manualmente en WhatsApp.', 'yd-pill yd-pill-warn');
       note.setAttribute('data-whatsapp-copy-fallback', 'true');
       box.append(note);
-    }
-  }
-
-  async function completeGmail(raw) {
-    if (disposed || busy || !canWrite() || !raw) return false;
-    const own = ++epoch;
-    busy = true;
-    notice = 'Completando borrador en Gmail con el mismo folio…';
-    paint();
-    try {
-      const out = await request('/drafts/gmail/complete', {
-        method: 'POST',
-        body: {
-          ...(raw.id ? {draft_record_id: raw.id} : {}),
-          ...(raw.request_id ? {request_id: raw.request_id} : {})
-        }
-      });
-      if (disposed || own !== epoch) return false;
-      if (out?.ok !== true) throw Object.assign(new Error(out?.error || 'unavailable'), {code: out?.error || 'unavailable'});
-      busy = false;
-      try { if (typeof onDraftUpdated === 'function') onDraftUpdated(out); } catch {}
-      await load();
-      return true;
-    } catch (err) {
-      if (disposed || own !== epoch) return false;
-      if (isForbiddenError(err)) {
-        hideForbidden();
-        return false;
-      }
-      notice = (err?.code || err?.message) === 'gmail_compose_consent_required'
-        ? 'Aún falta otorgar el permiso único gmail.compose en Apps Script.'
-        : 'No se pudo completar el borrador en Gmail ahora. Intenta de nuevo.';
-      return false;
-    } finally {
-      if (!disposed && own === epoch) {
-        busy = false;
-        if (!container.hidden) paint();
-      }
     }
   }
 

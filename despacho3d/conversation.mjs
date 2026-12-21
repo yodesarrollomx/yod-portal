@@ -937,12 +937,13 @@ export class Conversation {
   let logicalRequestId=null;
   if(!this.pending&&this.canSend&&typeof message==='string'&&message.trim()&&message.length<=8000&&this.now()>=this.fastDownUntil&&this.fastClient()){
    if(this.pendingFast&&this.pendingFast.case_id===this.selection?.case_id){
+    const trackedReqId=this.pendingFast.request_id;
     await this.syncServerOperations(this.selection.case_id,this.epoch);
     if(sendEpoch!==this.epoch)return false;
     if(this.pendingFast&&this.pendingFast.message===message.trim()){
      logicalRequestId=this.pendingFast.request_id;
     }else if(!this.pendingFast){
-     if(this.fastTurns.some(t=>t.phase==='done'||t.phase==='thinking'||t.phase==='streaming')){
+     if(this.fastTurns.some(t=>t.request_id===trackedReqId&&(t.phase==='done'||t.phase==='thinking'||t.phase==='streaming'))){
       return true;
      }
     }

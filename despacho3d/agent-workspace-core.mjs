@@ -676,6 +676,9 @@ export function createWorkspace({mountAvatarCard,container,getSelection,transpor
   const nextLink=resolveBoard(selected,conversation?.documents||[]);
   if(frame){
    if(nextLink&&boardLink&&(nextLink.url!==boardLink.url||nextLink.origin!==boardLink.origin)){
+    fenceBoardClaims({all:true});
+    clearTimeout(applyTimer);applyTimer=null;application=null;approving=null;
+    receipts.clear();receiptRetry.hidden=true;receiptRetry.disabled=false;applyNotice.textContent='';
     clearBoardHandshake();boardHandshakeTimedOut=false;boardReadingReceived=false;
     frame.remove();frame=null;board=null;boardRevision=null;
     pppActions.querySelector('.workspace-external-board')?.remove();

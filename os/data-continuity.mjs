@@ -56,8 +56,8 @@ export function createDataContinuity({now=()=>Date.now(),onChange=()=>{},maxEntr
    if(entry.unknown){
     await reconcile();
     if(!current(e)||!isCurrent())throw Error('session_changed');
-    // ORD-01: Once the prior unknown call has settled, allow an explicit idempotent retry with the same request_id.
-    if(!entry.inFlight){
+    // ORD-01: Once the prior unknown call has settled and remains unknown, allow an explicit idempotent retry with the same request_id.
+    if(!entry.inFlight&&entry.unknown){
      invalidate();
      startWriteAttempt(e,key,entry,run);
     }
