@@ -145,7 +145,7 @@ if (open) {
     reconcile:async()=>({status:'unavailable'}),
     onChange:records=>{renderInteractions(records);const last=records.at(-1);if(last&&['awaiting_confirmation','confirmed','pending','uncertain'].includes(last.state))voice?.notifyInteraction?.(last);}
   });
-  const voiceWorkspaceApi={isOpen:()=>dialog.open&&!compactVoice,isDialogOpen:()=>Boolean(dialog.open),closeSession:async()=>{if(dialog.open)await dismiss();},openForCase,prepareNearby:caseId=>{const s=window.YodResidentAgents?.getSelection?.();if(s?.case_id===caseId&&s.can_enqueue&&!active(voice.snapshot()))void voice.prepare(caseId,{connection:true});},releaseNearby:()=>{/* Entry preparation remains warm outside the approach radius. */},pauseEncounter:caseId=>{if(encounterCase===caseId&&voice.snapshot().phase==='listening'&&!voice.snapshot().muted){encounterPaused=true;voice.mute();}},show:tab=>{openBoard(tab);workspaceHost.scrollIntoView({block:'nearest'});},workspace,dispose:()=>dispose()};
+  const voiceWorkspaceApi={isOpen:()=>dialog.open&&!compactVoice,isDialogOpen:()=>Boolean(dialog.open),isVoiceActive:()=>active(voice.snapshot()),closeSession:async()=>{if(dialog.open)await dismiss();},openForCase,prepareNearby:caseId=>{const s=window.YodResidentAgents?.getSelection?.();if(s?.case_id===caseId&&s.can_enqueue&&s.agent_ready!==false&&s.record_only!==true&&!active(voice.snapshot()))void voice.prepare(caseId,{connection:true});},releaseNearby:()=>{/* Entry preparation remains warm outside the approach radius. */},pauseEncounter:caseId=>{if(encounterCase===caseId&&voice.snapshot().phase==='listening'&&!voice.snapshot().muted){encounterPaused=true;voice.mute();}},show:tab=>{const ok=openBoard(tab);if(ok)workspaceHost.scrollIntoView?.({block:'nearest'});return ok;},workspace,dispose:()=>dispose()};
   if(registerGlobal){window.YodVoiceWorkspace=voiceWorkspaceApi;window.dispatchEvent(new CustomEvent('yod-voice-workspace-ready'));}
   let stopWatching=null,encounterCase=null,encounterPaused=false,micGrantedInPage=false,encounterNeedsMic=false;
   const micConsentNotice='Pulsa el micrófono para permitir la voz. Después podrás conversar al acercarte.';
@@ -200,22 +200,25 @@ if (open) {
     }
     for(const turn of state.fastTurns||[]){for(const [isAssistant,label,text]of [[false,'Tú',turn.message],[true,agentName(),turn.reply]])if(text){const p=document.createElement('p'),b=document.createElement('b'),body=document.createElement('span');b.textContent=label;body.textContent=text;p.append(b,body);if(isAssistant&&turn.meta){const badge=formatResponseBadge(turn.meta);if(badge){const tag=document.createElement('small');tag.className='turn-model-badge';tag.textContent=badge.text;p.append(tag);}}host.append(p);}}
     for(const turn of typedTurns.filter(t=>t.caseId===selection.case_id)){const p=document.createElement('p'),b=document.createElement('b'),body=document.createElement('span');b.textContent='Tú · texto durante voz';body.textContent=turn.text;p.append(b,body);host.append(p);}
-    const voiceState=voice.snapshot();
-    const live=dialog.dataset.voicePhase&&!['idle','error'].includes(dialog.dataset.voicePhase);
-    node('station-send').disabled=accessPaused||!selection?.can_enqueue||(voiceState.text_pending?voiceState.text_sending:live?voiceState.phase!=='listening'||voiceState.text_sending:!state.canSend);
-    node('station-send').textContent=voiceState.text_pending?'Comprobar envío':state.pending?'Reintentar mismo mensaje':'Enviar';
+    const voiceState=typeof voice.stateForCase==='function'?voice.stateForCase(selection.case_id):voice.snapshot();
+    const sameVoiceCase=typeof voiceCaseId==='undefined'||!voiceCaseId||voiceCaseId===selection.case_id;
+    const live=sameVoiceCase&&dialog.dataset.voicePhase&&!['idle','error'].includes(dialog.dataset.voicePhase);
+    const textPending=Boolean(sameVoiceCase&&voiceState.text_pending);
+    const hasEngine=selection?.can_enqueue===true&&selection?.agent_ready!==false&&selection?.record_only!==true;
+    node('station-send').disabled=accessPaused||!hasEngine||(textPending?voiceState.text_sending:live?voiceState.phase!=='listening'||voiceState.text_sending:!state.canSend);
+    node('station-send').textContent=textPending?'Comprobar envío':state.pending?'Reintentar mismo mensaje':'Enviar';
     node('station-write').hidden=!live;node('station-write').disabled=dialog.dataset.voicePhase==='closing';
     const unavailableNotice=state.diagnostic?.code==='timeout'?'El historial tardó demasiado en responder. Pulsa Actualizar historial.':state.diagnostic?.code==='transport_busy'?'El puesto sigue cargando; pulsa Actualizar historial en un momento.':'No se pudo cargar el historial. Puedes actualizar.';
-    const messageStatus=voiceState.text_notice||(live?'Puedes escribir mientras conversas. El mensaje llegará a esta misma voz.':state.fastNotice||(state.pending?'Guardado pendiente. Actualizar comprobará la misma solicitud.':state.busy?(state.hasMoreHistory?'Cargando historial reciente…':'Consultando…'):state.status==='unavailable'?unavailableNotice:state.status==='processing'&&state.canSend?'Puedes conversar mientras continúa el trabajo anterior.':''));
+    const messageStatus=(sameVoiceCase?voiceState.text_notice:'')||(!hasEngine?'La conversación no está habilitada en este puesto. Puedes consultar el tablero y el expediente.':live?'Puedes escribir mientras conversas. El mensaje llegará a esta misma voz.':state.fastNotice||(state.pending?'Guardado pendiente. Actualizar comprobará la misma solicitud.':state.busy?(state.hasMoreHistory?'Cargando historial reciente…':'Consultando…'):state.status==='unavailable'?unavailableNotice:state.status==='processing'&&state.canSend?'Puedes conversar mientras continúa el trabajo anterior.':''));
     const draftNotice=discussionDraftCase===selection.case_id&&node('station-message').value.trim()?'Borrador para discutir la entrega. Todavía no se envió ni se creó un encargo.':'';
     node('station-message-status').textContent=[messageStatus,draftNotice].filter(Boolean).join(' ');
   }
-  dialog.querySelector('.station-chat').addEventListener('toggle',()=>{if(dialog.querySelector('.station-chat').open&&selection){if(!chat.selection&&!chat.busy)void chat.open(AUTONES_MULTIPLES?selection.case_id:null);if(selection.can_enqueue)void modelSelector.refresh(selection.case_id);}});
-  dialog.querySelector('.voice-options')?.addEventListener('toggle',()=>{if(dialog.querySelector('.voice-options')?.open&&selection?.can_enqueue)void modelSelector.refresh(selection.case_id);});
+  dialog.querySelector('.station-chat').addEventListener('toggle',()=>{if(dialog.querySelector('.station-chat').open&&selection&&selection.can_enqueue===true&&selection.agent_ready!==false&&selection.record_only!==true){if(!chat.selection&&!chat.busy)void chat.open(AUTONES_MULTIPLES?selection.case_id:null);void modelSelector.refresh(selection.case_id);}});
+  dialog.querySelector('.voice-options')?.addEventListener('toggle',()=>{if(dialog.querySelector('.voice-options')?.open&&selection?.can_enqueue===true&&selection?.agent_ready!==false&&selection?.record_only!==true)void modelSelector.refresh(selection.case_id);});
   node('station-message').addEventListener('input',()=>{if(discussionDraftCase)renderChat(chat);});
   function stationMessageContext(own,id){
     const resident=window.YodResidentAgents,current=resident?.getSelection?.();
-    return own===generation&&!accessPaused&&dialog.open&&selection?.case_id===id&&selection?.can_enqueue===true&&(!resident||current?.case_id===id&&current?.can_enqueue===true);
+    return own===generation&&!accessPaused&&dialog.open&&selection?.case_id===id&&selection?.can_enqueue===true&&selection?.agent_ready!==false&&selection?.record_only!==true&&(!resident||current?.case_id===id&&current?.can_enqueue===true&&current?.agent_ready!==false&&current?.record_only!==true);
   }
   async function sendStationMessage(event){
     event.preventDefault();if(node('station-send').disabled)return false;
@@ -226,8 +229,10 @@ if (open) {
     discussionDraftCase=null;
     const submission={text,own,id,event_id:'text-'+window.crypto.randomUUID(),promise:null};stationSubmission=submission;
     submission.promise=(async()=>{
-      const initialVoice=voice.snapshot(),inVoice=active(initialVoice)||initialVoice.text_pending;
-      if(!chat.pending&&!initialVoice.text_pending){
+      const initialVoice=typeof voice.stateForCase==='function'?voice.stateForCase(id):voice.snapshot();
+      const sameVoiceCase=!voiceCaseId||voiceCaseId===id;
+      const inVoice=sameVoiceCase&&(active(initialVoice)||Boolean(initialVoice.text_pending));
+      if(!chat.pending&&!(sameVoiceCase&&initialVoice.text_pending)){
         // Opening an explicitly requested view never starts voice or writes quantities.
         const command=parseDirectUserCommand({role:'user',source:'text',text});
         if(command)openBoard(command.tab);
@@ -254,7 +259,7 @@ if (open) {
     return submission.promise;
   }
   node('station-message-form').addEventListener('submit',sendStationMessage);
-  node('station-refresh').addEventListener('click',()=>{chat._lastIdlePollAt=Date.now();void voice.refresh();void(chat.selection?chat.refresh():chat.open(AUTONES_MULTIPLES?selection?.case_id:null));if(selection?.can_enqueue)void modelSelector.refresh(selection.case_id);});
+  node('station-refresh').addEventListener('click',()=>{chat._lastIdlePollAt=Date.now();if(!(selection?.can_enqueue===true&&selection?.agent_ready!==false&&selection?.record_only!==true))return;void voice.refresh();void(chat.selection?chat.refresh():chat.open(AUTONES_MULTIPLES?selection?.case_id:null));void modelSelector.refresh(selection.case_id);});
   node('station-write').addEventListener('click',async()=>{
     if(!selection||accessPaused)return;const own=generation;suppressEncounter();node('station-write').disabled=true;
     const result=await voice.stop();if(own!==generation||!selection)return;
@@ -286,9 +291,12 @@ if (open) {
       if(state.phase==='listening')micGrantedInPage=true;
       if(state.phase==='listening'&&freshTranscript){fragments.length=0;voiceInteractionEpoch=window.crypto.randomUUID();node('voice-transcript').replaceChildren();freshTranscript=false;node('voice-download').disabled=true;}
       setText('voice-transcript-label',freshTranscript&&fragments.length?'Transcripción anterior · se conserva mientras conectas':'Transcripción de esta conversación');
-      setText('voice-phase',view.title);
+      const stationHasEngine=!selection||(selection.can_enqueue===true&&selection.agent_ready!==false&&selection.record_only!==true);
+      setText('voice-phase',stationHasEngine?view.title:'Solo consulta · sin motor');
       if(dialog.open&&!compactVoice&&selection?.goals?.ready&&!stopWatching)stopWatching=watchGoals(goalReader,{visible:()=>dialog.open&&!document.hidden&&!voice.snapshot().actions_pending});
-      const connectionNotice=state.screen_share_error|| (view.audioBlocked?'El navegador pausó el sonido. Toca «Reactivar audio» para escucharlo.':state.credential_pending?'La voz continúa. Recuperando la autorización antes de que venza.':state.session_ending?'Esta conversación se acerca al límite de duración. El puesto seguirá abierto para continuar.':state.notice);
+      const connectionNotice=!stationHasEngine
+        ?'La conversación no está habilitada en este puesto. Puedes seguir consultando el tablero.'
+        :(state.screen_share_error|| (view.audioBlocked?'El navegador pausó el sonido. Toca «Reactivar audio» para escucharlo.':state.credential_pending?'La voz continúa. Recuperando la autorización antes de que venza.':state.session_ending?'Esta conversación se acerca al límite de duración. El puesto seguirá abierto para continuar.':state.notice));
       setText('voice-status',connectionNotice);
       setText('voice-input',state.phase!=='listening'?'':state.muted?'Micrófono en pausa.':state.local_speaking?'Te escucho.':state.input_received?'Tu voz está llegando a la conversación.':state.input_detected?'Tu micrófono detecta sonido. Aún no recibimos palabras.':'Micrófono abierto. Aún no recibimos palabras.');
       const selVoice = modelSelector.getVoiceSelection();
@@ -297,9 +305,11 @@ if (open) {
         : (selVoice?.experimental && selVoice?.language_note ? selVoice.language_note : '');
       node('voice-experimental-note').hidden = !expNote;
       setText('voice-experimental-note', expNote);
+      const displayMediaSupported = typeof navigator !== 'undefined' && typeof navigator.mediaDevices?.getDisplayMedia === 'function';
       const modelSupportsScreen = live ? state.screen_share_supported !== false : selVoice?.screen_frames_supported !== false;
       const screenActive = state.screen_share_active === true;
-      node('voice-screen-share').disabled = !view.listening || accessPaused || !modelSupportsScreen || screenActive;
+      node('voice-screen-share').hidden = !displayMediaSupported;
+      node('voice-screen-share').disabled = !displayMediaSupported || !view.listening || accessPaused || !modelSupportsScreen || screenActive;
       setText('voice-screen-share', screenActive ? 'Compartiendo pestaña…' : 'Compartir pestaña (Ver contigo)');
       node('voice-screen-pill').hidden = !screenActive;
       dialog.classList.toggle('has-screen-share', screenActive);
@@ -313,7 +323,7 @@ if (open) {
       node('voice-play').hidden=!view.audioBlocked;
       node('compact-play').hidden=!view.audioBlocked;
       node('voice-start').hidden=live;
-      node('voice-start').disabled=live||accessPaused||!selection?.can_enqueue||view.startDisabled;
+      node('voice-start').disabled=live||accessPaused||!stationHasEngine||view.startDisabled;
       setText('voice-start',view.startDisabled?view.startLabel:state.phase==='error'?'Volver a intentar':'Hablar');
       const canInterrupt=['starting','listening','reconnecting'].includes(state.phase);
       node('voice-interrupt').hidden=!canInterrupt;
@@ -332,8 +342,8 @@ if (open) {
       setText('voice-mute',state.muted?'Activar micrófono':'Silenciar micrófono');
       node('voice-mute').setAttribute('aria-pressed',String(state.muted));
       setText('voice-save',view.history);
-      setText('compact-name',agentName());setText('compact-phase',encounterNeedsMic?'Pulsa para hablar':state.output_paused?'Sonido pausado':state.local_speaking?'Te escucho':view.title);
-      node('compact-mic').disabled=accessPaused||state.phase==='closing'||state.phase==='starting'||state.phase==='reconnecting'||!selection?.can_enqueue||(!view.listening&&view.startDisabled);
+      setText('compact-name',agentName());setText('compact-phase',encounterNeedsMic?'Pulsa para hablar':state.output_paused?'Sonido pausado':state.local_speaking?'Te escucho':stationHasEngine?view.title:'Solo consulta');
+      node('compact-mic').disabled=accessPaused||state.phase==='closing'||state.phase==='starting'||state.phase==='reconnecting'||!stationHasEngine||(!view.listening&&view.startDisabled);
       node('compact-mic').setAttribute('aria-label',view.listening?(state.muted?'Activar micrófono':'Silenciar micrófono'):'Hablar');
       node('compact-mic').setAttribute('aria-pressed',String(view.listening&&!state.muted));
       node('compact-stop').disabled=state.phase==='closing';
@@ -359,9 +369,9 @@ if (open) {
       node('voice-transcript').replaceChildren(...articles);
       if(following)node('voice-transcript').scrollTop = node('voice-transcript').scrollHeight;
   }
-  async function openForCase(caseId,tab='ppp',{startVoice=false,encounter=false,compactOnly=encounter}={}) {
+  async function openForCase(caseId,tab='ppp',{startVoice=false,encounter=false,compactOnly=encounter,explicitVoice=false}={}) {
     const currentSelection=window.YodResidentAgents?.getSelection?.();
-    if(pilot(currentSelection)){startVoice=false;compactOnly=false;encounter=false;}
+    if(pilot(currentSelection)){if(!explicitVoice||encounter)startVoice=false;compactOnly=false;encounter=false;}
     if(active(voice.snapshot())&&voiceCaseId!==currentSelection?.case_id)return false;
     if(caseId&&(!currentSelection||currentSelection.case_id!==caseId))return false;
     if(dialog.open&&selection){
@@ -377,20 +387,21 @@ if (open) {
       const resident = window.YodResidentAgents;
       const fresh = resident?.getSelection?.() || validateSelection(await transport.resolveCurrent(caseId?{case_id:caseId}:{}));
       if (current !== generation || !dialog.open || caseId&&fresh.case_id!==caseId) return false;
-      if(pilot(fresh)){startVoice=false;compactOnly=false;encounter=false;present(false);}
+      if(pilot(fresh)){if(!explicitVoice||encounter)startVoice=false;compactOnly=false;encounter=false;present(false);}
       selection = fresh;puesto?.setSelection(fresh);interaction?.observe();node('voice-audio').muted=false; node('voice-case').textContent = fresh.name;
       if(transcriptCase!==fresh.case_id){void voice?.stopScreenShare?.('case_switch');discussionDraftCase=null;fragments.length=0;node('voice-transcript').replaceChildren();node('voice-download').disabled=true;node('voice-previous').hidden=true;node('station-message').value='';node('station-messages').replaceChildren();chat._lastAutoPagedModel=null;chat._autoPagingHistory=false;chat.close();modelSelector.reset();transcriptCase=fresh.case_id;}
       dialog.querySelector('.voice-transcript-details').hidden=false;
       if(!compactVoice){workspace.open(fresh,tab);if(pilot(fresh)&&tab!=='ppp')puesto?.showView(tab);void portrait.open(fresh);}else workspace.setActive(false);
       if(!fresh.goals?.ready)node('voice-work').textContent='El seguimiento de objetivos aún no está conectado para este proyecto.';
-      if(dialog.querySelector('.station-chat').open&&!chat.selection)void chat.open(AUTONES_MULTIPLES?selection.case_id:null);
-      if(fresh.can_enqueue&&typeof modelSelector!=='undefined')void modelSelector?.refresh?.(fresh.case_id);
+      const hasEngine = fresh.can_enqueue === true && fresh.agent_ready !== false && fresh.record_only !== true;
+      if(dialog.querySelector('.station-chat').open&&!chat.selection&&hasEngine)void chat.open(AUTONES_MULTIPLES?selection.case_id:null);
+      if(hasEngine&&typeof modelSelector!=='undefined')void modelSelector?.refresh?.(fresh.case_id);
       setText('voice-title',agentName());manus?.sync();
       renderVoiceState(voice.snapshot());
-      node('voice-start').disabled = !fresh.can_enqueue||voice.stateForCase(fresh.case_id).creation_uncertain;
-      if(!voice.stateForCase(fresh.case_id).creation_uncertain)node('voice-status').textContent = fresh.can_enqueue ?
+      node('voice-start').disabled = !hasEngine||voice.stateForCase(fresh.case_id).creation_uncertain;
+      if(!voice.stateForCase(fresh.case_id).creation_uncertain)node('voice-status').textContent = hasEngine ?
         startVoice?'Preparando conversación de voz…':'Listo para hablar contigo.' : 'La conversación no está habilitada en este puesto. Puedes seguir consultando el tablero.';
-      if (fresh.can_enqueue&&startVoice) void requestBegin(encounter);
+      if (hasEngine&&startVoice) void requestBegin(encounter);
       return true;
     } catch {
       if (current === generation) node('voice-status').textContent = 'No pudimos validar tu acceso. Vuelve a abrir el despacho.';
@@ -415,7 +426,7 @@ if (open) {
     encounterCase=null;encounterPaused=false;encounterNeedsMic=false;
   }
   function begin() {
-    if(dismissing||accessPaused||!selection?.can_enqueue||active(voice.snapshot()))return;
+    if(dismissing||accessPaused||!selection?.can_enqueue||selection?.agent_ready===false||selection?.record_only===true||active(voice.snapshot()))return;
     if(window.YodOfficeLifecycle?.allowVoiceFromGesture()===false)return;
     encounterNeedsMic=false;
     const previous=voice.snapshot();
@@ -448,7 +459,7 @@ if (open) {
     const link=document.createElement('a');link.href=url;link.download='conversacion-proyecto.txt';link.click();
     setTimeout(()=>URL.revokeObjectURL(url),1000);
   });
-  if (bindOpenButton) open.addEventListener('click',()=>void openForCase(window.YodResidentAgents?.getSelection?.()?.case_id,'ppp',{startVoice:true,compactOnly:true}),sig);
+  if (bindOpenButton) open.addEventListener('click',()=>void openForCase(window.YodResidentAgents?.getSelection?.()?.case_id,'ppp',{startVoice:true,compactOnly:true,explicitVoice:true}),sig);
   node('voice-view-tasks').addEventListener('click',()=>{workspace.setTab('tasks');puesto?.showView('tasks');});
   window.addEventListener('yod-goals-changed',()=>{if(stopWatching)void goalReader.read();},sig);
   node('voice-retry-context').addEventListener('click',()=>{void voice.retryContext();});
@@ -489,7 +500,7 @@ if (open) {
     onResult:(id,ok)=>{const resident=window.YodResidentAgents;if(resident?.getSelection?.()?.case_id===id)resident.markPrepared?.(id,ok);}});
   function prepareEntry(){
     const s=window.YodResidentAgents?.getSelection?.();
-    return entrance.update(s?.can_enqueue?s.case_id:null,{visible:!document.hidden,idle:!active(voice.snapshot())});
+    return entrance.update(s?.can_enqueue===true&&s?.agent_ready!==false&&s?.record_only!==true?s.case_id:null,{visible:!document.hidden,idle:!active(voice.snapshot())});
   }
   let preparationTimer=setInterval(()=>void prepareEntry(),15000);
   document.addEventListener('visibilitychange',()=>void prepareEntry(),sig);

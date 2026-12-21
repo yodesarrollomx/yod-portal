@@ -4,8 +4,8 @@ import {createResidentMotion,autonResidence,residencePlacement} from '../residen
 import {OFICINA_ESTADOS_REALES} from '../office-config.mjs?v=m1705';
 import {createOfficePilot} from './office-pilot.mjs?v=m1705';
 import {deskSeat,PROJECT_SEAT} from '../office-station.mjs?v=m1705';
-const MEETING=[[3.25,5.0],[3.25,6.0],[3.25,7.0],[-3.8,5.0],[-3.8,6.0],[-3.8,7.0]];
-const SEATS=[PROJECT_SEAT,deskSeat(10.05,-7.1),deskSeat(7,-.85),deskSeat(10.05,-.85),deskSeat(7,5.2),deskSeat(10.05,5.2)];
+const MEETING=[[3.25,5.0],[3.25,6.0],[3.25,7.0],[-3.8,5.0],[-3.8,6.0],[-3.8,7.0],[3.25,8.0],[-3.8,8.0]];
+const SEATS=[PROJECT_SEAT,deskSeat(10.05,-7.1),deskSeat(7,-.85),deskSeat(10.05,-.85),deskSeat(7,5.2),deskSeat(10.05,5.2),deskSeat(7,7.6),deskSeat(10.05,7.6)];
 // Profiles come exclusively from listAuthorized after server authorization.
 export function createOfficeResidents({scene,beforeOpen=()=>{},onChange=()=>{},authoritative=OFICINA_ESTADOS_REALES,now=Date.now}){
  let api=null,stopCurrent=null,stopList=null,current=null,profiles=[],disposed=false;
@@ -42,7 +42,7 @@ export function createOfficeResidents({scene,beforeOpen=()=>{},onChange=()=>{},a
     const target=destination==='decisions'?MEETING[slot]:[-10.15+(slot%3)*1.3,-1.7+Math.floor(slot/3)*.65];
     const points=rutaEntre(entry.pilot.posicion(),target,walkable,[bounds,annex]);if(!points)return false;
     if(points.length===1)points.push([...points[0]]);
-    return entry.pilot.recorrer(points,destination==='decisions'?(slot<3?-Math.PI/2:Math.PI/2):Math.PI,{inmediato:options.immediate===true,destino:destination,seated:false});
+    return entry.pilot.recorrer(points,destination==='decisions'?((slot<3||slot===6)?-Math.PI/2:Math.PI/2):Math.PI,{inmediato:options.immediate===true,destino:destination,seated:false});
    };
    entry.motion=createResidentMotion({caseId:p.case_id,authoritative,pilot:entry.pilot,navigate,now});
    entry.motion.observe(observations.get(p.case_id)||null);

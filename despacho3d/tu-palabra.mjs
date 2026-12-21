@@ -78,6 +78,7 @@ const TU_PALABRA_CSS = `
 .tp-filter-btn[aria-pressed="true"]{background:#234f4a;color:#fff;border-color:#234f4a;font-weight:600}
 .tp-status{margin:0 0 10px;font-size:13px;color:#4a605e;min-height:1.2em}
 .tp-list{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+.tp-group-title{margin:4px 0 0;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#526764}
 .tp-card{padding:14px;border:1px solid #dedfd4;border-radius:12px;background:#fff;display:flex;flex-direction:column;gap:8px;min-width:0}
 .tp-card[data-status="approved"],.tp-card[data-status="resolved"]{border-left:4px solid #2e7d5b;background:#f7fbf8}
 .tp-card[data-status="rejected"]{border-left:4px solid #b36b61;background:#fdf8f7}
@@ -96,12 +97,14 @@ const TU_PALABRA_CSS = `
 .tp-btn-primary{background:#234f4a;color:#fff;border-color:#234f4a;font-weight:600}
 .tp-btn-milestone{background:#fff8eb;border-color:#b78a53;color:#6e4b16;font-weight:600}
 .tp-btn[disabled]{opacity:.55;cursor:not-allowed}
-.tp-fab{position:fixed;right:16px;bottom:76px;z-index:2147482000;display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:8px 14px;border:1px solid #234f4a;border-radius:999px;background:#234f4a;color:#fff;font:600 13px/1.2 system-ui,-apple-system,sans-serif;box-shadow:0 6px 20px rgba(0,0,0,.22);cursor:pointer;max-width:calc(100vw - 32px)}
-.tp-drawer{position:fixed;right:16px;bottom:128px;z-index:2147482001;width:min(480px,calc(100vw - 24px));max-height:min(76vh,680px);overflow-y:auto;overflow-x:hidden;background:#fbfaf5;border:1px solid #c6cbc0;border-radius:18px;box-shadow:0 16px 40px rgba(0,0,0,.28);padding:12px}
+.tp-fab{position:fixed;right:24px;top:148px;bottom:auto;z-index:8;display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:8px 14px;border:1px solid #234f4a;border-radius:999px;background:#234f4a;color:#fff;font:600 13px/1.2 system-ui,-apple-system,sans-serif;box-shadow:0 6px 20px rgba(0,0,0,.22);cursor:pointer;max-width:calc(100vw - 32px)}
+.tp-drawer{position:fixed;right:24px;top:200px;bottom:auto;z-index:8;width:min(480px,calc(100vw - 24px));max-height:min(62dvh,calc(100dvh - 332px));overflow-y:auto;overflow-x:hidden;background:#fbfaf5;border:1px solid #c6cbc0;border-radius:18px;box-shadow:0 16px 40px rgba(0,0,0,.28);padding:12px}
+@media(max-width:700px){
+  .tp-fab{right:10px;top:216px;bottom:auto;padding:8px 12px}
+  .tp-drawer{right:8px;left:8px;top:264px;bottom:auto;width:auto;max-height:calc(100dvh - 340px);padding:10px}
+}
 @media(max-width:480px){
   .tp-tray{padding:12px;border-radius:12px}
-  .tp-drawer{right:8px;left:8px;bottom:72px;width:auto;max-height:78vh;padding:10px}
-  .tp-fab{right:10px;bottom:68px;padding:8px 12px}
   .tp-actions .tp-btn{flex:1 1 auto}
 }
 `;
@@ -116,10 +119,26 @@ function ensureStyles(doc) {
   doc.head.append(style);
 }
 
+export function formatCaseLabel(item, getCaseLabel = null) {
+  const id = typeof item?.case_id === 'string' ? item.case_id.trim() : '';
+  const explicit = typeof item?.case_label === 'string' ? item.case_label.trim() : '';
+  if (explicit && explicit !== id) return explicit;
+  if (id && typeof getCaseLabel === 'function') {
+    try {
+      const mapped = getCaseLabel(id);
+      if (typeof mapped === 'string' && mapped.trim()) return mapped.trim();
+    } catch {}
+  }
+  if (explicit) return explicit;
+  if (!id) return '';
+  return id.replace(/[-_]+/g, ' ').replace(/\b\w/g, ch => ch.toUpperCase());
+}
+
 export function mountTuPalabra({
   container,
   request,
   getCase = () => null,
+  getCaseLabel = null,
   canWrite = () => true,
   onOpenPpp = null,
   onOpenCouncil = null,
@@ -211,13 +230,13 @@ export function mountTuPalabra({
     header.append(titleWrap, headerActions);
     tray.append(header);
 
-    // Filters: Todo, PPP, Borradores, Consejo v2
+    // Filters: Todo, PPP, Borradores, Consejo v2 — counts always match the exact rendered cards per filter
     const filtersBar = el('div', undefined, 'tp-filters');
     filtersBar.setAttribute('role', 'group');
     filtersBar.setAttribute('aria-label', 'Filtrar pendientes');
-    const byKind = data?.counts?.by_kind || {};
+    const allItems = Array.isArray(data?.items) ? data.items : [];
     for (const f of TU_PALABRA_FILTERS) {
-      const kCount = f.id === 'all' ? pendingCount : (Number.isInteger(byKind[f.id]) ? byKind[f.id] : 0);
+      const kCount = f.id === 'all' ? allItems.length : allItems.filter(item => item.kind === f.id).length;
       const btn = el('button', `${f.label} (${kCount})`, 'tp-filter-btn');
       btn.type = 'button';
       btn.setAttribute('data-tp-filter', f.id);
@@ -236,104 +255,121 @@ export function mountTuPalabra({
 
     const items = filteredItems();
     const list = el('div', undefined, 'tp-list');
+    const renderCard = item => {
+      const card = el('article', undefined, 'tp-card');
+      card.setAttribute('data-tp-item', item.item_id);
+      card.setAttribute('data-kind', item.kind);
+      card.setAttribute('data-status', item.status || 'pending');
+
+      const meta = el('div', undefined, 'tp-card-meta');
+      const kindPill = el('span', KIND_LABELS[item.kind] || item.kind, `tp-pill tp-pill-${item.kind}`);
+      const casePill = el('span', formatCaseLabel(item, getCaseLabel));
+      const statePill = el('span', STATUS_LABELS[item.status] || item.status || 'Pendiente', 'tp-pill');
+      meta.append(kindPill, casePill, statePill);
+      if (item.kind === 'council' && item.council_mode) {
+        meta.append(el('span', item.council_mode === 'milestone' ? 'Hito · 3 modelos' : 'Rutina · 1 revisión', 'tp-pill'));
+      }
+      card.append(meta);
+
+      card.append(el('h4', item.title || 'Pendiente de Dirección'));
+      if (item.summary) card.append(el('p', item.summary));
+
+      let draftLink = null;
+      if (item.kind === 'draft' && item.draft) {
+        const builtDraft = buildYellowDraftElements(item.draft, {doc});
+        if (builtDraft) {
+          card.append(builtDraft.box);
+          draftLink = builtDraft.actionLink;
+        }
+      }
+
+      const modelsLine = formatModelsLine(item);
+      if (modelsLine) {
+        card.append(el('div', 'Modelos del dictamen: ' + modelsLine, 'tp-models'));
+      }
+
+      const receiptLabel = formatReceiptStatus(item);
+      const receiptRow = el('div', undefined, 'tp-receipt');
+      const receiptPill = el('span', receiptLabel, receiptLabel === 'Aviso de hito enviado' ? 'tp-pill tp-pill-milestone' : 'tp-pill');
+      receiptPill.setAttribute('data-tp-receipt-status', receiptLabel);
+      receiptRow.append(receiptPill);
+      if (item.receipt?.receipt_id) {
+        receiptRow.append(el('small', 'Recibo: ' + item.receipt.receipt_id));
+      }
+      if (item.receipt?.decision_note) {
+        receiptRow.append(el('small', 'Nota: ' + item.receipt.decision_note));
+      }
+      card.append(receiptRow);
+
+      const actions = el('div', undefined, 'tp-actions');
+      if (item.kind === 'ppp') {
+        const openPppBtn = el('button', 'Ir al PPP (confirmar con llave)', 'tp-btn tp-btn-primary');
+        openPppBtn.type = 'button';
+        openPppBtn.setAttribute('data-tp-open-ppp', item.proposal_id || item.item_id);
+        openPppBtn.addEventListener('click', () => { onOpenPpp?.(item); });
+        actions.append(openPppBtn);
+      } else {
+        if (draftLink) {
+          actions.append(draftLink);
+        }
+        if (item.kind === 'council') {
+          const msBtn = el('button', 'Pedir Consejo completo (3 modelos en paralelo)', 'tp-btn tp-btn-milestone');
+          msBtn.type = 'button';
+          msBtn.setAttribute('data-tp-milestone', item.session_id || item.item_id);
+          msBtn.disabled = busy || !canWrite();
+          msBtn.addEventListener('click', () => { void runMilestone(item); });
+          actions.append(msBtn);
+          if (typeof onOpenCouncil === 'function') {
+            const viewCouncilBtn = el('button', 'Ver detalle en Consejo', 'tp-btn');
+            viewCouncilBtn.type = 'button';
+            viewCouncilBtn.addEventListener('click', () => { onOpenCouncil(item); });
+            actions.append(viewCouncilBtn);
+          }
+        }
+        if (item.status === 'pending') {
+          const approveBtn = el('button', item.kind === 'draft' ? 'Aprobar borrador' : 'Aprobar', 'tp-btn tp-btn-primary');
+          approveBtn.type = 'button';
+          approveBtn.setAttribute('data-tp-decide', 'approved');
+          approveBtn.disabled = busy || !canWrite();
+          approveBtn.addEventListener('click', () => { void decide(item, 'approved'); });
+
+          const rejectBtn = el('button', item.kind === 'draft' ? 'Descartar' : 'Pedir ajuste', 'tp-btn');
+          rejectBtn.type = 'button';
+          rejectBtn.setAttribute('data-tp-decide', 'rejected');
+          rejectBtn.disabled = busy || !canWrite();
+          rejectBtn.addEventListener('click', () => { void decide(item, 'rejected'); });
+
+          const resolveBtn = el('button', 'Marcar resuelto', 'tp-btn');
+          resolveBtn.type = 'button';
+          resolveBtn.setAttribute('data-tp-decide', 'resolved');
+          resolveBtn.disabled = busy || !canWrite();
+          resolveBtn.addEventListener('click', () => { void decide(item, 'resolved'); });
+
+          actions.append(approveBtn, rejectBtn, resolveBtn);
+        }
+      }
+      if (actions.children.length) card.append(actions);
+      return card;
+    };
+
     if (!items.length) {
       list.append(el('p', data ? 'No hay elementos en esta vista.' : 'Consultando tus pendientes…', 'tp-status'));
     } else {
-      for (const item of items) {
-        const card = el('article', undefined, 'tp-card');
-        card.setAttribute('data-tp-item', item.item_id);
-        card.setAttribute('data-kind', item.kind);
-        card.setAttribute('data-status', item.status || 'pending');
-
-        const meta = el('div', undefined, 'tp-card-meta');
-        const kindPill = el('span', KIND_LABELS[item.kind] || item.kind, `tp-pill tp-pill-${item.kind}`);
-        const casePill = el('span', item.case_label || item.case_id || '');
-        const statePill = el('span', STATUS_LABELS[item.status] || item.status || 'Pendiente', 'tp-pill');
-        meta.append(kindPill, casePill, statePill);
-        if (item.kind === 'council' && item.council_mode) {
-          meta.append(el('span', item.council_mode === 'milestone' ? 'Hito · 3 modelos' : 'Rutina · 1 revisión', 'tp-pill'));
+      const pendingItems = items.filter(i => (i.status || 'pending') === 'pending');
+      const resolvedItems = items.filter(i => (i.status || 'pending') !== 'pending');
+      if (resolvedItems.length > 0) {
+        if (pendingItems.length > 0) {
+          const pHead = el('h4', `Pendientes (${pendingItems.length})`, 'tp-group-title');
+          pHead.setAttribute('data-tp-group', 'pending');
+          list.append(pHead);
+          for (const item of pendingItems) list.append(renderCard(item));
         }
-        card.append(meta);
-
-        card.append(el('h4', item.title || 'Pendiente de Dirección'));
-        if (item.summary) card.append(el('p', item.summary));
-
-        let draftLink = null;
-        if (item.kind === 'draft' && item.draft) {
-          const builtDraft = buildYellowDraftElements(item.draft, {doc});
-          if (builtDraft) {
-            card.append(builtDraft.box);
-            draftLink = builtDraft.actionLink;
-          }
-        }
-
-        const modelsLine = formatModelsLine(item);
-        if (modelsLine) {
-          card.append(el('div', 'Modelos del dictamen: ' + modelsLine, 'tp-models'));
-        }
-
-        const receiptLabel = formatReceiptStatus(item);
-        const receiptRow = el('div', undefined, 'tp-receipt');
-        const receiptPill = el('span', receiptLabel, receiptLabel === 'Aviso de hito enviado' ? 'tp-pill tp-pill-milestone' : 'tp-pill');
-        receiptPill.setAttribute('data-tp-receipt-status', receiptLabel);
-        receiptRow.append(receiptPill);
-        if (item.receipt?.receipt_id) {
-          receiptRow.append(el('small', 'Recibo: ' + item.receipt.receipt_id));
-        }
-        if (item.receipt?.decision_note) {
-          receiptRow.append(el('small', 'Nota: ' + item.receipt.decision_note));
-        }
-        card.append(receiptRow);
-
-        const actions = el('div', undefined, 'tp-actions');
-        if (item.kind === 'ppp') {
-          const openPppBtn = el('button', 'Ir al PPP (confirmar con llave)', 'tp-btn tp-btn-primary');
-          openPppBtn.type = 'button';
-          openPppBtn.setAttribute('data-tp-open-ppp', item.proposal_id || item.item_id);
-          openPppBtn.addEventListener('click', () => { onOpenPpp?.(item); });
-          actions.append(openPppBtn);
-        } else {
-          if (draftLink) {
-            actions.append(draftLink);
-          }
-          if (item.kind === 'council') {
-            const msBtn = el('button', 'Pedir Consejo completo (3 modelos en paralelo)', 'tp-btn tp-btn-milestone');
-            msBtn.type = 'button';
-            msBtn.setAttribute('data-tp-milestone', item.session_id || item.item_id);
-            msBtn.disabled = busy || !canWrite();
-            msBtn.addEventListener('click', () => { void runMilestone(item); });
-            actions.append(msBtn);
-            if (typeof onOpenCouncil === 'function') {
-              const viewCouncilBtn = el('button', 'Ver detalle en Consejo', 'tp-btn');
-              viewCouncilBtn.type = 'button';
-              viewCouncilBtn.addEventListener('click', () => { onOpenCouncil(item); });
-              actions.append(viewCouncilBtn);
-            }
-          }
-          if (item.status === 'pending') {
-            const approveBtn = el('button', item.kind === 'draft' ? 'Aprobar borrador' : 'Aprobar', 'tp-btn tp-btn-primary');
-            approveBtn.type = 'button';
-            approveBtn.setAttribute('data-tp-decide', 'approved');
-            approveBtn.disabled = busy || !canWrite();
-            approveBtn.addEventListener('click', () => { void decide(item, 'approved'); });
-
-            const rejectBtn = el('button', item.kind === 'draft' ? 'Descartar' : 'Pedir ajuste', 'tp-btn');
-            rejectBtn.type = 'button';
-            rejectBtn.setAttribute('data-tp-decide', 'rejected');
-            rejectBtn.disabled = busy || !canWrite();
-            rejectBtn.addEventListener('click', () => { void decide(item, 'rejected'); });
-
-            const resolveBtn = el('button', 'Marcar resuelto', 'tp-btn');
-            resolveBtn.type = 'button';
-            resolveBtn.setAttribute('data-tp-decide', 'resolved');
-            resolveBtn.disabled = busy || !canWrite();
-            resolveBtn.addEventListener('click', () => { void decide(item, 'resolved'); });
-
-            actions.append(approveBtn, rejectBtn, resolveBtn);
-          }
-        }
-        if (actions.children.length) card.append(actions);
-        list.append(card);
+        const rHead = el('h4', `Resueltos / con ajuste (${resolvedItems.length})`, 'tp-group-title');
+        rHead.setAttribute('data-tp-group', 'resolved');
+        list.append(rHead);
+        for (const item of resolvedItems) list.append(renderCard(item));
+      } else {
+        for (const item of pendingItems) list.append(renderCard(item));
       }
     }
 
@@ -430,7 +466,11 @@ export function mountTuPalabra({
         request_id: uuid(),
         ...(item?.session_id ? {session_id: item.session_id} : {})
       };
-      const out = await request('/council/run-milestone', {method: 'POST', body: payload});
+      const out = await request('/council/run-milestone', {
+        method: 'POST',
+        ...(item?.case_id ? {caseId: item.case_id} : {}),
+        body: payload
+      });
       if (disposed || own !== epoch) return false;
       if (out?.ok !== true) throw Object.assign(new Error(out?.error || 'unavailable'), {code: out?.error || 'unavailable'});
       notice = 'Consejo completo (3 modelos en paralelo) listo.';
@@ -475,6 +515,7 @@ export function mountTuPalabra({
     getSnapshot: () => (data ? structuredClone(data) : null),
     clear() {
       epoch++;
+      busy = false;
       data = null;
       notice = '';
       forbidden = false;
@@ -485,6 +526,7 @@ export function mountTuPalabra({
       if (disposed) return;
       disposed = true;
       epoch++;
+      busy = false;
       data = null;
       container.replaceChildren();
       container.hidden = true;
@@ -500,6 +542,7 @@ export function mountTuPalabraLauncher({
   host = null,
   request,
   getCase = () => null,
+  getCaseLabel = null,
   canWrite = () => true,
   onOpenPpp = null,
   onOpenCouncil = null,
@@ -512,6 +555,8 @@ export function mountTuPalabraLauncher({
 
   let disposed = false;
   let openState = false;
+  let launcherHidden = false;
+  let ready = false;
 
   const fab = doc.createElement('button');
   fab.type = 'button';
@@ -541,6 +586,7 @@ export function mountTuPalabraLauncher({
     container: trayHost,
     request,
     getCase,
+    getCaseLabel,
     canWrite,
     onOpenPpp,
     onOpenCouncil,
@@ -548,12 +594,14 @@ export function mountTuPalabraLauncher({
     onCountChange: (count, info) => {
       if (disposed) return;
       if (info?.forbidden) {
+        ready = false;
         fab.hidden = true;
         drawer.hidden = true;
         openState = false;
         return;
       }
-      fab.hidden = false;
+      ready = true;
+      fab.hidden = launcherHidden;
       fabBadge.textContent = String(count);
       fabBadge.setAttribute('data-empty', String(count === 0));
     }
@@ -580,6 +628,17 @@ export function mountTuPalabraLauncher({
       openState = false;
       drawer.hidden = true;
       fab.setAttribute('aria-expanded', 'false');
+    },
+    setLauncherHidden(hidden) {
+      launcherHidden = Boolean(hidden);
+      if (launcherHidden) {
+        openState = false;
+        drawer.hidden = true;
+        fab.setAttribute('aria-expanded', 'false');
+        fab.hidden = true;
+      } else if (!disposed && ready && !tray.isForbidden()) {
+        fab.hidden = false;
+      }
     },
     refresh: () => tray.refresh(),
     isForbidden: () => tray.isForbidden(),

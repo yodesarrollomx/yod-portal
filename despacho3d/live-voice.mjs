@@ -126,7 +126,7 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
   schedule = setInterval, cancel = clearInterval, closeTimeout = 20000, disconnectGrace = 12000, maxStatusFailures = 3, startTimeout = 60000, signallingTimeout = 90000,
   captureReadyTimeout = 1500, audioQueueMaxBytes = 262144, audioPostMaxRetries = 1, audioPostRetryDelayMs = 40,
   getVoiceModelSelection = null, screenShareFactory = createScreenShareController, screenShareOptions = {}} = {}) {
-  let typedMessage = null, typing = false;
+  let typedMessage = null, typing = false, textSendSeq = 0;
   let inputMonitor = null, remoteSpeechObserved = false, automaticInterruptionId = null;
   let credentialRenewal = null, credentialRetryAt = 0, sessionPinRelease = null;
   let closeReceipt = null, receiptTimer = null, leaving = false;
@@ -156,7 +156,7 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
     contextReady = false, finalSeen = false, disconnected = false, closedResolve = null, sequence = 0,
     disconnectTimer = null, statusFailures = 0, connectedAt = 0, prepared = null, preparing = null, mode = null, startTimer = null, retryingContext = false, interruptionId = null, helloFlight = null, helloReady = null, preparationEpoch = 0, activeCaseId = null, pendingBoard = null, boardFlight = null, boardSent = null, boardRetryAt = 0;
   let state = {phase: 'idle', notice: '', muted: false, fragments: 0, blocks: 0, saved: 0, pending: 0,
-    incomplete: false, finalized: false, status_pending: false, playback_blocked: false, context_retry_pending: false, context_complete: false, context_version: 0, context_fragments_total: 0, context_fragments_acked: 0, tools_enabled: false, goal_dispatch_mode: null, goal_intents: [], input_detected:false, input_received:false, mode: null, transport_type: 'webrtc', live_model: null, screen_share_supported: true, screen_share_active: false, screen_share_frames_sent: 0, screen_share_reason: null, screen_share_error: null, experimental: false, language_note: '', output_paused:false, interruption_pending:false, local_speaking:false, ended_remotely:false, interruption_error:false, credential_pending:false, session_ending:false, creation_uncertain:false, timings:{}};
+    incomplete: false, finalized: false, status_pending: false, playback_blocked: false, context_retry_pending: false, context_complete: false, context_version: 0, context_fragments_total: 0, context_fragments_acked: 0, tools_enabled: false, goal_dispatch_mode: null, goal_intents: [], input_detected:false, input_received:false, mode: null, transport_type: 'webrtc', live_model: null, screen_share_supported: true, screen_share_active: false, screen_share_frames_sent: 0, screen_share_reason: null, screen_share_error: null, experimental: false, language_note: '', output_paused:false, interruption_pending:false, local_speaking:false, ended_remotely:false, interruption_error:false, credential_pending:false, session_ending:false, creation_uncertain:false, text_pending:false, text_sending:false, text_notice:'', timings:{}};
   const timing = key => {if(!Object.hasOwn(state.timings,key))publish({timings:{...state.timings,[key]:Math.max(0,now()-began)}});};
   const preparation=createVoicePreparation({Peer,gather,now});
   const seen = new Set();
@@ -902,6 +902,7 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
   function release() {
     detachAudioRecoveryListeners();
     sessionPinRelease?.(); sessionPinRelease = null;
+    typedMessage = null; typing = false; textSendSeq++;
     interactionSent.clear();
     stopGeminiAudio();
     if (screenShare) { const sc = screenShare; screenShare = null; void sc.stop('call_ended'); }
@@ -1032,7 +1033,8 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
     if (!stream && !sessionId && state.phase !== 'starting') return Promise.resolve(state);
     void stopScreenShare('call_ended');
     inputMonitor?.close();inputMonitor=null;
-    publish({phase: 'closing', local_speaking:false, screen_share_active: false, notice: 'Finalizando conversación y comprobando el historial…'});
+    typedMessage=null;typing=false;textSendSeq++;
+    publish({phase: 'closing', local_speaking:false, screen_share_active: false, text_pending: false, text_sending: false, text_notice: '', notice: 'Finalizando conversación y comprobando el historial…'});
     // Silence immediately; keep transport and transcripts alive until finalization.
     if(audio)audio.muted=true;
     stream?.getAudioTracks().forEach(track => {track.enabled = false;}); // Silence; retain tracks and playback until final event.
@@ -1064,7 +1066,7 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
         }
       } finally {
         clearTimeout(timer); closedResolve = null; epoch++; release(); credential = null; sessionId = null; contextReady = false; transportType = 'webrtc';
-        closing = null; retryingContext = false; publish({phase: 'idle', muted: false, playback_blocked: false, output_paused:false,interruption_pending:false, context_retry_pending: false, context_complete: false, context_version: 0, context_fragments_total: 0, context_fragments_acked: 0, tools_ready: false, tools_enabled: false, documents_ready: false, tasks_ready: false, screen_share_active: false, screen_share_frames_sent: 0, screen_share_error: null, credential_pending:false, session_ending:false, notice});
+        closing = null; retryingContext = false; publish({phase: 'idle', muted: false, playback_blocked: false, output_paused:false,interruption_pending:false, context_retry_pending: false, context_complete: false, context_version: 0, context_fragments_total: 0, context_fragments_acked: 0, tools_ready: false, tools_enabled: false, documents_ready: false, tasks_ready: false, screen_share_active: false, screen_share_frames_sent: 0, screen_share_error: null, credential_pending:false, session_ending:false, text_pending:false, text_sending:false, text_notice:'', notice});
         if (!leaving && id && current && (state.pending || !result) && Number.isFinite(current.expires_at)) {
           closeReceipt = {id, credential:current, caseId:activeCaseId, epoch, busy:false,
             until:Math.min(current.expires_at, now()+300000)};
@@ -1198,7 +1200,7 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
     interruptionId=null;automaticInterruptionId=null;remoteSpeechObserved=false; transportType = wantsWebSocket ? 'websocket' : 'webrtc';
     mode = null; started = contextReady = finalSeen = disconnected = false; seen.clear(); sequence = 0; polling = false; statusFailures = 0; connectedAt = 0;
     publish({phase: 'starting', notice: 'Abriendo el micrófono…', fragments: 0, blocks: 0, saved: 0,
-      pending: 0, incomplete: false, finalized: false, status_pending: false, playback_blocked: false, context_retry_pending: false, context_complete: false, context_version: 0, context_fragments_total: 0, context_fragments_acked: 0, output_paused:false,interruption_pending:false, mode: null, transport_type: transportType, live_model: null, screen_share_supported: selected?.screen_frames_supported !== false, screen_share_active: false, screen_share_frames_sent: 0, screen_share_reason: null, screen_share_error: null, experimental: selected?.experimental === true, language_note: selected?.language_note || '', local_speaking:false,timings:{},input_detected:false,input_received:false,context_phase:'preparing',context_attempts:0,context_error:null,tools_ready:false,tools_enabled:false,documents_ready:false,tasks_ready:false,actions_pending:0,ended_remotely:false,interruption_error:false,credential_pending:false,session_ending:false,creation_uncertain:false});
+      pending: 0, incomplete: false, finalized: false, status_pending: false, playback_blocked: false, context_retry_pending: false, context_complete: false, context_version: 0, context_fragments_total: 0, context_fragments_acked: 0, output_paused:false,interruption_pending:false, mode: null, transport_type: transportType, live_model: null, screen_share_supported: selected?.screen_frames_supported !== false, screen_share_active: false, screen_share_frames_sent: 0, screen_share_reason: null, screen_share_error: null, experimental: selected?.experimental === true, language_note: selected?.language_note || '', local_speaking:false,timings:{},input_detected:false,input_received:false,context_phase:'preparing',context_attempts:0,context_error:null,tools_ready:false,tools_enabled:false,documents_ready:false,tasks_ready:false,actions_pending:0,ended_remotely:false,interruption_error:false,credential_pending:false,session_ending:false,creation_uncertain:false,text_pending:false,text_sending:false,text_notice:''});
     attachVisibilityRecovery();
     try {
       if (typeof media?.getUserMedia !== 'function' || (!wantsWebSocket && typeof Peer !== 'function') || !audio)
@@ -1385,7 +1387,7 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
             context_retry_pending: false, context_complete: false, context_version: 0, context_fragments_total: 0,
             context_fragments_acked: 0, tools_ready: false, tools_enabled: false, documents_ready: false, tasks_ready: false,
             screen_share_active: false, screen_share_frames_sent: 0, screen_share_error: null,
-            credential_pending: false, session_ending: false, notice: failMsg
+            credential_pending: false, session_ending: false, text_pending: false, text_sending: false, text_notice: '', notice: failMsg
           });
           if (closeId && closeCred) {
             const closeCtrl = new AbortController();
@@ -1432,7 +1434,7 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
         // Forget only the temporary credential rejected by this attempt. A newer preparation must survive.
         if (error?.code === 'unauthorized') {if(prepared===credential)prepared=null;forgetCredential(caseId);}
         if (sessionId) await stop();
-        else {epoch++; release(); credential = null; publish({phase: 'error', creation_uncertain:uncertainCreations.has(caseId), notice: error?.name === 'NotAllowedError'
+        else {epoch++; release(); credential = null; publish({phase: 'error', creation_uncertain:uncertainCreations.has(caseId), text_pending:false, text_sending:false, text_notice:'', notice: error?.name === 'NotAllowedError'
           ? 'Permite el micrófono en el navegador y pulsa Volver a intentar.' : error?.name === 'NotFoundError'
           ? 'No encontramos un micrófono. Conecta uno y vuelve a intentar.' : error?.name === 'NotReadableError'
           ? 'No pudimos abrir el micrófono. Revisa si otra aplicación lo está usando.' : error?.message || 'No pudimos iniciar la voz.'});}
@@ -1480,16 +1482,33 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
       if(!started||closing||state.phase!=='listening'||!credential||!sessionId)return false;
       typedMessage={caseId:activeCaseId,session_id:sessionId,request_id:'voice-text-'+crypto.randomUUID(),message,credential};
     }
-    const pending=typedMessage;typing=true;publish({text_pending:true,text_sending:true,text_notice:'Enviando a esta conversación…'});
+    const pending=typedMessage;const sendSeq=++textSendSeq;typing=true;publish({text_pending:true,text_sending:true,text_notice:'Enviando a esta conversación…'});
     try{
       const result=await post('/voice/message',{session_id:pending.session_id,request_id:pending.request_id,message:pending.message},pending.credential,AbortSignal.timeout(12000));
-      if(typedMessage!==pending)return false;
+      if(typedMessage!==pending||sendSeq!==textSendSeq)return false;
       if(result.request_id!==pending.request_id||!['accepted','pending','rejected'].includes(result.status))throw Error('invalid_receipt');
       if(result.status==='accepted'){typedMessage=null;publish({text_pending:false,text_notice:'Mensaje recibido en la conversación de voz.'});return true;}
       if(result.status==='rejected'){typedMessage=null;publish({text_pending:false,text_notice:'El servicio rechazó el mensaje. El borrador se conserva.'});return false;}
       publish({text_notice:'Recepción pendiente. Pulsa Comprobar envío; no se repetirá el mensaje.'});return false;
-    }catch{if(typedMessage===pending)publish({text_notice:'Envío sin confirmar. Conservamos el texto y su identificador para comprobarlo.'});return false;}
-    finally{typing=false;publish({text_sending:false});}
+    }catch(error){
+      if(typedMessage===pending&&sendSeq===textSendSeq){
+        const code=error?.code||error?.message;
+        const statusCode=Number(error?.status||0);
+        const terminal=['session_unavailable','unauthorized','forbidden'].includes(code)||statusCode===401||statusCode===403||statusCode===404||closing||!sessionId||['idle','error','closing'].includes(state.phase);
+        if(terminal){
+          typedMessage=null;
+          typing=false;
+          publish({text_pending:false,text_sending:false,text_notice:'La sesión de voz ya no está activa. Tu borrador se conserva para enviarlo por chat.'});
+          if(!closing&&(sessionId||['starting','listening','reconnecting'].includes(state.phase))){
+            void stop('La sesión de voz terminó. Puedes continuar por chat.');
+          }
+        }else{
+          publish({text_notice:'Envío sin confirmar. Conservamos el texto y su identificador para comprobarlo.'});
+        }
+      }
+      return false;
+    }
+    finally{if(sendSeq===textSendSeq){typing=false;publish({text_sending:false});}}
   }
   function presentSlide(value){
     if(!value||value.case_id!==activeCaseId||typeof value.script!=='string'||value.script.length>5000||
@@ -1582,12 +1601,27 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
     audio.muted=state.local_speaking;publish({output_paused:false,interruption_pending:!!interruptionId,notice:started?'Sonido activo. Puedes seguir conversando.':'Sonido habilitado. Conectando voz…'});
     void playAudio();return true;
   }
-  // Display only the selected case's uncertainty. The underlying session/outbox is unchanged.
+  // Display only the selected case's uncertainty and pending text state. The underlying session/outbox is unchanged.
   function stateForCase(caseId){
-    if((!caseId||caseId===activeCaseId)&&uncertainCreations.has(caseId||activeCaseId)&&['idle','error'].includes(state.phase))return {...state,phase:'error',creation_uncertain:true,notice:NOTICES.voice_creation_uncertain};
-    if(!caseId||caseId===activeCaseId||!['idle','error'].includes(state.phase))return {...state,creation_uncertain:uncertainCreations.has(caseId||activeCaseId)};
+    const target=caseId||activeCaseId;
+    const textBelongs=Boolean(typedMessage&&target&&typedMessage.caseId===target);
+    const sameActive=!caseId||caseId===activeCaseId;
+    const textFields=textBelongs
+      ? {text_pending:Boolean(state.text_pending),text_sending:Boolean(state.text_sending),text_notice:state.text_notice||''}
+      : {text_pending:false,text_sending:false,text_notice:sameActive?(state.text_notice||''):''};
+    if(sameActive&&uncertainCreations.has(target)&&['idle','error'].includes(state.phase))
+      return {...state,...textFields,phase:'error',creation_uncertain:true,notice:NOTICES.voice_creation_uncertain};
+    if(sameActive||!['idle','error'].includes(state.phase)){
+      const otherCase=Boolean(caseId&&activeCaseId&&caseId!==activeCaseId);
+      return {
+        ...state,
+        ...(otherCase?{text_pending:false,text_sending:false,text_notice:''}:textFields),
+        creation_uncertain:uncertainCreations.has(target)
+      };
+    }
     const blocked=uncertainCreations.has(caseId);
     return {...state,phase:blocked?'error':'idle',notice:blocked?NOTICES.voice_creation_uncertain:'',creation_uncertain:blocked,
+      text_pending:false,text_sending:false,text_notice:'',
       finalized:false,incomplete:false,status_pending:false,fragments:0,blocks:0,saved:0,pending:0,mode:null,context_phase:'preparing',tools_ready:false,documents_ready:false,tasks_ready:false};
   }
   function abandon() {
