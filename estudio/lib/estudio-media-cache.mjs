@@ -12,7 +12,8 @@ function openCacheDb() {
         const db = req.result;
         if (!db.objectStoreNames.contains(STORE_NAME)) db.createObjectStore(STORE_NAME);
       };
-      req.onsuccess = () => resolve(req.result);
+      req.onsuccess = () => { const db = req.result; db.onversionchange = () => db.close?.(); resolve(db); };
+      req.onblocked = () => resolve(null);
       req.onerror = () => resolve(null);
     } catch {
       resolve(null);
@@ -29,7 +30,7 @@ export async function saveClipBlobToCache(key, blob) {
       const tx = db.transaction(STORE_NAME, 'readwrite');
       tx.objectStore(STORE_NAME).put(blob, String(key));
       tx.oncomplete = () => { db.close?.(); resolve(true); };
-      tx.onerror = () => { db.close?.(); resolve(false); };
+      tx.onerror = tx.onabort = () => { db.close?.(); resolve(false); };
     } catch {
       db.close?.();
       resolve(false);
@@ -56,5 +57,33 @@ export async function loadClipObjectUrlFromCache(key) {
       db.close?.();
       resolve('');
     }
+  });
+}
+
+export async function loadBlobFromCache(key) {
+  if (!key) return null;
+  const db = await openCacheDb();
+  if (!db) return null;
+  return new Promise(resolve => {
+    try {
+      const req = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).get(String(key));
+      req.onsuccess = () => { db.close?.(); resolve(req.result || null); };
+      req.onerror = () => { db.close?.(); resolve(null); };
+    } catch { db.close?.(); resolve(null); }
+  });
+}
+
+export async function deleteFromCache(keys = []) {
+  const list = keys.filter(Boolean);
+  if (!list.length) return false;
+  const db = await openCacheDb();
+  if (!db) return false;
+  return new Promise(resolve => {
+    try {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      list.forEach(k => tx.objectStore(STORE_NAME).delete(String(k)));
+      tx.oncomplete = () => { db.close?.(); resolve(true); };
+      tx.onerror = tx.onabort = () => { db.close?.(); resolve(false); };
+    } catch { db.close?.(); resolve(false); }
   });
 }

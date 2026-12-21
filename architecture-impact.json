@@ -1,19 +1,14 @@
 {
   "model_revision": "2026-12-19.m18-v2.1",
-  "proposal_id": "CHG-SALA-GUIONES-CACHE-20261221",
-  "summary": "Registro previo de guiones corregidos y caché del día en la Sala. Sólo arquitectura.",
+  "proposal_id": "CHG-M6-YOD-CINE-MESA-20261221",
+  "summary": "YOD Cine como mesa de edición: siete etapas, película completa de principio a fin y 25 fallas de estrés corregidas.",
   "components": [
-    "SYS-YOD-OS",
-    "SYS-SALA",
-    "GAS-SALA",
-    "SVC-SALA-PRODUCTOR",
-    "SVC-SALA-EJECUTOR",
-    "SHEET-SALA",
-    "EXT-GMAIL",
-    "EXT-ACTIONS"
+    "SYS-YOD-OS"
   ],
   "tests": [
+    "node --test tests/m6-01-02-estudio-ui.test.mjs tests/m6-03-04-board-and-takes.test.mjs tests/m6-05-06-cinema-dubbing-pins.test.mjs tests/m6-07-r4-audiovisual-stress.test.mjs tests/m6-08-mesa-edicion.test.mjs",
+    "node --test tests/m6-07-r5-browser-e2e.test.mjs",
     "node scripts/arquitectura.cjs --check"
   ],
-  "rollback": "Revertir este PR y el de sala-edicion; en Apps Script regresar a la versión 86."
+  "rollback": "Revertir este PR. Lo guardado en el navegador conserva el mismo formato v2 y la versión anterior lo lee; las voces grabadas con ésta no sonarían en aquélla (el audio pasa a IndexedDB)."
 }

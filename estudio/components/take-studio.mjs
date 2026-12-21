@@ -1,5 +1,5 @@
 // M6-04 (R3-3 y R3-6) · Estudio de Tomas: subida HTTP reanudable confirmada por Drive, ⭐ estrella y regeneración de último cuadro tras recorte
-import {compilePreviewPrompt, el} from '../lib/estudio-client-core.mjs';
+import {compilePreviewPrompt} from '../lib/estudio-client-core.mjs';
 
 const UPLOAD_PROGRESS_KEY = 'yod_cine_upload_progress_v1';
 const FINGERPRINT_CHUNK_BYTES = 2 * 1024 * 1024;
@@ -548,188 +548,14 @@ export async function regenerateTakeLastFrameAfterTrim({
  */
 export function formatTakeSyncStatus({mode = 'kid', status = 'local', percent = 0} = {}) {
   const isKid = mode !== 'director';
-  if (status === 'resuming') return isKid ? '🌈 Terminando de guardar tu video…' : '🔄 Retomando subida a Drive…';
-  if (status === 'starting') return isKid ? '🌈 Guardando tu video…' : '☁️ Subiendo video a Drive…';
-  if (status === 'progress') return isKid ? '🌈 Guardando tu video…' : `☁️ Subiendo… ${percent}%`;
-  if (status === 'uploaded_to_drive') return isKid ? '🌟 ¡Video guardado!' : '✅ 100% subido y confirmado en Drive.';
-  if (status === 'badge_uploaded') return isKid ? '🌟 Guardado' : '☁️ Drive 100%';
-  if (status === 'offline_pending_upload') return isKid ? '📱 ¡Listo para ver aquí!' : '⏳ 0% sincronizado en Drive (vista previa local pendiente de subida).';
-  if (status === 'badge_local') return isKid ? '📱 Guardado aquí' : '⏳ Local 0%';
-  if (status === 'stale') return isKid ? '✨ Actualizar foto' : 'Cuadro desactualizado';
+  if (status === 'resuming') return isKid ? 'Terminando de guardar tu video…' : '🔄 Retomando subida a Drive…';
+  if (status === 'starting') return isKid ? 'Guardando tu video…' : '☁️ Subiendo video a Drive…';
+  if (status === 'progress') return isKid ? 'Guardando tu video…' : `☁️ Subiendo… ${percent}%`;
+  if (status === 'uploaded_to_drive') return isKid ? 'Video guardado' : '✅ 100% subido y confirmado en Drive.';
+  if (status === 'badge_uploaded') return isKid ? 'Guardado' : '☁️ Drive 100%';
+  if (status === 'offline_pending_upload') return isKid ? 'Listo para ver aquí' : '⏳ 0% sincronizado en Drive (vista previa local pendiente de subida).';
+  if (status === 'badge_local') return isKid ? 'Guardado en este equipo' : 'Guardada en este equipo';
+  if (status === 'stale') return isKid ? 'Actualizar foto' : 'Cuadro desactualizado';
   return isKid ? '🔄 Intenta de nuevo' : '⚠️ Subida interrumpida; puedes reanudar.';
 }
 
-export function renderTakeStudio({
-  scene,
-  previousScene,
-  characters,
-  mode,
-  apiBase = '',
-  projectId = '',
-  authToken = '',
-  beforeUpload = null,
-  onAppendTake,
-  onSelectStar,
-  onRegenerateFrame,
-  onCopyStatus
-}) {
-  const card = el('section', {class: 'cine-card cine-pop'});
-  if (!scene) return el('div', {hidden: true});
-
-  const takes = Array.isArray(scene.takes) ? scene.takes : [];
-  const activeTake = takes.find(t => t.id === scene.activeTakeId) || null;
-  const statusEl = el('div', {class: 'cine-muted', 'aria-live': 'polite'});
-
-  card.appendChild(el('div', {class: 'cine-row', style: 'justify-content:space-between;margin-bottom:12px;'}, [
-    el('h2', {style: 'margin:0;font-family:var(--font-display);', text: mode === 'kid' ? `🎥 Escena #${scene.order}: ${scene.title}` : `🎥 Estudio de Tomas · #${scene.order} (${takes.length} tomas)`}),
-    el('span', {class: 'cine-badge', text: '🔒 Historial seguro'})
-  ]));
-
-  const fileInput = el('input', {
-    type: 'file',
-    accept: 'video/mp4,video/webm,video/quicktime',
-    hidden: true,
-    onChange: async e => {
-      const file = e.target.files?.[0];
-      if (!file) return;
-      const baseUploadKey = `${projectId || 'local'}:${scene.id}:${file.name}:${file.size}`;
-      const contentFingerprint = await computeFileContentFingerprint(file);
-      const {attemptKey, resuming} = resolveUploadAttemptKey({
-        baseKey: baseUploadKey,
-        takesCount: takes.length,
-        contentFingerprint
-      });
-      statusEl.textContent = formatTakeSyncStatus({
-        mode,
-        status: resuming ? 'resuming' : 'starting'
-      });
-
-      if (typeof beforeUpload === 'function') await beforeUpload();
-
-      const uploadRes = await uploadClipResumable({
-        file,
-        projectId,
-        sceneId: scene.id,
-        apiBase,
-        authToken,
-        uploadAttemptId: attemptKey,
-        onProgress: p => {
-          statusEl.textContent = formatTakeSyncStatus({
-            mode,
-            status: p.complete ? 'uploaded_to_drive' : (p.status === 'offline_pending_upload' ? 'offline_pending_upload' : 'progress'),
-            percent: p.percent
-          });
-        }
-      });
-
-      // R7 (M6-04): si estamos conectados y la subida quedó incompleta, NO registrar toma incompleta.
-      const isOnline = Boolean(apiBase && projectId && authToken);
-      if (isOnline && !uploadRes.complete) {
-        statusEl.textContent = formatTakeSyncStatus({mode, status: 'error'});
-        fileInput.value = '';
-        return;
-      }
-
-      const lastFrameDataUrl = await extractLastFramePngFromFile(file, {trimOutSec: scene.trim?.outSec ?? null});
-      const playbackUrl = typeof URL?.createObjectURL === 'function' ? URL.createObjectURL(file) : null;
-      const trimRevision = Number.isInteger(scene.trimRevision) ? scene.trimRevision : 1;
-      onAppendTake?.(scene.id, {
-        fileName: file.name,
-        mimeType: file.type || 'video/mp4',
-        sizeBytes: file.size,
-        driveFileId: uploadRes.driveFileId || null,
-        storedFileName: uploadRes.storedFileName || null,
-        uploadState: uploadRes.complete ? 'uploaded_to_drive' : uploadRes.status,
-        uploadedBytes: uploadRes.uploadedBytes || 0,
-        playbackUrl,
-        lastFrameDataUrl,
-        lastFrameRef: lastFrameDataUrl ? `${scene.id}-t${String(takes.length + 1).padStart(2, '0')}-tr${trimRevision}.png` : null,
-        lastFrameAtSec: scene.trim?.outSec ?? scene.durationSec ?? 10,
-        lastFrameTrimRevision: trimRevision,
-        lastFrameStale: false,
-        sourceLabel: 'upload',
-        localFile: file
-      });
-      statusEl.textContent = formatTakeSyncStatus({
-        mode,
-        status: uploadRes.complete ? 'uploaded_to_drive' : (uploadRes.status === 'offline_pending_upload' ? 'offline_pending_upload' : 'error')
-      });
-      fileInput.value = '';
-    }
-  });
-
-  const actionRow = el('div', {class: 'cine-row', style: 'margin-bottom:12px;'}, [
-    el('button', {
-      type: 'button',
-      class: 'cine-btn cine-btn--ok',
-      style: 'min-height:60px;',
-      text: mode === 'kid' ? '📹 ¡Subir mi video!' : '📹 Subir nueva toma (.mp4/.webm)',
-      onClick: () => fileInput.click()
-    }),
-    fileInput,
-    statusEl
-  ]);
-
-  if (activeTake && isTakeFrameStale(scene, activeTake)) {
-    actionRow.appendChild(el('button', {
-      type: 'button',
-      class: 'cine-btn cine-btn--gold',
-      text: '🔄 Actualizar último cuadro tras recorte',
-      onClick: () => onRegenerateFrame?.(scene.id, activeTake.id)
-    }));
-  }
-
-  if (mode === 'director') {
-    actionRow.appendChild(el('button', {
-      type: 'button',
-      class: 'cine-btn cine-btn--gold',
-      text: '📦 Paquete IA Universal',
-      onClick: async () => {
-        const pkg = buildClientUniversalPackage({scene, previousScene, characters});
-        const text = JSON.stringify(pkg, null, 2);
-        try {
-          if (navigator?.clipboard?.writeText) await navigator.clipboard.writeText(text);
-          statusEl.textContent = pkg.continuityFrameStale
-            ? '📦 Paquete copiado (aviso: regenera el último cuadro previo tras el recorte).'
-            : '📦 Paquete copiado (Veo 3 / Sora / Kling / Runway / Seedance).';
-        } catch {
-          statusEl.textContent = '📦 Paquete generado en pantalla.';
-        }
-        onCopyStatus?.(pkg);
-      }
-    }));
-  }
-  card.appendChild(actionRow);
-
-  if (!takes.length) {
-    card.appendChild(el('div', {class: 'cine-muted', text: mode === 'kid' ? 'Sube tu primer video aquí.' : 'Sin tomas aún. Sube Toma 1 o usa el Paquete IA Universal.'}));
-  } else {
-    card.appendChild(el('div', {class: 'cine-scene-list'}, takes.map(tk => {
-      const isStar = tk.id === scene.activeTakeId;
-      const stale = isTakeFrameStale(scene, tk);
-      const syncLabel = formatTakeSyncStatus({
-        mode,
-        status: tk.uploadState === 'uploaded_to_drive' ? 'badge_uploaded' : 'badge_local'
-      });
-      const staleLabel = stale ? ` · ${formatTakeSyncStatus({mode, status: 'stale'})}` : '';
-      return el('div', {class: `cine-scene-tile${isStar ? ' cine-scene-tile--selected' : ''}`}, [
-        el('div', {class: 'cine-row', style: 'justify-content:space-between;'}, [
-          el('strong', {text: `Toma ${tk.number}`}),
-          el('span', {class: 'cine-pill', text: isStar ? '⭐ Favorita' : 'Guardada'})
-        ]),
-        el('div', {class: 'cine-muted', text: `${syncLabel}${staleLabel}`}),
-        tk.lastFrameDataUrl && !stale
-          ? el('img', {src: tk.lastFrameDataUrl, loading: 'lazy', class: 'cine-thumb-img', alt: `Cuadro final toma ${tk.number}`})
-          : el('div', {class: 'cine-thumb'}, [el('span', {text: stale ? '🔄' : '🎞️'})]),
-        el('button', {
-          type: 'button',
-          class: isStar ? 'cine-btn cine-btn--gold' : 'cine-btn cine-btn--ghost',
-          text: isStar ? '⭐ ¡Es mi favorita!' : '⭐ Elegir esta',
-          onClick: () => onSelectStar?.(scene.id, tk.id)
-        })
-      ]);
-    })));
-  }
-
-  return card;
-}

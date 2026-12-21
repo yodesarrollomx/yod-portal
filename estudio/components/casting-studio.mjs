@@ -1,75 +1,30 @@
-// M6-02 · YOD Cine — Fábrica de Personajes Animados (Casting Familiar privado)
-import {KID_COPY, STYLE_CINE_3D_AVENTURA, el, sanitizePromptText} from '../lib/estudio-client-core.mjs';
+// YOD Cine · Etapa 2, Reparto: quién sale en la película y cómo se ve siempre igual.
+import {KID_COPY, el, sanitizePromptText} from '../lib/estudio-client-core.mjs';
+import {CAST_COLORS, castColor} from '../lib/scene-art.mjs';
+import {btn, field, head, input} from './ui.mjs';
 
-const AVATAR_OPTIONS = ['🦸', '🚀', '🌟', '🦖', '🦋', '⚡', '🎨', '🐶'];
+export function characterFrom(name, characters, {hair = '', outfit = ''} = {}) {
+  const clean = String(name || '').trim().slice(0, 40); if (!clean) return null;
+  const slug = clean.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '') || 'personaje';
+  let id = slug; for (let n = 2; characters.some(c => c.id === `ch-${id}`); n += 1) id = `${slug}${n}`;
+  return {id: `ch-${id}`, handle: `@${id}`, name: clean, avatarIcon: '', colorIndex: characters.length, color: CAST_COLORS[characters.length % CAST_COLORS.length], hairAndEyes: sanitizePromptText(hair || 'ojos expresivos'), outfitFixed: sanitizePromptText(outfit || 'ropa sencilla de colores vivos')};
+}
 
-export function renderCastingStudio({characters, mode, onAddCharacter}) {
-  const card = el('section', {class: 'cine-card'});
-  card.appendChild(el('div', {class: 'cine-row', style: 'justify-content:space-between;margin-bottom:10px;'}, [
-    el('h2', {style: 'margin:0;font-family:var(--font-display);', text: mode === 'kid' ? '🎭 Tus personajes' : '🎭 Casting Familiar · Biblia @personaje'}),
-    el('span', {class: 'cine-badge', text: mode === 'kid' ? KID_COPY.privacyBadge : '🔒 Privado · retención cero'})
-  ]));
-
-  const list = el('div', {class: 'cine-row', style: 'margin-bottom:12px;'}, characters.map(ch =>
-    el('div', {class: 'cine-avatar-chip', style: 'cursor:default;'}, [
-      el('span', {text: ch.avatarIcon}),
-      el('span', {text: mode === 'kid' ? ch.name : `${ch.name} (${ch.handle})`})
-    ])
-  ));
-  card.appendChild(list);
-
-  if (mode === 'director') {
-    const nameIn = el('input', {class: 'cine-input', placeholder: 'Nombre (ej. Sofía)'});
-    const hairIn = el('input', {class: 'cine-input', placeholder: 'Cabello y ojos (ej. rulos castaños, ojos verdes)'});
-    const outfitIn = el('input', {class: 'cine-input', placeholder: 'Vestuario fijo (ej. overol coral y tenis blancos)'});
-    let chosenIcon = AVATAR_OPTIONS[0];
-
-    const iconRow = el('div', {class: 'cine-row'}, AVATAR_OPTIONS.map((ic, idx) => {
-      const btn = el('button', {
-        type: 'button',
-        class: 'cine-btn cine-btn--ghost',
-        'aria-pressed': idx === 0 ? 'true' : 'false',
-        text: ic,
-        onClick: () => {
-          chosenIcon = ic;
-          iconRow.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', 'false'));
-          btn.setAttribute('aria-pressed', 'true');
-        }
-      });
-      return btn;
-    }));
-
-    const addBtn = el('button', {
-      type: 'button',
-      class: 'cine-btn cine-btn--gold',
-      text: '+ Agregar ficha @personaje',
-      onClick: () => {
-        const name = nameIn.value.trim();
-        if (!name) return;
-        const slug = name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '');
-        onAddCharacter?.({
-          id: `ch-${slug || Date.now()}`,
-          handle: `@${slug || 'heroe'}`,
-          name,
-          avatarIcon: chosenIcon,
-          hairAndEyes: sanitizePromptText(hairIn.value.trim() || 'ojos luminosos expresivos'),
-          outfitFixed: sanitizePromptText(outfitIn.value.trim() || 'chamarra azul cielo y tenis coral'),
-          styleLock: STYLE_CINE_3D_AVENTURA.id
-        });
-        nameIn.value = '';
-        hairIn.value = '';
-        outfitIn.value = '';
-      }
-    });
-
-    card.appendChild(el('div', {style: 'display:grid;gap:10px;'}, [
-      el('div', {class: 'cine-muted', text: `Estilo fijo bloqueado: ${STYLE_CINE_3D_AVENTURA.label} (0 marcas registradas en prompts)`}),
-      iconRow,
-      nameIn,
-      hairIn,
-      outfitIn,
-      el('div', {}, [addBtn])
-    ]));
-  }
-  return card;
+export function renderCast({state, act}) {
+  const kid = state.mode === 'kid'; let name = '';
+  const add = () => { if (act.addCharacter(name)) name = ''; };
+  return el('div', {}, [
+    head(kid ? 'Personajes' : 'Reparto', kid ? '¿Quiénes salen en tu película?' : 'Describe a cada personaje una sola vez. Esa descripción viaja a todas sus tomas para que siempre se vea igual.'),
+    el('form', {class: 'row add-row', onSubmit: e => { e.preventDefault(); add(); }}, [field('Nombre', input('cast-new', '', v => { name = v; }, {maxlength: '40', placeholder: 'Sofía'})), btn('Agregar personaje', add, {kind: 'primary', ic: 'plus'})]),
+    el('ul', {class: 'cast'}, state.characters.map((c, i) => el('li', {}, [
+      el('span', {class: 'dot big', style: `background:${castColor(c, c.colorIndex ?? i)}`}),
+      el('div', {class: 'grow'}, [
+        input(`cast-n-${c.id}`, c.name, v => act.editCharacter(c.id, {name: v.slice(0, 40)}), {'aria-label': 'Nombre', maxlength: '40'}),
+        kid ? null : field('Cabello y ojos', input(`cast-h-${c.id}`, c.hairAndEyes, v => act.editCharacter(c.id, {hairAndEyes: sanitizePromptText(v)}))),
+        kid ? null : field('Vestuario', input(`cast-o-${c.id}`, c.outfitFixed, v => act.editCharacter(c.id, {outfitFixed: sanitizePromptText(v)})))
+      ]),
+      kid ? null : btn('Quitar', () => act.removeCharacter(c.id), {kind: 'quiet'})
+    ]))),
+    el('p', {class: 'hint', text: `${KID_COPY.privacyBadge}: los nombres y las voces se quedan en este equipo.`})
+  ]);
 }

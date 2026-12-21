@@ -1,36 +1,7 @@
 // M6-05 (R4) · YOD Cine — Cabina de Doblaje Familiar (3-2-1 real con MediaRecorder, persistencia HTTP y reproducción <audio>)
-import {el} from '../lib/estudio-client-core.mjs';
+import {SFX} from '../lib/sound-kit.mjs';
 
-export const SFX_PAD_CATALOG = Object.freeze([
-  {id: 'aplausos', icon: '👏', label: 'Aplausos', freq: 523.25},
-  {id: 'magia', icon: '✨', label: 'Magia', freq: 880},
-  {id: 'boing', icon: '🤪', label: 'Boing', freq: 261.63},
-  {id: 'risa', icon: '😂', label: 'Risa', freq: 659.25},
-  {id: 'estrella', icon: '🌟', label: 'Estrella', freq: 1046.5}
-]);
-
-export function playSfxTone(freq = 523.25) {
-  try {
-    const AudioCtx = globalThis.AudioContext || globalThis.webkitAudioContext;
-    if (!AudioCtx) return false;
-    const ctx = new AudioCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(freq, ctx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(freq * 1.4, ctx.currentTime + 0.18);
-    gain.gain.setValueAtTime(0.18, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.26);
-    setTimeout(() => { ctx.close?.(); }, 350);
-    return true;
-  } catch {
-    return false;
-  }
-}
+export const SFX_PAD_CATALOG = SFX;
 
 export function blobToDataUrl(blob) {
   if (!blob) return Promise.resolve(null);
@@ -192,7 +163,7 @@ export function createDubbingSessionController({
           resetIdle('No se capturó audio; intenta de nuevo.');
           return;
         }
-        resetIdle('🎉 ¡Voz familiar guardada!');
+        resetIdle('Voz guardada.');
         const audioDataUrl = await blobToDataUrl(blob);
         const audioUrl = typeof URL?.createObjectURL === 'function' ? URL.createObjectURL(blob) : null;
         const payload = {
@@ -211,12 +182,12 @@ export function createDubbingSessionController({
       return {ok: false, code: 'cancelled_before_start'};
     }
     if (!started.ok) {
-      resetIdle('No pudimos abrir el micrófono. Revisa el permiso o usa los botones de sonidos.');
+      resetIdle('No se pudo abrir el micrófono. Permítelo en el candado de la barra de direcciones y vuelve a grabar.');
       return {ok: false, code: started.code};
     }
     activeCapture = started;
     phase = 'recording';
-    statusText = '🔴 Grabando tu voz… presiona Detener al terminar.';
+    statusText = 'Grabando. Toca Detener al terminar.';
     notify();
     return {ok: true};
   }
@@ -228,7 +199,7 @@ export function createDubbingSessionController({
       const md = mediaDevices || globalThis.navigator?.mediaDevices;
       const MR = MediaRecorderImpl || globalThis.MediaRecorder;
       if (!md?.getUserMedia || typeof MR !== 'function') {
-        statusText = 'Aquí puedes usar los botones de sonidos divertidos (micrófono no disponible).';
+        statusText = 'Este equipo no tiene micrófono disponible.';
         notify();
         return {ok: false, code: 'microphone_unavailable'};
       }
@@ -242,7 +213,7 @@ export function createDubbingSessionController({
       }
       phase = 'counting';
       let count = 3;
-      statusText = `Cuenta regresiva: ${count}…`;
+      statusText = String(count);
       notify();
       countdownTimer = setInterval(async () => {
         if (myToken !== sessionToken) {
@@ -251,7 +222,7 @@ export function createDubbingSessionController({
         }
         count -= 1;
         if (count > 0) {
-          statusText = `Cuenta regresiva: ${count}…`;
+          statusText = String(count);
           notify();
           return;
         }
@@ -290,122 +261,3 @@ export function createDubbingSessionController({
   };
 }
 
-export function renderDubbingBooth({scene, mode, sessionController = null, onSfxEvent, onDubbingSaved}) {
-  const card = el('section', {class: 'cine-card'});
-  const snap = sessionController?.getSnapshot?.() || {phase: 'idle', statusText: ''};
-  const statusEl = el('div', {class: 'cine-muted', 'aria-live': 'polite', text: snap.statusText || ''});
-  const tracks = Array.isArray(scene?.dubbingTracks) ? scene.dubbingTracks : [];
-  let localCounting = false;
-  let localCapture = null;
-
-  card.appendChild(el('div', {class: 'cine-row', style: 'justify-content:space-between;margin-bottom:10px;'}, [
-    el('h2', {style: 'margin:0;font-family:var(--font-display);', text: mode === 'kid' ? '🎙️ ¡Haz la voz y sonidos!' : '🎙️ Cabina de Doblaje 3-2-1 y Caja SFX (music ducking)'}),
-    el('span', {class: 'cine-badge', text: '🔒 Solo familia'})
-  ]));
-
-  const stopBtn = el('button', {
-    type: 'button',
-    class: 'cine-btn cine-btn--ghost',
-    hidden: snap.phase !== 'recording',
-    text: '⏹️ Detener',
-    onClick: () => {
-      if (sessionController) {
-        sessionController.stop();
-        return;
-      }
-      localCapture?.stop?.();
-      localCapture = null;
-      stopBtn.hidden = true;
-      recBtn.disabled = false;
-    }
-  });
-
-  const recBtn = el('button', {
-    type: 'button',
-    class: 'cine-btn cine-btn--cta',
-    disabled: snap.phase !== 'idle',
-    text: '🎙️ Grabar voz (3 · 2 · 1)',
-    onClick: () => {
-      if (sessionController) {
-        if (scene) sessionController.start(scene.id);
-        return;
-      }
-      if (localCounting || localCapture) return;
-      if (!globalThis.navigator?.mediaDevices?.getUserMedia || typeof globalThis.MediaRecorder !== 'function') {
-        statusEl.textContent = 'Aquí puedes usar los botones de sonidos divertidos (micrófono no disponible).';
-        return;
-      }
-      localCounting = true;
-      recBtn.disabled = true;
-      let count = 3;
-      statusEl.textContent = `Cuenta regresiva: ${count}…`;
-      const timer = setInterval(async () => {
-        count -= 1;
-        if (count > 0) {
-          statusEl.textContent = `Cuenta regresiva: ${count}…`;
-          return;
-        }
-        clearInterval(timer);
-        localCounting = false;
-        const started = await startRealDubbingCapture({
-          onStopped: async ({blob, mimeType, chunkCount}) => {
-            if (chunkCount <= 0) {
-              statusEl.textContent = 'No se capturó audio; intenta de nuevo.';
-              return;
-            }
-            const audioDataUrl = await blobToDataUrl(blob);
-            const audioUrl = typeof URL?.createObjectURL === 'function' ? URL.createObjectURL(blob) : null;
-            statusEl.textContent = '🎉 ¡Voz familiar guardada!';
-            if (scene) {
-              onDubbingSaved?.(scene.id, {
-                label: 'Voz familiar',
-                mimeType,
-                sizeBytes: blob?.size ?? null,
-                audioUrl,
-                audioDataUrl,
-                createdAt: new Date().toISOString()
-              });
-            }
-          }
-        });
-        if (!started.ok) {
-          recBtn.disabled = false;
-          statusEl.textContent = 'No pudimos abrir el micrófono. Revisa el permiso o usa los botones de sonidos.';
-          return;
-        }
-        localCapture = started;
-        stopBtn.hidden = false;
-        statusEl.textContent = '🔴 Grabando tu voz… presiona Detener al terminar.';
-      }, 650);
-    }
-  });
-
-  card.appendChild(el('div', {class: 'cine-row', style: 'margin-bottom:12px;'}, [recBtn, stopBtn, statusEl]));
-
-  if (tracks.length) {
-    card.appendChild(el('div', {class: 'cine-row', style: 'margin-bottom:12px;flex-direction:column;align-items:stretch;'}, tracks.map(tr => {
-      const src = tr.audioUrl || tr.audioDataUrl || tr.mediaUrl || '';
-      return el('div', {class: 'cine-row', style: 'justify-content:space-between;'}, [
-        el('span', {class: 'cine-pill', text: `🎙️ ${tr.label || 'Voz familiar'}`}),
-        src ? el('audio', {controls: true, src, preload: 'metadata'}) : el('span', {class: 'cine-muted', text: 'Audio guardado'})
-      ]);
-    })));
-  }
-
-  const padRow = el('div', {class: 'cine-grid'}, SFX_PAD_CATALOG.map(sfx =>
-    el('button', {
-      type: 'button',
-      class: 'cine-stamp',
-      onClick: () => {
-        playSfxTone(sfx.freq);
-        statusEl.textContent = `${sfx.icon} ¡${sfx.label}!`;
-        onSfxEvent?.({sceneId: scene?.id || null, sfxId: sfx.id, label: sfx.label});
-      }
-    }, [
-      el('span', {class: 'icon', text: sfx.icon}),
-      el('span', {text: sfx.label})
-    ])
-  ));
-  card.appendChild(padRow);
-  return card;
-}
