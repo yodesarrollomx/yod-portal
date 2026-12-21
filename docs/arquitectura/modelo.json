@@ -17612,6 +17612,40 @@
         "snapshot() en ppp-version-bridge.js conserva base, active, frozen, read_only, archived, parent_scenario_id y variant_kind por escenario sin exponer datos privados.",
         "Cero escrituras financieras PPP sin verificación criptográfica WebAuthn L2 fail-closed y fencing de claim vigente."
       ]
+    },
+    {
+      "id": "CHG-M18-OLA-IJK-20261220",
+      "components": [
+        "EXT-JEV",
+        "EXT-OPENAI",
+        "GAS-PORTERO",
+        "GAS-SALA",
+        "SHEET-PORTERO",
+        "SHEET-PPP-MODELOS",
+        "STORE-AUTON-ESTADO",
+        "SVC-AUTON-CLOUD",
+        "SYS-ARBOL-PPP",
+        "SYS-CONTROL",
+        "SYS-DESPACHO-3D",
+        "SYS-INVERSION",
+        "SYS-POTENCIALES",
+        "SYS-PPP2"
+      ],
+      "proposal": "Olas I, J y K (remediación adversarial M18 · Cloud, Portal y PPP): privacidad fail-closed en model-registry/policy, medidor backend_usage en voice-lane, aislamiento de borradores de Dirección, lock y fencing de reconcileWriteClaim, paridad SHA-256 de los 5 archivos .gs compartidos entre potenciales-yod y yod-agent-cloud, drenaje HTTP limpio, límites multi-case/cgroup/SSE/Jev/Drive/dispatcher, frescura MOAC 30 s con parámetro fresh opcional, recuperación de computer-use-panel sin descartar investigación pagada al reabrir el mismo caso, separación loading/mutating en Tu Palabra, copy reconnecting en voz, poll/wake de metas y borradores por caso, timeout 65 s en ppp-board-auth.js, modo red en portero.js, timeout 45 s en apiPost de los 5 motores PPP, linaje y request_id estable en mixto.html, refresco debounced visibilitychange/focus en mixto.html y ppp-patrimonial-native.js, contract_version ppp-bridge-v1 en los 3 puentes PPP y bump de versiones.json en potenciales-yod a 20261220-m18-ola-i.",
+      "approval": "Encargo de Dirección (auditoría adversarial M18 · Olas I-J-K 2026-12-20; publicación sujeta a Semáforo Amarillo).",
+      "status": "verificado",
+      "tests": [
+        "nice -n 19 ionice -c3 node --test --test-concurrency=1 repros/m18-ola-i-verified.test.mjs (17/17 PASS)",
+        "yod-agent-cloud: tests/m18-ola-ijk-adversarial-remediation.test.mjs + tests/connection127.test.mjs + tests/m17-04-cache-rpc-billing.test.mjs (37/37 PASS); corrida completa 1247/1258 (8 por acorn sin node_modules en worktree, 2 regresiones corregidas y re-verificadas)",
+        "yod-portal: node scripts/arquitectura.cjs --check && node scripts/versiones.cjs --check && tests/m18-ola-ijk-adversarial-remediation.test.mjs (4/4 PASS); corrida completa 1651/1652 (único fallo: clon superficial git show f79867a:tablero.html); agents.js = 470 B; 0 archivos PR #398",
+        "potenciales-yod: node scripts/versiones.cjs --check && tests/m18-ola-ijk-adversarial-remediation.test.cjs; corrida completa 995/997 (1 skipped, único fallo: clon superficial git show 12213ec05769808f9aa895c47b6258d28bcb2493:mixto.html)"
+      ],
+      "deployment": "Ramas locales fix/m18-ola-ijk-{portal,ppp,cloud}; sin push ni despliegue. Orden sugerido tras aprobación: merge yod-portal primero, actualizar ref .yod-atlas en potenciales-yod/.github/workflows/arquitectura.yml, merge potenciales-yod y yod-agent-cloud + sincronizar GAS (5 .gs + moac-native-portero.gs).",
+      "invariants": [
+        "0 archivos funcionales de Sala de Edición (PR #398) modificados y despacho3d/agents.js intacto en 470 bytes exactos.",
+        "Paridad SHA-256 idéntica en los 5 archivos .gs compartidos entre potenciales-yod y yod-agent-cloud.",
+        "Privacidad fail-closed por proveedor, borradores de Dirección aislados, claims cercados y contract_version ppp-bridge-v1 en sobres postMessage PPP."
+      ]
     }
   ],
   "data_contracts": [
