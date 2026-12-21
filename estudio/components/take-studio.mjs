@@ -2,6 +2,101 @@
 import {compilePreviewPrompt, el} from '../lib/estudio-client-core.mjs';
 
 const UPLOAD_PROGRESS_KEY = 'yod_cine_upload_progress_v1';
+const FINGERPRINT_CHUNK_BYTES = 2 * 1024 * 1024;
+
+function toHex(bytes) {
+  let out = '';
+  for (let i = 0; i < bytes.length; i++) out += bytes[i].toString(16).padStart(2, '0');
+  return out;
+}
+
+async function extractSliceBytes(slice) {
+  if (slice === null || slice === undefined) return null;
+  if (slice instanceof Uint8Array) return slice;
+  if (slice instanceof ArrayBuffer) return new Uint8Array(slice);
+  if (ArrayBuffer.isView(slice)) return new Uint8Array(slice.buffer, slice.byteOffset, slice.byteLength);
+  if (typeof slice.arrayBuffer === 'function') return new Uint8Array(await slice.arrayBuffer());
+  if (typeof slice.bytes === 'function') return new Uint8Array(await slice.bytes());
+  if (typeof slice === 'string') return new TextEncoder().encode(slice);
+  return null;
+}
+
+/**
+ * R8 (M6-04): Huella completa del contenido procesada en tajadas de 2 MiB (Chromebook-safe).
+ * Evita mezclar dos MP4 distintos que compartan nombre, tamaño o encabezado inicial.
+ * Devuelve null únicamente para mocks sintéticos sin bytes legibles.
+ */
+export async function computeFileContentFingerprint(file) {
+  if (!file) return null;
+  if (typeof file.contentFingerprint === 'string' && file.contentFingerprint.trim()) {
+    return file.contentFingerprint.trim();
+  }
+  if (typeof file.sha256 === 'string' && file.sha256.trim()) {
+    return `sha256:${file.sha256.trim().toLowerCase()}`;
+  }
+
+  const subtle = globalThis.crypto?.subtle || null;
+  const useSubtle = Boolean(subtle && typeof subtle.digest === 'function');
+  const fileSize = Number.isFinite(Number(file.size)) && Number(file.size) >= 0 ? Number(file.size) : null;
+  const hasSlice = typeof file.slice === 'function';
+  const chunkDigests = [];
+  let h1 = 0xcbf29ce484222325n;
+  let h2 = 0x84222325cbf29ce4n;
+  const MASK64 = 0xffffffffffffffffn;
+  const PRIME1 = 0x100000001b3n;
+  const PRIME2 = 0x10000000193n;
+  let totalRead = 0;
+
+  async function consumeBytes(bytes, offset) {
+    totalRead += bytes.length;
+    if (useSubtle) {
+      const digestInput = (bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength)
+        ? bytes
+        : bytes.slice();
+      const digestBuf = await subtle.digest('SHA-256', digestInput);
+      chunkDigests.push(new Uint8Array(digestBuf));
+      return;
+    }
+    for (let i = 0; i < bytes.length; i++) {
+      const b = BigInt(bytes[i]);
+      const pos = BigInt((offset + i) & 0xff);
+      h1 = ((h1 ^ b) * PRIME1) & MASK64;
+      h2 = ((h2 ^ (b + pos)) * PRIME2) & MASK64;
+    }
+  }
+
+  if (!hasSlice) {
+    const direct = await extractSliceBytes(file);
+    if (!direct) return null;
+    await consumeBytes(direct, 0);
+  } else {
+    const size = fileSize ?? 0;
+    if (size === 0) {
+      const empty = await extractSliceBytes(file.slice(0, 0));
+      if (!empty) return null;
+      await consumeBytes(empty, 0);
+    } else {
+      for (let offset = 0; offset < size; offset += FINGERPRINT_CHUNK_BYTES) {
+        const end = Math.min(size, offset + FINGERPRINT_CHUNK_BYTES);
+        const bytes = await extractSliceBytes(file.slice(offset, end));
+        if (!bytes) return null;
+        await consumeBytes(bytes, offset);
+      }
+    }
+  }
+
+  if (useSubtle) {
+    const meta = new TextEncoder().encode(`:${fileSize ?? totalRead}:${chunkDigests.length}`);
+    const combined = new Uint8Array(chunkDigests.length * 32 + meta.length);
+    for (let i = 0; i < chunkDigests.length; i++) {
+      combined.set(chunkDigests[i], i * 32);
+    }
+    combined.set(meta, chunkDigests.length * 32);
+    const finalBuf = await subtle.digest('SHA-256', combined);
+    return `sha256-tree:${toHex(new Uint8Array(finalBuf))}`;
+  }
+  return `fnv-tree:${h1.toString(16).padStart(16, '0')}${h2.toString(16).padStart(16, '0')}`;
+}
 
 function isTakeFrameStale(scene, take) {
   if (!take) return false;
@@ -48,6 +143,7 @@ export function saveChunkProgress(uploadKey, progress, storage = globalThis.sess
     raw[uploadKey] = {
       uploadId: progress.uploadId || null,
       attemptKey: progress.attemptKey || uploadKey,
+      contentFingerprint: progress.contentFingerprint || null,
       uploadedBytes: Number(progress.uploadedBytes) || 0,
       chunkIndex: Number.isInteger(progress.chunkIndex) ? progress.chunkIndex : -1,
       completedChunks: Array.isArray(progress.completedChunks) ? progress.completedChunks : [],
@@ -60,17 +156,25 @@ export function saveChunkProgress(uploadKey, progress, storage = globalThis.sess
 }
 
 /**
- * R7 (M6-04): Reutiliza SIEMPRE el attemptKey pendiente tras un fallo de bloque;
- * solo rota a un ID nuevo después de completar al 100% la subida anterior.
+ * R8 (M6-04): Reutiliza el attemptKey pendiente tras un fallo de bloque ÚNICAMENTE
+ * si la huella del contenido coincide; si difiere (o tras completar), rota a un ID nuevo.
  */
-export function resolveUploadAttemptKey({baseKey, takesCount = 0, storage = globalThis.sessionStorage} = {}) {
+export function resolveUploadAttemptKey({
+  baseKey,
+  takesCount = 0,
+  contentFingerprint = null,
+  storage = globalThis.sessionStorage
+} = {}) {
   const prev = readChunkProgress(baseKey, storage);
-  if (prev && !prev.complete && prev.attemptKey) {
-    return {attemptKey: prev.attemptKey, resuming: true};
+  const currFp = contentFingerprint || null;
+  const prevFp = prev?.contentFingerprint || null;
+  if (prev && !prev.complete && prev.attemptKey && prevFp === currFp) {
+    return {attemptKey: prev.attemptKey, resuming: true, contentFingerprint: currFp};
   }
-  const attemptKey = `${baseKey}:t${takesCount + 1}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const attemptKey = `${baseKey}:t${takesCount + 1}-${currFp ? currFp.slice(-10) : 'fp'}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   saveChunkProgress(baseKey, {
     attemptKey,
+    contentFingerprint: currFp,
     uploadedBytes: 0,
     chunkIndex: -1,
     completedChunks: [],
@@ -78,7 +182,7 @@ export function resolveUploadAttemptKey({baseKey, takesCount = 0, storage = glob
     status: 'in_progress',
     complete: false
   }, storage);
-  return {attemptKey, resuming: false};
+  return {attemptKey, resuming: false, contentFingerprint: currFp};
 }
 
 export function readChunkProgress(uploadKey, storage = globalThis.sessionStorage) {
@@ -155,18 +259,39 @@ export async function uploadClipResumable({
   const fileName = String(file?.name || 'clip.mp4');
   const mimeType = String(file?.type || 'video/mp4');
   const baseKey = `${projectId || 'local'}:${sceneId}:${fileName}:${fileSize}`;
+  const currFp = (await computeFileContentFingerprint(file)) || null;
   const prevProgress = readChunkProgress(baseKey, storage);
-  const uploadKey = uploadAttemptId
+  const prevFp = prevProgress?.contentFingerprint || null;
+  const sameFingerprint = prevFp === currFp;
+  const fingerprintMismatch = Boolean(prevProgress && !prevProgress.complete && !sameFingerprint);
+  const staleAttemptOverride = Boolean(
+    uploadAttemptId && prevProgress && !prevProgress.complete && uploadAttemptId === prevProgress.attemptKey && fingerprintMismatch
+  );
+  const uploadKey = (uploadAttemptId && !staleAttemptOverride)
     ? uploadAttemptId
-    : (prevProgress && !prevProgress.complete && prevProgress.attemptKey
+    : (prevProgress && !prevProgress.complete && prevProgress.attemptKey && sameFingerprint
       ? prevProgress.attemptKey
-      : `${baseKey}:${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+      : `${baseKey}:${currFp ? currFp.slice(-12) : 'new'}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
   const defaultChunkSize = 8 * 1024 * 1024;
   const estTotalChunks = Math.max(1, Math.ceil(fileSize / defaultChunkSize));
+
+  if (fingerprintMismatch) {
+    saveChunkProgress(baseKey, {
+      attemptKey: uploadKey,
+      contentFingerprint: currFp,
+      uploadedBytes: 0,
+      chunkIndex: -1,
+      completedChunks: [],
+      totalChunks: estTotalChunks,
+      status: 'in_progress',
+      complete: false
+    }, storage);
+  }
 
   if (!apiBase || !projectId || !authToken || typeof fetchImpl !== 'function') {
     saveChunkProgress(baseKey, {
       attemptKey: uploadKey,
+      contentFingerprint: currFp,
       uploadedBytes: 0,
       chunkIndex: -1,
       completedChunks: [],
@@ -241,6 +366,7 @@ export async function uploadClipResumable({
       saveChunkProgress(baseKey, {
         uploadId: descriptor.uploadId,
         attemptKey: uploadKey,
+        contentFingerprint: currFp,
         uploadedBytes,
         chunkIndex: i - 1,
         completedChunks: [...completedSet].sort((a, b) => a - b),
@@ -259,6 +385,7 @@ export async function uploadClipResumable({
       saveChunkProgress(baseKey, {
         uploadId: descriptor.uploadId,
         attemptKey: uploadKey,
+        contentFingerprint: currFp,
         uploadedBytes,
         chunkIndex: i - 1,
         completedChunks: [...completedSet].sort((a, b) => a - b),
@@ -303,6 +430,7 @@ export async function uploadClipResumable({
     saveChunkProgress(baseKey, {
       uploadId: descriptor.uploadId,
       attemptKey: uploadKey,
+      contentFingerprint: currFp,
       uploadedBytes,
       chunkIndex: i,
       completedChunks: [...completedSet].sort((a, b) => a - b),
@@ -442,7 +570,12 @@ export function renderTakeStudio({
       const file = e.target.files?.[0];
       if (!file) return;
       const baseUploadKey = `${projectId || 'local'}:${scene.id}:${file.name}:${file.size}`;
-      const {attemptKey, resuming} = resolveUploadAttemptKey({baseKey: baseUploadKey, takesCount: takes.length});
+      const contentFingerprint = await computeFileContentFingerprint(file);
+      const {attemptKey, resuming} = resolveUploadAttemptKey({
+        baseKey: baseUploadKey,
+        takesCount: takes.length,
+        contentFingerprint
+      });
       statusEl.textContent = formatTakeSyncStatus({
         mode,
         status: resuming ? 'resuming' : 'starting'

@@ -11,7 +11,7 @@ import {
 import {resolveSceneDubbingSrc} from '../estudio/components/premiere-theater.mjs';
 import {createDubbingSessionController, uploadDubbingAudio} from '../estudio/components/dubbing-booth.mjs';
 import {createReactionStickerPin} from '../estudio/components/timecode-pins.mjs';
-import {formatTakeSyncStatus, resolveUploadAttemptKey, uploadClipResumable} from '../estudio/components/take-studio.mjs';
+import {computeFileContentFingerprint, formatTakeSyncStatus, resolveUploadAttemptKey, uploadClipResumable} from '../estudio/components/take-studio.mjs';
 import {createEstudioApiSync} from '../estudio/lib/estudio-api-sync.mjs';
 import {
   appendSceneToState,
@@ -305,6 +305,131 @@ test('M6-07 (R4+R5): cero jerga técnica en Modo Niño, sync FIFO sin 404/409, m
   const k3 = resolveUploadAttemptKey({baseKey, takesCount: 1, storage: memStore});
   assert.equal(k3.resuming, false);
   assert.notEqual(k3.attemptKey, k1.attemptKey);
+
+  // R8 (M6-04): dos MP4 reales de 18 MiB con mismo nombre, mismo tamaño y mismo bloque 0 NO se mezclan
+  const size18 = 18 * 1024 * 1024;
+  const chunk0Shared = new Uint8Array(8 * 1024 * 1024).fill(0x41);
+  const fileABytesTail = new Uint8Array(10 * 1024 * 1024).fill(0x43);
+  const fileBBytesTail = new Uint8Array(10 * 1024 * 1024).fill(0x42);
+  const makeMp4Blob = (name, head, tail) => {
+    const b = new Blob([head, tail], {type: 'video/mp4'});
+    Object.defineProperty(b, 'name', {value: name});
+    return b;
+  };
+  const fileA = makeMp4Blob('mismo.mp4', chunk0Shared, fileABytesTail);
+  const fileACopy = makeMp4Blob('mismo.mp4', chunk0Shared, fileABytesTail);
+  const fileB = makeMp4Blob('mismo.mp4', chunk0Shared, fileBBytesTail);
+  const fpA = await computeFileContentFingerprint(fileA);
+  const fpACopy = await computeFileContentFingerprint(fileACopy);
+  const fpB = await computeFileContentFingerprint(fileB);
+  assert.ok(fpA && fpB);
+  assert.equal(fpA, fpACopy);
+  assert.notEqual(fpA, fpB);
+
+  const r8StoreMap = new Map();
+  const r8Store = {getItem: k => r8StoreMap.get(k) || null, setItem: (k, v) => r8StoreMap.set(k, v)};
+  const r8Sessions = new Map();
+  let nextUpl = 1;
+  let failAOnce = true;
+  const r8BaseKey = `p1:sc-001:mismo.mp4:${size18}`;
+  const r8Fetch = async (url, init = {}) => {
+    if (url.endsWith('/upload-descriptor')) {
+      const b = JSON.parse(init.body);
+      let sess = r8Sessions.get(b.idempotencyKey);
+      if (!sess) {
+        sess = {
+          uploadId: `upl-${nextUpl++}`,
+          completedChunks: new Set(),
+          bytes: new Uint8Array(size18),
+          putRanges: []
+        };
+        r8Sessions.set(b.idempotencyKey, sess);
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          descriptor: {
+            uploadId: sess.uploadId,
+            uploadUrl: `https://d.ex/${sess.uploadId}`,
+            storedFileName: 'sc-001-t01.mp4',
+            chunkSizeBytes: 8 * 1024 * 1024,
+            totalChunks: 3,
+            completedChunks: [...sess.completedChunks].sort((a, b) => a - b),
+            uploadedBytes: sess.completedChunks.size * 8 * 1024 * 1024
+          }
+        })
+      };
+    }
+    if (url.startsWith('https://d.ex/upl-')) {
+      const id = url.split('/').pop();
+      const sess = [...r8Sessions.values()].find(s => s.uploadId === id);
+      const m = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(init.headers?.['Content-Range'] || '');
+      const start = Number(m[1]);
+      if (start === 8 * 1024 * 1024 && failAOnce) {
+        failAOnce = false;
+        return {ok: false, status: 503};
+      }
+      const chunkBuf = new Uint8Array(await init.body.arrayBuffer());
+      sess.bytes.set(chunkBuf, start);
+      sess.putRanges.push(init.headers['Content-Range']);
+      const isLast = start === 16 * 1024 * 1024;
+      return {ok: true, status: isLast ? 200 : 308, json: async () => ({id: `drv-${id}`})};
+    }
+    if (url.endsWith('/chunk-progress')) {
+      const b = JSON.parse(init.body);
+      const sess = [...r8Sessions.values()].find(s => s.uploadId === b.uploadId);
+      sess.completedChunks.add(b.chunkIndex);
+      return {ok: true, status: 200, json: async () => ({ok: true})};
+    }
+    return {ok: false, status: 404};
+  };
+
+  // 1) fileA sube chunk 0 y falla en chunk 1
+  const raKey = resolveUploadAttemptKey({baseKey: r8BaseKey, takesCount: 0, contentFingerprint: fpA, storage: r8Store});
+  const ra1 = await uploadClipResumable({file: fileA, projectId: 'p1', sceneId: 'sc-001', apiBase: 'https://api.ex', authToken: 't', uploadAttemptId: raKey.attemptKey, fetchImpl: r8Fetch, storage: r8Store});
+  assert.equal(ra1.complete, false);
+  assert.equal(ra1.failedChunk, 1);
+
+  // 2) fileB (mismo nombre, mismo tamaño y mismo bloque 0) inicia sesión nueva y NO mezcla bytes
+  const rbKey = resolveUploadAttemptKey({baseKey: r8BaseKey, takesCount: 0, contentFingerprint: fpB, storage: r8Store});
+  assert.equal(rbKey.resuming, false);
+  assert.notEqual(rbKey.attemptKey, raKey.attemptKey);
+  const rb1 = await uploadClipResumable({file: fileB, projectId: 'p1', sceneId: 'sc-001', apiBase: 'https://api.ex', authToken: 't', uploadAttemptId: rbKey.attemptKey, fetchImpl: r8Fetch, storage: r8Store});
+  assert.equal(rb1.complete, true);
+  assert.notEqual(rb1.uploadId, ra1.uploadId);
+  const sessB = r8Sessions.get(rbKey.attemptKey);
+  assert.equal(sessB.putRanges.length, 3);
+  assert.equal(sessB.bytes[0], 0x41);
+  assert.equal(sessB.bytes[8 * 1024 * 1024], 0x42);
+  assert.equal(sessB.bytes[size18 - 1], 0x42);
+
+  // 3) Llamada directa con attemptKey viejo de fileA + fileB también rota fail-closed;
+  //    reintentar fileACopy con su propia huella SÍ reanuda en chunk 1 sin reenviar chunk 0.
+  const directStore = {getItem: k => directMap.get(k) || null, setItem: (k, v) => directMap.set(k, v)};
+  const directMap = new Map();
+  failAOnce = true;
+  const daKey = resolveUploadAttemptKey({baseKey: r8BaseKey, takesCount: 0, contentFingerprint: fpA, storage: directStore});
+  const da1 = await uploadClipResumable({file: fileA, projectId: 'p1', sceneId: 'sc-001', apiBase: 'https://api.ex', authToken: 't', uploadAttemptId: daKey.attemptKey, fetchImpl: r8Fetch, storage: directStore});
+  assert.equal(da1.complete, false);
+  const daResume = await uploadClipResumable({file: fileACopy, projectId: 'p1', sceneId: 'sc-001', apiBase: 'https://api.ex', authToken: 't', uploadAttemptId: daKey.attemptKey, fetchImpl: r8Fetch, storage: directStore});
+  assert.equal(daResume.complete, true);
+  assert.equal(daResume.uploadId, r8Sessions.get(daKey.attemptKey).uploadId);
+  assert.equal(r8Sessions.get(daKey.attemptKey).putRanges.length, 3); // chunk 0 una sola vez + chunks 1 y 2 en resume
+  assert.equal(r8Sessions.get(daKey.attemptKey).bytes[8 * 1024 * 1024], 0x43);
+
+  failAOnce = true;
+  const da2Key = resolveUploadAttemptKey({baseKey: r8BaseKey, takesCount: 1, contentFingerprint: fpA, storage: directStore});
+  const da2 = await uploadClipResumable({file: fileA, projectId: 'p1', sceneId: 'sc-001', apiBase: 'https://api.ex', authToken: 't', uploadAttemptId: da2Key.attemptKey, fetchImpl: r8Fetch, storage: directStore});
+  assert.equal(da2.complete, false);
+  // Pasar a propósito el attemptKey viejo de fileA junto con fileB -> fail-closed rota sesión nueva
+  const dbForced = await uploadClipResumable({file: fileB, projectId: 'p1', sceneId: 'sc-001', apiBase: 'https://api.ex', authToken: 't', uploadAttemptId: da2Key.attemptKey, fetchImpl: r8Fetch, storage: directStore});
+  assert.equal(dbForced.complete, true);
+  assert.notEqual(dbForced.uploadKey, da2Key.attemptKey);
+  const forcedSess = r8Sessions.get(dbForced.uploadKey);
+  assert.equal(forcedSess.putRanges.length, 3);
+  assert.equal(forcedSess.bytes[8 * 1024 * 1024], 0x42);
 
   const walk = dir => fs.readdirSync(dir, {withFileTypes: true}).flatMap(e => {
     const p = path.join(dir, e.name);
