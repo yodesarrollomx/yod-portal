@@ -259,6 +259,7 @@ export function mountMotoresPresupuesto({
     const prRow = doc.createElement('div');
     prRow.className = 'motores-preset-row';
     const currentGlobalPreset = data.policy?.global?.preset || 'equilibrado';
+    const hasGlobalLanes = Boolean(data.policy?.global?.lanes && Object.keys(data.policy.global.lanes).length > 0);
     for (const preset of PRESET_META) {
       const btn = doc.createElement('button');
       btn.type = 'button';
@@ -266,20 +267,35 @@ export function mountMotoresPresupuesto({
       btn.dataset.preset = preset.id;
       btn.textContent = preset.label;
       btn.disabled = !canSave;
-      btn.addEventListener('click', () => void savePatch({scope: 'global', preset: preset.id}));
+      btn.addEventListener('click', () => {
+        const patch = {scope: 'global', preset: preset.id};
+        if (preset.id !== 'personalizado' && hasGlobalLanes) patch.lanes = null;
+        void savePatch(patch);
+      });
       prRow.append(btn);
     }
     presetsBox.append(prHead, prRow);
 
-    // 3. 6-lane assignment + Voice delegated + Council roles
+    // 3. 6-lane assignment + Voice delegated + Council roles (uses global_effective so case_override never leaks global!)
     lanesBox.replaceChildren();
     const lnHead = doc.createElement('h3');
     lnHead.textContent = 'Asignación por carril y roles del Consejo';
     const lnGrid = doc.createElement('div');
     lnGrid.className = 'motores-lanes-grid';
+    const globalSource = data.policy?.global_effective || (!data.policy?.case_override ? data.policy?.effective : null) || {};
     const laneSelects = new Map();
     const roleSelects = new Map();
+    const initialLaneValues = new Map();
+    const initialRoleValues = new Map();
+    let initialVoiceDelegated = '';
     let voiceDelegatedSelect = null;
+
+    if (data.policy?.case_override) {
+      const overrideNote = doc.createElement('p');
+      overrideNote.className = 'motores-override-note';
+      overrideNote.textContent = 'Los selectores de arriba editan solo la política global; este autón tiene una excepción propia abajo.';
+      lanesBox.append(overrideNote);
+    }
 
     for (const lane of LANE_LABELS) {
       const wrap = doc.createElement('label');
@@ -289,8 +305,10 @@ export function mountMotoresPresupuesto({
       const sel = doc.createElement('select');
       sel.dataset.lane = lane.id;
       sel.disabled = !canSave;
-      populateSelect(sel, catalog, lane.id, data.policy?.effective?.[lane.id]?.primary || '');
+      const initVal = data.policy?.global?.lanes?.[lane.id]?.primary || globalSource?.[lane.id]?.primary || '';
+      populateSelect(sel, catalog, lane.id, initVal);
       laneSelects.set(lane.id, sel);
+      initialLaneValues.set(lane.id, sel.value);
       wrap.append(lbl, sel);
       lnGrid.append(wrap);
 
@@ -302,7 +320,9 @@ export function mountMotoresPresupuesto({
         voiceDelegatedSelect = doc.createElement('select');
         voiceDelegatedSelect.dataset.lane = 'voice_live_delegated';
         voiceDelegatedSelect.disabled = !canSave;
-        populateSelect(voiceDelegatedSelect, catalog, 'fast_chat', data.policy?.effective?.voice_live?.delegated || '');
+        const initDel = data.policy?.global?.lanes?.voice_live?.delegated || globalSource?.voice_live?.delegated || '';
+        populateSelect(voiceDelegatedSelect, catalog, 'fast_chat', initDel);
+        initialVoiceDelegated = voiceDelegatedSelect.value;
         delWrap.append(delLbl, voiceDelegatedSelect);
         lnGrid.append(delWrap);
       }
@@ -316,8 +336,10 @@ export function mountMotoresPresupuesto({
       const sel = doc.createElement('select');
       sel.dataset.councilRole = role.id;
       sel.disabled = !canSave;
-      populateSelect(sel, catalog, 'council', data.policy?.effective?.council?.roles?.[role.id] || '');
+      const initRoleVal = data.policy?.global?.lanes?.council?.roles?.[role.id] || globalSource?.council?.roles?.[role.id] || '';
+      populateSelect(sel, catalog, 'council', initRoleVal);
       roleSelects.set(role.id, sel);
+      initialRoleValues.set(role.id, sel.value);
       wrap.append(lbl, sel);
       lnGrid.append(wrap);
     }
@@ -330,18 +352,23 @@ export function mountMotoresPresupuesto({
     saveLanesBtn.addEventListener('click', () => {
       const lanes = {};
       for (const [laneId, sel] of laneSelects.entries()) {
-        if (sel.value) lanes[laneId] = {primary: sel.value};
+        if (sel.value && sel.value !== initialLaneValues.get(laneId)) {
+          lanes[laneId] = {primary: sel.value};
+        }
       }
-      if (voiceDelegatedSelect?.value) {
+      if (voiceDelegatedSelect?.value && voiceDelegatedSelect.value !== initialVoiceDelegated) {
         lanes.voice_live = {...(lanes.voice_live || {}), delegated: voiceDelegatedSelect.value};
       }
       const roles = {};
       for (const [roleId, sel] of roleSelects.entries()) {
-        if (sel.value) roles[roleId] = sel.value;
+        if (sel.value && sel.value !== initialRoleValues.get(roleId)) {
+          roles[roleId] = sel.value;
+        }
       }
       if (Object.keys(roles).length) {
         lanes.council = {...(lanes.council || {}), roles};
       }
+      if (Object.keys(lanes).length === 0) return;
       void savePatch({scope: 'global', preset: 'personalizado', lanes});
     });
     lanesBox.append(lnHead, lnGrid, saveLanesBtn);
@@ -417,12 +444,9 @@ export function mountMotoresPresupuesto({
     const bgHead = doc.createElement('h3');
     bgHead.textContent = 'Presupuesto mensual y Reserva de Dirección';
     const bounds = data.budget_bounds || {min_monthly_usd: 5, max_monthly_usd: 250, default_monthly_usd: 40, default_director_reserve_usd: 8};
-    const currentMonthly = data.billing?.policy?.total_cap_micro_usd
-      ? Math.round(data.billing.policy.total_cap_micro_usd / 1_000_000)
-      : bounds.default_monthly_usd;
-    const currentReserve = data.billing?.policy?.director_reserve_micro_usd
-      ? Math.round(data.billing.policy.director_reserve_micro_usd / 1_000_000)
-      : bounds.default_director_reserve_usd;
+    const microToUsd = (raw, fallback) => (Number.isSafeInteger(raw) && raw >= 0 ? Math.round((raw / 1_000_000) * 100) / 100 : fallback);
+    const currentMonthly = microToUsd(data.billing?.policy?.total_cap_micro_usd, bounds.default_monthly_usd);
+    const currentReserve = microToUsd(data.billing?.policy?.director_reserve_micro_usd, bounds.default_director_reserve_usd);
 
     const bgRow = doc.createElement('div');
     bgRow.className = 'motores-budget-row';
@@ -435,7 +459,7 @@ export function mountMotoresPresupuesto({
     mInput.type = 'number';
     mInput.min = String(bounds.min_monthly_usd);
     mInput.max = String(bounds.max_monthly_usd);
-    mInput.step = '1';
+    mInput.step = '0.01';
     mInput.value = String(currentMonthly);
     mInput.disabled = !canSave;
     mLabel.append(mSpan, mInput);
@@ -448,7 +472,7 @@ export function mountMotoresPresupuesto({
     rInput.type = 'number';
     rInput.min = '0';
     rInput.max = String(bounds.max_monthly_usd);
-    rInput.step = '1';
+    rInput.step = '0.01';
     rInput.value = String(currentReserve);
     rInput.disabled = !canSave;
     rLabel.append(rSpan, rInput);

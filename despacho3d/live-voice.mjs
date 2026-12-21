@@ -289,14 +289,16 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
     }
     return value;
   }
+  let screenShareStarting = false;
   async function stopScreenShare(reason = 'user_stopped') {
     const ctrl = screenShare;
     screenShare = null;
+    screenShareStarting = false;
     if (ctrl) {
       await ctrl.stop(reason);
-    } else if (state.screen_share_active) {
+    } else if (state.screen_share_active || state.screen_share_starting) {
       const sid = sessionId, cred = credential;
-      publish({screen_share_active: false, screen_share_reason: reason});
+      publish({screen_share_active: false, screen_share_starting: false, screen_share_reason: reason});
       if (sid && cred) {
         await post('/voice/screen-stop', {session_id: sid, reason}, cred, AbortSignal.timeout(8000)).catch(() => {});
       }
@@ -304,12 +306,16 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
     return true;
   }
   async function startScreenShare(opts = {}) {
+    if (screenShareStarting) return false;
     if (screenShare && state.screen_share_active) return true;
+    if (screenShare) return false;
     if (!started || closing || state.phase !== 'listening' || !sessionId || !credential || !canOperate()) return false;
     if (state.screen_share_supported === false) {
       publish({screen_share_error: NOTICES.screen_share_unsupported, notice: NOTICES.screen_share_unsupported});
       return false;
     }
+    screenShareStarting = true;
+    publish({screen_share_starting: true, screen_share_error: null});
     const ownEpoch = epoch;
     const boundSid = sessionId;
     const boundCaseId = activeCaseId;
@@ -319,7 +325,7 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
       ...screenShareOptions,
       ...opts,
       onFrame: async frame => {
-        if (ownEpoch !== epoch || closing || !sessionId || !credential || !canOperate() || sessionId !== boundSid) {
+        if (ownEpoch !== epoch || closing || screenShare !== ctrl || !sessionId || !credential || !canOperate() || sessionId !== boundSid) {
           void ctrl.stop('call_ended');
           return;
         }
@@ -332,7 +338,7 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
             height: frame.height,
             captured_at: frame.captured_at
           }, credential, AbortSignal.timeout(10000));
-          if (ownEpoch === epoch) {
+          if (ownEpoch === epoch && screenShare === ctrl) {
             if (frameRes?.forwarded === true) {
               publish({screen_share_frames_sent: (state.screen_share_frames_sent || 0) + 1, screen_share_error: null});
             } else {
@@ -350,8 +356,8 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
         }
       },
       onStop: async (reason) => {
-        if (screenShare === ctrl) screenShare = null;
-        publish({screen_share_active: false, screen_share_reason: reason});
+        if (screenShare === ctrl) { screenShare = null; screenShareStarting = false; }
+        publish({screen_share_active: false, screen_share_starting: false, screen_share_reason: reason});
         if (!stopNotified && boundSid && credential && ownEpoch === epoch) {
           stopNotified = true;
           await post('/voice/screen-stop', {session_id: boundSid, reason}, credential, AbortSignal.timeout(8000)).catch(() => {});
@@ -361,22 +367,25 @@ export function createLiveVoice({mint, forgetCredential=()=>{}, sessions = null,
     screenShare = ctrl;
     try {
       const ok = await ctrl.start({sessionId: boundSid, caseId: boundCaseId});
-      if (!ok || ownEpoch !== epoch || closing) {
+      if (!ok || ownEpoch !== epoch || closing || screenShare !== ctrl || (typeof ctrl.getVideoTrack === 'function' && !ctrl.getVideoTrack())) {
+        if (screenShare === ctrl) { screenShare = null; screenShareStarting = false; }
         await ctrl.stop('cancelled');
+        publish({screen_share_starting: false, screen_share_active: false});
         return false;
       }
+      screenShareStarting = false;
       // Screen share frames travel as JPEG snapshots via POST /voice/screen-frame
       // (conversation.item.create + input_image), never via an unnegotiated mid-call WebRTC video track.
-      publish({screen_share_active: true, screen_share_error: null, screen_share_reason: null, screen_share_frames_sent: 0});
+      publish({screen_share_starting: false, screen_share_active: true, screen_share_error: null, screen_share_reason: null, screen_share_frames_sent: 0});
       return true;
     } catch (error) {
-      if (screenShare === ctrl) screenShare = null;
+      if (screenShare === ctrl) { screenShare = null; screenShareStarting = false; }
       const msg = error?.name === 'NotAllowedError'
         ? 'Compartir pestaña fue cancelado.'
         : (error?.message === 'screen_share_unavailable'
           ? 'Este navegador no admite compartir pestaña.'
           : 'No se pudo compartir la pestaña.');
-      publish({screen_share_active: false, screen_share_error: msg});
+      publish({screen_share_starting: false, screen_share_active: false, screen_share_error: msg});
       return false;
     }
   }

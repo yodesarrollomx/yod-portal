@@ -1,13 +1,13 @@
 (function(root){
  'use strict';
- var methods=['listAuthorized','resolveCurrent','read','enqueue','createGoal','readGoals','reviewGoal','mintFastSession','readVisits','recordVisit','readOfficePermissions','readOfficePending'];
+ var methods=['listAuthorized','resolveCurrent','read','enqueue','cancelTurn','createGoal','readGoals','reviewGoal','mintFastSession','readVisits','recordVisit','readOfficePermissions','readOfficePending'];
  function keys(v,names){return !!v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===names.length&&names.every(function(k){return Object.prototype.hasOwnProperty.call(v,k);});}
  function str(v,max){return typeof v==='string'&&v.length>0&&v.length<=max;}
  function bind(options){
   // A slow background goals read must not make the conversation look offline.
   // Chinche #249: mutations ride their own lane, so a slow read never bounces a message as busy.
   // Mutations keep their original IDs; this bridge never retries them.
-  var readFlights=new Map(),generation=0,disposed=false,busy={catalog:false,resolve:false,conversation:false,send:false,goals:false,fast:false,fast_voice:false,fast_human:false,visits:false,office:false};
+  var readFlights=new Map(),generation=0,disposed=false,busy={catalog:false,resolve:false,conversation:false,send:false,cancel:false,goals:false,fast:false,fast_voice:false,fast_human:false,visits:false,office:false};
   function authorized(source,epoch){return !disposed&&options.isAuthorized()&&source===options.getIframeWindow()&&epoch===options.getEpoch();}
   async function receive(event){
    var m=event.data,epoch=options.getEpoch(),source=event.source;
@@ -31,6 +31,7 @@
     if(ek.some(function(k){return k!=='case_id'&&k!=='expected_revision'&&k!=='request_id'&&k!=='message'&&k!=='attempt_id';}))return;
     if(Object.prototype.hasOwnProperty.call(p,'attempt_id')&&!str(p.attempt_id,256))return;
    }
+   if(m.method==='cancelTurn'&&(!keys(p,['case_id','request_id'])||!str(p.case_id,256)||!str(p.request_id,256)))return;
    if(m.method==='readGoals'&&(!keys(p,['case_id'])||!str(p.case_id,256)))return;
    if(m.method==='readOfficePermissions'&&(!keys(p,['case_id'])||!str(p.case_id,256)))return;
    if(m.method==='readOfficePending'&&(!keys(p,['case_id','space_id'])||!str(p.case_id,256)||p.space_id!=='juntas'))return;
@@ -41,7 +42,7 @@
    if(m.method==='reviewGoal'&&(!keys(p,['case_id','goal_id','request_id','expected_revision','action'])||!str(p.case_id,256)||!str(p.goal_id,256)||!str(p.request_id,256)||!str(p.expected_revision,256)||!['approve','resume','stop'].includes(p.action)))return;
    var own=generation;
    function reply(result,error){if(own===generation&&authorized(source,epoch))source.postMessage({type:'yod:case:result',version:1,id:m.id,result:result,error:error},root.location.origin);}
-   var transport=options.getTransport(),lane=m.method==='listAuthorized'?'catalog':m.method==='resolveCurrent'?'resolve':['readOfficePermissions','readOfficePending'].includes(m.method)?'office':['readVisits','recordVisit'].includes(m.method)?'visits':m.method==='readGoals'?'goals':m.method==='mintFastSession'?(p.channel==='voice'?'fast_voice':p.channel==='human_ui'?'fast_human':'fast'):['enqueue','createGoal','reviewGoal'].includes(m.method)?'send':'conversation';
+   var transport=options.getTransport(),lane=m.method==='listAuthorized'?'catalog':m.method==='resolveCurrent'?'resolve':m.method==='cancelTurn'?'cancel':['readOfficePermissions','readOfficePending'].includes(m.method)?'office':['readVisits','recordVisit'].includes(m.method)?'visits':m.method==='readGoals'?'goals':m.method==='mintFastSession'?(p.channel==='voice'?'fast_voice':p.channel==='human_ui'?'fast_human':'fast'):['enqueue','createGoal','reviewGoal'].includes(m.method)?'send':'conversation';
    if(!transport||typeof transport[m.method]!=='function'){reply(null,'unavailable');return;}
    var readKey=m.method==='mintFastSession'?'mintFastSession|'+p.case_id+'|'+(p.channel||''):['listAuthorized','resolveCurrent','read','readGoals'].includes(m.method)?m.method+'|'+JSON.stringify(p):null;
    if(readKey&&readFlights.has(readKey)){
@@ -59,7 +60,23 @@
       finally{if(own===generation)busy[lane]=false;}
      },function(){return own===generation&&authorized(source,epoch);});
      if(scheduled){reply(scheduled.result,scheduled.error);return;}
-    }catch(e){reply(null,['session_changed','timeout'].includes(e&&e.message)?e.message:'unavailable');return;}
+    }catch(e){
+     var rErr=e&&e.message;
+     if(rErr==='stale_revision'&&own===generation&&authorized(source,epoch)){
+      try{
+       var retried=await options.scheduleRead(m.method,p,lane,async function(){
+        if(own!==generation||!authorized(source,epoch))throw Error('session_changed');
+        if(busy[lane])return {result:null,error:'transport_busy'};
+        busy[lane]=true;
+        try{return {result:await transport[m.method](JSON.parse(JSON.stringify(p))),error:null};}
+        catch(e2){return {result:null,error:['unauthorized','session_changed','case_changed','session_pending','timeout','transport_busy','response_limit','invalid_response'].includes(e2&&e2.message)?e2.message:'unavailable'};}
+        finally{if(own===generation)busy[lane]=false;}
+       },function(){return own===generation&&authorized(source,epoch);});
+       if(retried){reply(retried.result,retried.error);return;}
+      }catch(e3){rErr=e3&&e3.message;}
+     }
+     reply(null,['session_changed','case_changed','timeout','stale_revision'].includes(rErr)?rErr:'unavailable');return;
+    }
    }
    if(options.scheduleWrite&&['enqueue','createGoal','reviewGoal','recordVisit'].includes(m.method)){
     try{
@@ -72,7 +89,7 @@
       finally{if(own===generation)busy[lane]=false;}
      },function(){return own===generation&&authorized(source,epoch);});
      if(written){reply(written.result,written.error);return;}
-    }catch(e){reply(null,['session_changed','timeout'].includes(e&&e.message)?e.message:'unavailable');return;}
+    }catch(e){reply(null,['session_changed','case_changed','timeout'].includes(e&&e.message)?e.message:'unavailable');return;}
    }
    if(busy[lane]){reply(null,'transport_busy');return;}
    busy[lane]=true;
@@ -82,7 +99,7 @@
    catch(error){var failure=['unauthorized','session_changed','session_pending','timeout','transport_busy','response_limit','invalid_response'].includes(error&&error.message)?error.message:error&&error.name==='AbortError'?'timeout':'unavailable';if(settle)settle({result:null,error:failure});reply(null,failure);}
    finally{clearTimeout(timer);if(own===generation){busy[lane]=false;if(readKey)readFlights.delete(readKey);}}
   }
-  function clear(){generation++;readFlights.clear();busy={catalog:false,resolve:false,conversation:false,send:false,goals:false,fast:false,fast_voice:false,fast_human:false,visits:false,office:false};}
+  function clear(){generation++;readFlights.clear();busy={catalog:false,resolve:false,conversation:false,send:false,cancel:false,goals:false,fast:false,fast_voice:false,fast_human:false,visits:false,office:false};}
   root.addEventListener('message',receive);
   return {clear:clear,dispose:function(){clear();disposed=true;root.removeEventListener('message',receive);}};
  }

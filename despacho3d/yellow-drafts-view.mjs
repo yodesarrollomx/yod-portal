@@ -24,7 +24,7 @@ export function isSafeGmailDraftUrl(url) {
 }
 
 export function isSafeWhatsAppUrl(url) {
-  if (typeof url !== 'string' || !url || url.length > 4096) return false;
+  if (typeof url !== 'string' || !url || url.length > 12288) return false;
   try {
     const parsed = new URL(url);
     return parsed.protocol === 'https:'
@@ -53,6 +53,44 @@ export function normalizeYellowDraft(raw) {
     : '';
   const whatsappUrl = isSafeWhatsAppUrl(rawWaUrl) ? rawWaUrl : null;
   const preview = String(raw.preview || raw.body || raw.message || '').trim().slice(0, 600);
+  async function completeGmail(raw) {
+    if (disposed || busy || !canWrite() || !raw) return false;
+    const own = ++epoch;
+    busy = true;
+    notice = 'Completando borrador en Gmail con el mismo folio…';
+    paint();
+    try {
+      const out = await request('/drafts/gmail/complete', {
+        method: 'POST',
+        body: {
+          ...(raw.id ? {draft_record_id: raw.id} : {}),
+          ...(raw.request_id ? {request_id: raw.request_id} : {})
+        }
+      });
+      if (disposed || own !== epoch) return false;
+      if (out?.ok !== true) throw Object.assign(new Error(out?.error || 'unavailable'), {code: out?.error || 'unavailable'});
+      busy = false;
+      try { if (typeof onDraftUpdated === 'function') onDraftUpdated(out); } catch {}
+      await load();
+      return true;
+    } catch (err) {
+      if (disposed || own !== epoch) return false;
+      if (isForbiddenError(err)) {
+        hideForbidden();
+        return false;
+      }
+      notice = (err?.code || err?.message) === 'gmail_compose_consent_required'
+        ? 'Aún falta otorgar el permiso único gmail.compose en Apps Script.'
+        : 'No se pudo completar el borrador en Gmail ahora. Intenta de nuevo.';
+      return false;
+    } finally {
+      if (!disposed && own === epoch) {
+        busy = false;
+        if (!container.hidden) paint();
+      }
+    }
+  }
+
   return {
     id: String(raw.id || raw.request_id || draftId || ''),
     channel,
@@ -77,9 +115,10 @@ export function normalizeYellowDraft(raw) {
  * Construye los nodos DOM seguros (solo textContent + URL allowlist) para mostrar
  * un borrador Amarillo (Gmail o WhatsApp) dentro de «Tu Palabra» o del puesto del autón.
  */
-export function buildYellowDraftElements(rawDraft, {doc}) {
+export function buildYellowDraftElements(rawDraft, {doc, interactive = true} = {}) {
   const draft = normalizeYellowDraft(rawDraft);
   if (!draft || !doc) return null;
+  const isDiscarded = !interactive || draft.status === 'rejected' || draft.status === 'discarded' || draft.status === 'archived';
 
   const el = (tag, text, cls) => {
     const n = doc.createElement(tag);
@@ -98,7 +137,11 @@ export function buildYellowDraftElements(rawDraft, {doc}) {
   safetyPill.setAttribute('data-no-auto-send', 'true');
   badgeRow.append(safetyPill);
 
-  if (draft.channel === 'gmail') {
+  if (isDiscarded) {
+    const discPill = el('span', 'Descartado · historial', 'yd-pill yd-pill-warn');
+    discPill.setAttribute('data-draft-discarded', 'true');
+    badgeRow.append(discPill);
+  } else if (draft.channel === 'gmail') {
     if (draft.draft_id) {
       const idPill = el('span', `Borrador Gmail · ID ${draft.draft_id}`, 'yd-pill yd-pill-id');
       idPill.setAttribute('data-draft-id', draft.draft_id);
@@ -131,26 +174,70 @@ export function buildYellowDraftElements(rawDraft, {doc}) {
   }
 
   let actionLink = null;
-  if (draft.channel === 'gmail' && draft.draft_url) {
-    const a = el('a', GMAIL_OPEN_CTA_LABEL, 'yd-link yd-link-gmail');
-    a.setAttribute('href', draft.draft_url);
-    a.setAttribute('target', '_blank');
-    a.setAttribute('rel', 'noopener noreferrer');
-    a.setAttribute('data-open-gmail-draft', draft.draft_id || 'true');
-    a.href = draft.draft_url;
-    a.target = '_blank';
-    a.rel = 'noopener noreferrer';
-    actionLink = a;
-  } else if (draft.channel === 'whatsapp' && draft.whatsapp_url) {
-    const a = el('a', WHATSAPP_OPEN_CTA_LABEL, 'yd-link yd-link-wa');
-    a.setAttribute('href', draft.whatsapp_url);
-    a.setAttribute('target', '_blank');
-    a.setAttribute('rel', 'noopener noreferrer');
-    a.setAttribute('data-open-whatsapp-draft', draft.phone || 'true');
-    a.href = draft.whatsapp_url;
-    a.target = '_blank';
-    a.rel = 'noopener noreferrer';
-    actionLink = a;
+  if (!isDiscarded) {
+    if (draft.channel === 'gmail' && draft.draft_url) {
+      const a = el('a', GMAIL_OPEN_CTA_LABEL, 'yd-link yd-link-gmail');
+      a.setAttribute('href', draft.draft_url);
+      a.setAttribute('target', '_blank');
+      a.setAttribute('rel', 'noopener noreferrer');
+      a.setAttribute('data-open-gmail-draft', draft.draft_id || 'true');
+      a.href = draft.draft_url;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      actionLink = a;
+    } else if (draft.channel === 'whatsapp' && draft.whatsapp_url) {
+      const a = el('a', WHATSAPP_OPEN_CTA_LABEL, 'yd-link yd-link-wa');
+      a.setAttribute('href', draft.whatsapp_url);
+      a.setAttribute('target', '_blank');
+      a.setAttribute('rel', 'noopener noreferrer');
+      a.setAttribute('data-open-whatsapp-draft', draft.phone || 'true');
+      a.href = draft.whatsapp_url;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      actionLink = a;
+    } else if (draft.channel === 'whatsapp' && draft.preview) {
+      const note = el('span', 'Texto largo para enlace wa.me: copia la vista previa para pegarla manualmente en WhatsApp.', 'yd-pill yd-pill-warn');
+      note.setAttribute('data-whatsapp-copy-fallback', 'true');
+      box.append(note);
+    }
+  }
+
+  async function completeGmail(raw) {
+    if (disposed || busy || !canWrite() || !raw) return false;
+    const own = ++epoch;
+    busy = true;
+    notice = 'Completando borrador en Gmail con el mismo folio…';
+    paint();
+    try {
+      const out = await request('/drafts/gmail/complete', {
+        method: 'POST',
+        body: {
+          ...(raw.id ? {draft_record_id: raw.id} : {}),
+          ...(raw.request_id ? {request_id: raw.request_id} : {})
+        }
+      });
+      if (disposed || own !== epoch) return false;
+      if (out?.ok !== true) throw Object.assign(new Error(out?.error || 'unavailable'), {code: out?.error || 'unavailable'});
+      busy = false;
+      try { if (typeof onDraftUpdated === 'function') onDraftUpdated(out); } catch {}
+      await load();
+      return true;
+    } catch (err) {
+      if (disposed || own !== epoch) return false;
+      if (isForbiddenError(err)) {
+        hideForbidden();
+        return false;
+      }
+      notice = (err?.code || err?.message) === 'gmail_compose_consent_required'
+        ? 'Aún falta otorgar el permiso único gmail.compose en Apps Script.'
+        : 'No se pudo completar el borrador en Gmail ahora. Intenta de nuevo.';
+      return false;
+    } finally {
+      if (!disposed && own === epoch) {
+        busy = false;
+        if (!container.hidden) paint();
+      }
+    }
   }
 
   return {draft, box, actionLink};
@@ -196,6 +283,7 @@ export function mountYellowDraftsView({
   request,
   getCase = () => null,
   canWrite = () => true,
+  onDraftUpdated = null,
   doc = typeof document !== 'undefined' ? document : null
 } = {}) {
   if (!container || !doc || typeof request !== 'function') {
@@ -248,9 +336,23 @@ export function mountYellowDraftsView({
         card.setAttribute('data-yd-card', built.draft.id || built.draft.channel);
         card.setAttribute('data-yd-channel', built.draft.channel);
         card.append(built.box);
-        if (built.actionLink) {
+        const canCompleteGmail = built.draft.channel === 'gmail'
+          && !built.draft.draft_id
+          && (built.draft.status === 'draft_local_pending_consent' || built.draft.status === 'uncertain')
+          && canWrite();
+        if (built.actionLink || canCompleteGmail) {
           const actions = el('div', undefined, 'yd-actions');
-          actions.append(built.actionLink);
+          if (built.actionLink) actions.append(built.actionLink);
+          if (canCompleteGmail) {
+            const completeBtn = el('button', 'Completar en Gmail', 'yd-btn');
+            completeBtn.type = 'button';
+            completeBtn.disabled = busy;
+            completeBtn.setAttribute('data-yd-complete-gmail', built.draft.id || raw.request_id || '');
+            completeBtn.addEventListener('click', () => {
+              void completeGmail(raw);
+            });
+            actions.append(completeBtn);
+          }
           card.append(actions);
         }
         list.append(card);
@@ -300,6 +402,44 @@ export function mountYellowDraftsView({
       notice = (err?.code || err?.message) === 'human_ui_required'
         ? 'Los borradores Amarillo se revisan desde el puesto en pantalla.'
         : 'No se pudieron consultar los borradores ahora.';
+      return false;
+    } finally {
+      if (!disposed && own === epoch) {
+        busy = false;
+        if (!container.hidden) paint();
+      }
+    }
+  }
+
+  async function completeGmail(raw) {
+    if (disposed || busy || !canWrite() || !raw) return false;
+    const own = ++epoch;
+    busy = true;
+    notice = 'Completando borrador en Gmail con el mismo folio…';
+    paint();
+    try {
+      const out = await request('/drafts/gmail/complete', {
+        method: 'POST',
+        body: {
+          ...(raw.id ? {draft_record_id: raw.id} : {}),
+          ...(raw.request_id ? {request_id: raw.request_id} : {})
+        }
+      });
+      if (disposed || own !== epoch) return false;
+      if (out?.ok !== true) throw Object.assign(new Error(out?.error || 'unavailable'), {code: out?.error || 'unavailable'});
+      busy = false;
+      try { if (typeof onDraftUpdated === 'function') onDraftUpdated(out); } catch {}
+      await load();
+      return true;
+    } catch (err) {
+      if (disposed || own !== epoch) return false;
+      if (isForbiddenError(err)) {
+        hideForbidden();
+        return false;
+      }
+      notice = (err?.code || err?.message) === 'gmail_compose_consent_required'
+        ? 'Aún falta otorgar el permiso único gmail.compose en Apps Script.'
+        : 'No se pudo completar el borrador en Gmail ahora. Intenta de nuevo.';
       return false;
     } finally {
       if (!disposed && own === epoch) {
