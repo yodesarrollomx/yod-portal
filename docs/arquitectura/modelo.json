@@ -17671,6 +17671,30 @@
         "0 enlaces publicos en Drive, 0 proveedor IA por defecto, *_ZERO_RETENTION=true explicito y 0 innerHTML en estudio/.",
         "0 dependencias nuevas de produccion en yod-agent-cloud y cloud/model-registry.mjs sin cambios en M6."
       ]
+    },
+    {
+      "id": "CHG-SALA-IMAGENES-MARCA-20261221",
+      "components": [
+        "SYS-SALA",
+        "GAS-SALA",
+        "SVC-SALA-PRODUCTOR",
+        "SVC-SALA-EJECUTOR",
+        "EXT-ACTIONS"
+      ],
+      "proposal": "Sala de Edición (sala-edicion #429): pedir a la versión fija de git las láminas retiradas en #422 cuando Pages responde 404; escribir la marca «Yodesarrollo» en una sola palabra en guion, lámina y texto; enseñar en «Cómo va» el motivo real de cada falla; y que el motor de GitLab traiga de Pages las tiras y el registro de publicadas antes de planear o ejecutar, sin encolar una carta cuya tira no tiene.",
+      "approval": "Autorizado por Dirección en chat el 21-dic-2026 (14:04 HMO): publicar en la Sala con registro previo y subir el mismo arreglo al motor de GitLab.",
+      "status": "propuesto",
+      "tests": [
+        "python3 nube/verificar.py",
+        "python3 -m unittest discover -s tests -p '*_test.py'",
+        "node --test tests/*.test.cjs"
+      ],
+      "deployment": "Registrar aquí; actualizar la referencia .yod-atlas en sala-edicion y fusionar #429; después aplicar los mismos archivos en el motor de GitLab.",
+      "invariants": [
+        "Los medios retirados no vuelven al repositorio.",
+        "Publicar sigue siendo sólo el clic de un editor; no cambian decisiones, permisos, topes de gasto ni horarios.",
+        "Sin leer las tiras publicadas el motor no encola nada."
+      ]
     }
   ],
   "data_contracts": [
