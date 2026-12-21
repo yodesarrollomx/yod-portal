@@ -17704,7 +17704,10 @@
         "SYS-SALA",
         "GAS-SALA",
         "SVC-SALA-PRODUCTOR",
-        "SVC-SALA-EJECUTOR"
+        "SVC-SALA-EJECUTOR",
+        "SHEET-SALA",
+        "EXT-GMAIL",
+        "EXT-ACTIONS"
       ],
       "proposal": "Sala de Edición: corregir con reemplazos exactos cuatro guiones aprobados que nombraban una ciudad (sin tocar imagen, texto de lámina, toma ni estado), no revisar como contenido vigente el historial de versiones retiradas, y que los movimientos de la COLA no invaliden la memoria rápida del día en el Apps Script.",
       "approval": "Autorizado por Dirección en chat el 21-dic-2026 (14:20 HMO, «Haz todo completo»).",
