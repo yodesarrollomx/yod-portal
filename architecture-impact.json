@@ -3,6 +3,7 @@
   "proposal_id": "CHG-SALA-IMAGENES-MARCA-20261221",
   "summary": "Registro previo de la propuesta de sala-edicion #429. Sólo arquitectura; sin cambios en la cabina ni en sus archivos servidos.",
   "components": [
+    "SYS-YOD-OS",
     "SYS-SALA",
     "GAS-SALA",
     "SVC-SALA-PRODUCTOR",

@@ -17675,6 +17675,7 @@
     {
       "id": "CHG-SALA-IMAGENES-MARCA-20261221",
       "components": [
+        "SYS-YOD-OS",
         "SYS-SALA",
         "GAS-SALA",
         "SVC-SALA-PRODUCTOR",
