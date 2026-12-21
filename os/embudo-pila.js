@@ -1617,9 +1617,21 @@
     }
   }
 
+  function requiereToma(item) {
+    return !item.isEje && (item.tipo === 'laminas' || item.tipo === 'lamina');
+  }
+
   function decide(id, mark, note) {
     var p = state.porAprobar.find(function (x) { return x.id === id; });
     if (!p || id !== state.activeId) return;
+    if (mark === 'si' && requiereToma(p)) {
+      if (state.pending) return showToast('Espera el acuse de Sala', !state.pending.sent);
+      if (!state.mounted || !authState.token || !authState.profileReady || !authState.canOpenMarketing ||
+          !/^(admin|editor|editor2)$/i.test(authState.role) || typeof authState.onOpenClassic !== 'function') {
+        return showToast('Abre la Sala completa para elegir las tomas. No se guardó ningún voto.', false);
+      }
+      return authState.onOpenClassic('sala');
+    }
     if (state.slideIdx < 0 || state.slideIdx >= p.laminas.length) return showToast('Vuelve a elegir la lámina', false);
     var payload = buildDecisionPayload({
       token: authState.token, fecha: state.fechaSala, role: authState.role, pieceId: p.id,
@@ -1812,6 +1824,7 @@
         '<div class="ep-focus-body">' +
           '<p class="ep-item-eyebrow">' + esc(item.angulo) + '</p>' +
           '<h3 class="ep-item-title">' + esc(item.titulo) + '</h3>' +
+          (requiereToma(item) ? '<p class="ep-item-sub">Elige una toma por lámina en la Sala completa. Abrirla no guarda ningún voto.</p>' : '') +
           (sl.subtexto ? '<p class="ep-item-sub">' + esc(sl.subtexto) + '</p>' : '') +
           (item.notas && item.notas.length
             ? '<div class="ep-advice-box"><i class="ti ti-bulb"></i><div><strong>Nota del Consejo</strong><ul>' +
@@ -1819,7 +1832,8 @@
               '</ul></div></div>'
             : '') +
           '<div class="ep-actions-row">' +
-            '<button class="ep-btn ep-btn-success" type="button" data-ep-approve="' + esc(item.id) + '"><i class="ti ti-check"></i> Aprobar</button>' +
+            '<button class="ep-btn ep-btn-success" type="button" data-ep-approve="' + esc(item.id) + '">' +
+              (requiereToma(item) ? '<i class="ti ti-photo"></i> Elegir en Sala' : '<i class="ti ti-check"></i> Aprobar') + '</button>' +
             '<button class="ep-btn ep-btn-outline" type="button" data-ep-toggle-cambio="' + esc(item.id) + '"><i class="ti ti-pencil"></i> Pedir cambio</button>' +
             '<button class="ep-btn ep-btn-danger-ghost" type="button" data-ep-discard="' + esc(item.id) + '"><i class="ti ti-x"></i> No va</button>' +
           '</div>' +

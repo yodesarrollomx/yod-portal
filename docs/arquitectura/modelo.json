@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "revision": "2026-12-19.m18-v2.1",
-  "checked_at": "2026-12-19",
+  "revision": "2026-12-21.sala-tomas.1",
+  "checked_at": "2026-12-21",
   "priorities": [
     "vender_mas",
     "margen_y_control",
@@ -10379,6 +10379,43 @@
     }
   ],
   "changes": [
+    {
+      "id": "CHG-SALA-TOMAS-20261221",
+      "components": [
+        "SYS-YOD-OS",
+        "SYS-SALA",
+        "SYS-MARKETING",
+        "GAS-SALA",
+        "SYS-MERCADO",
+        "SYS-OBRA",
+        "SYS-OBRA-CLIENTE",
+        "SYS-TRACK",
+        "SYS-CONTROL",
+        "GAS-PORTERO",
+        "SYS-DESPACHO",
+        "GAS-CATALOGO",
+        "SYS-POTENCIALES"
+      ],
+      "proposal": "Dirigir la aprobación de láminas del Embudo a la Sala completa para elegir una toma por lámina. El Embudo no envía marcas afirmativas sin selección.",
+      "status": "propuesto",
+      "approval": "Mantenimiento técnico autorizado de Sala. La selección editorial sigue a cargo del editor.",
+      "tests": [
+        "node scripts/arquitectura.cjs --check",
+        "node scripts/verificar-impacto.cjs --repo yodesarrollomx/yod-portal",
+        "node scripts/versiones.cjs --check",
+        "node --test tests/*.cjs",
+        "node verify-os.cjs",
+        "node verify-portal.cjs",
+        "node verify-accesos.cjs",
+        "node verify-obra-app.cjs",
+        "Prueba aislada de derivación a Sala sin POST ni confirmación local. Conservar recuperación de acuses de otros formatos."
+      ],
+      "deployment": "PR del portal. Validar el Embudo en Pages sin generar decisiones de prueba.",
+      "invariants": [
+        "Conservar marcas existentes. No elegir tomas ni reenviar decisiones. Mantener roles y ruta de Sala."
+      ],
+      "rollback": "Revertir el PR del portal y su versión. Los datos de Sala se conservan."
+    },
     {
       "id": "CHG-DESPACHO-SELECTION-20261014",
       "components": [

@@ -354,10 +354,12 @@ test('formatAutoPppKpi y YodMarketing.summarize reflejan estado real de auto_ppp
 
 test('Sala recupera una aprobación sin acuse sólo con la misma decisión y sin repetir el POST', async t => {
   for (const mode of ['completa','parcial','distinta','otra fecha','otra pieza','sin sesión','reintento manual','acuse normal',
-      'relevo cerrado','relevo parcial','relevo heredado','relevo sin marca','relevo sobrante']) {
+      'relevo cerrado','relevo parcial','relevo heredado','relevo sin marca','relevo sobrante','tomas','sin ruta']) {
     await t.test(mode, async () => {
       const fecha = _internals.todayIso();
-      const propuestas = [{id:'p1',titulo:'Ejemplo',laminas:['1','2','3','4']},
+      const rutas = [];
+      const conTomas = mode==='tomas' || mode==='sin ruta';
+      const propuestas = [{id:'p1',tipo:conTomas?'laminas':'guion',titulo:'Ejemplo',laminas:['1','2','3','4']},
         {id:'p2',titulo:'Siguiente',laminas:['5']}];
       const dia = {fecha,propuestas,decisiones:{propuestas:{}}};
       const storage = new Map(), controls = {};
@@ -406,10 +408,25 @@ test('Sala recupera una aprobación sin acuse sólo con la misma decisión y sin
       vm.runInNewContext(js,context);
       const app=context.YodEmbudoPila;
       const tick=()=>new Promise(r=>setImmediate(r));
-      app.mount(host,{token:'prueba',role:'admin',profileReady:true,canOpenMarketing:true,salaGas:'https://example.invalid'});
+      app.mount(host,{token:'prueba',role:'admin',profileReady:true,canOpenMarketing:true,salaGas:'https://example.invalid',
+        onOpenClassic:mode==='sin ruta'?null:r=>rutas.push(r)});
       await tick();
       const press=(selector,value)=>click({target:{closest:s=>s===selector?{getAttribute:()=>value}:null}});
       assert.match(host.innerHTML,/data-ep-approve="p1"/);
+      if (conTomas) {
+        assert.match(host.innerHTML,/Elegir en Sala/);
+        press('[data-ep-approve]','p2');
+        assert.deepEqual(rutas,[]);
+        press('[data-ep-approve]','p1');
+        await tick();
+        assert.deepEqual(rutas,mode==='sin ruta'?[]:['sala']);
+        assert.equal(send,undefined);
+        assert.equal(posts,0);
+        assert.equal(storage.size,0);
+        assert.match(host.innerHTML,/data-ep-approve="p1"/);
+        app.purge();
+        return;
+      }
       press('[data-ep-approve]','p1');
       assert.equal(typeof send,'function');
       send();
