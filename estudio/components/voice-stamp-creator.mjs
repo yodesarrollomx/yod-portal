@@ -10,21 +10,25 @@ export function isVerifiedLocalSpeechAvailable(adapter = null) {
   return Boolean(SpeechRec && typeof SpeechRec.available === 'function' && SpeechRec.prototype && 'processLocally' in SpeechRec.prototype);
 }
 
-export function renderVoiceStampCreator({characters, mode, localVoiceAdapter = null, onCreateScene}) {
+export function renderVoiceStampCreator({characters, mode, localVoiceAdapter = null, draft = null, onDraftChange = null, onCreateScene}) {
   const state = {
-    selectedCharIds: characters.slice(0, 1).map(c => c.id),
-    placeId: 'bosque',
-    emotionId: 'alegre',
-    shotId: 'magia',
-    spokenText: ''
+    selectedCharIds: Array.isArray(draft?.selectedCharIds) ? [...draft.selectedCharIds] : characters.slice(0, 1).map(c => c.id),
+    placeId: draft?.placeId || 'bosque',
+    emotionId: draft?.emotionId || 'alegre',
+    shotId: draft?.shotId || 'magia',
+    spokenText: typeof draft?.spokenText === 'string' ? draft.spokenText : ''
   };
+  let isListening = false;
+
+  const notifyDraft = () => { onDraftChange?.({...state, selectedCharIds: [...state.selectedCharIds]}); };
 
   const card = el('section', {class: 'cine-card'});
   const voiceStatus = el('div', {class: 'cine-muted', 'aria-live': 'polite', text: ''});
   const textInput = el('input', {
     class: 'cine-input',
+    value: state.spokenText,
     placeholder: mode === 'kid' ? 'O escribe aquí tu idea…' : 'Sinopsis / acción de la escena (se sanitiza automáticamente)',
-    onInput: e => { state.spokenText = e.target.value; updatePreview(); }
+    onInput: e => { state.spokenText = e.target.value; notifyDraft(); updatePreview(); }
   });
   const previewBox = el('div', {class: 'cine-prompt-box', hidden: mode === 'kid'});
 
@@ -35,10 +39,12 @@ export function renderVoiceStampCreator({characters, mode, localVoiceAdapter = n
   }
 
   async function startVoice() {
+    if (isListening) return;
     if (!isVerifiedLocalSpeechAvailable(localVoiceAdapter)) {
       voiceStatus.textContent = KID_COPY.voiceUnavailable;
       return;
     }
+    isListening = true;
     if (localVoiceAdapter?.isLocalVerified === true) {
       voiceStatus.textContent = KID_COPY.voiceListening;
       try {
@@ -47,10 +53,13 @@ export function renderVoiceStampCreator({characters, mode, localVoiceAdapter = n
           state.spokenText = transcript;
           textInput.value = transcript;
           voiceStatus.textContent = `✨ "${transcript}"`;
+          notifyDraft();
           updatePreview();
         }
       } catch {
         voiceStatus.textContent = KID_COPY.voiceUnavailable;
+      } finally {
+        isListening = false;
       }
       return;
     }
@@ -59,6 +68,7 @@ export function renderVoiceStampCreator({characters, mode, localVoiceAdapter = n
       const avail = await SpeechRec.available({langs: ['es-MX'], processLocally: true});
       if (avail !== 'available') {
         voiceStatus.textContent = KID_COPY.voiceUnavailable;
+        isListening = false;
         return;
       }
       const rec = new SpeechRec();
@@ -72,11 +82,18 @@ export function renderVoiceStampCreator({characters, mode, localVoiceAdapter = n
         state.spokenText = transcript;
         textInput.value = transcript;
         voiceStatus.textContent = `✨ "${transcript}"`;
+        isListening = false;
+        notifyDraft();
         updatePreview();
       };
-      rec.onerror = () => { voiceStatus.textContent = KID_COPY.voiceUnavailable; };
+      rec.onerror = () => {
+        isListening = false;
+        voiceStatus.textContent = KID_COPY.voiceUnavailable;
+      };
+      rec.onend = () => { isListening = false; };
       rec.start();
     } catch {
+      isListening = false;
       voiceStatus.textContent = KID_COPY.voiceUnavailable;
     }
   }
@@ -92,6 +109,7 @@ export function renderVoiceStampCreator({characters, mode, localVoiceAdapter = n
           onPick(item.id);
           grid.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', 'false'));
           btn.setAttribute('aria-pressed', 'true');
+          notifyDraft();
           updatePreview();
         }
       }, [
@@ -119,6 +137,7 @@ export function renderVoiceStampCreator({characters, mode, localVoiceAdapter = n
           state.selectedCharIds = [...state.selectedCharIds, ch.id];
           btn.setAttribute('aria-pressed', 'true');
         }
+        notifyDraft();
         updatePreview();
       }
     }, [el('span', {text: ch.avatarIcon}), el('span', {text: ch.name})]);
@@ -158,6 +177,7 @@ export function renderVoiceStampCreator({characters, mode, localVoiceAdapter = n
         });
         state.spokenText = '';
         textInput.value = '';
+        notifyDraft();
         voiceStatus.textContent = '🌟 ¡Escena agregada!';
         updatePreview();
       }

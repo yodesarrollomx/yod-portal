@@ -74,6 +74,10 @@ html, body { margin: 0; padding: 0; font-family: var(--font-ui); background: var
   box-shadow: 0 5px 0 rgba(16, 26, 48, 0.22);
 }
 [data-mode="director"] .cine-btn { color: #0d1220; }
+[data-mode="director"] .cine-btn--ghost { color: var(--ink-primary); }
+[data-mode="director"] .cine-btn--cta { color: #0d1220; }
+[data-mode="director"] .cine-btn--ok { color: #0b2c20; }
+[data-mode="director"] .cine-btn--gold { color: #2b2100; }
 .cine-btn:active { transform: translateY(3px); box-shadow: 0 2px 0 rgba(16, 26, 48, 0.22); }
 .cine-btn--cta { background: var(--accent-cta); color: #ffffff; }
 .cine-btn--ok { background: var(--accent-ok); color: #0b2c20; }
@@ -136,6 +140,7 @@ html, body { margin: 0; padding: 0; font-family: var(--font-ui); background: var
   padding: 10px 12px; font-size: 1rem; background: var(--bg-surface); color: var(--ink-primary);
 }
 [data-mode="kid"] .cine-input { min-height: 60px; font-size: 1.1rem; }
+[data-mode="kid"] [data-panel="timecode-pins"] .cine-pill { min-height: 44px; padding: 8px 14px; font-size: 1.05rem; }
 .cine-pop { animation: cinePop 260ms ease-out; }
 @keyframes cinePop {
   0% { transform: scale(0.95); opacity: 0.6; }
@@ -146,6 +151,8 @@ html, body { margin: 0; padding: 0; font-family: var(--font-ui); background: var
 @media (max-width: 640px) {
   .cine-shell { padding: 10px 10px 40px; }
   .cine-grid { grid-template-columns: repeat(2, 1fr); }
+  .cine-scene-list { grid-template-columns: 1fr; }
+  .cine-input, .cine-premiere-box { max-width: 100%; }
   .cine-brand { font-size: 1.1rem; }
 }
 

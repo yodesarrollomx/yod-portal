@@ -3,19 +3,26 @@ import {KID_COPY, STYLE_CINE_3D_AVENTURA, el, sanitizePromptText} from '../lib/e
 
 const AVATAR_OPTIONS = ['🦸', '🚀', '🌟', '🦖', '🦋', '⚡', '🎨', '🐶'];
 
-export function renderCastingStudio({characters, mode, onAddCharacter}) {
+export function renderCastingStudio({characters, mode, activeAvatarId = null, onSelectAvatar, onAddCharacter}) {
   const card = el('section', {class: 'cine-card'});
   card.appendChild(el('div', {class: 'cine-row', style: 'justify-content:space-between;margin-bottom:10px;'}, [
     el('h2', {style: 'margin:0;font-family:var(--font-display);', text: mode === 'kid' ? '🎭 Tus personajes' : '🎭 Casting Familiar · Biblia @personaje'}),
     el('span', {class: 'cine-badge', text: mode === 'kid' ? KID_COPY.privacyBadge : '🔒 Privado · retención cero'})
   ]));
 
-  const list = el('div', {class: 'cine-row', style: 'margin-bottom:12px;'}, characters.map(ch =>
-    el('div', {class: 'cine-avatar-chip', style: 'cursor:default;'}, [
+  const list = el('div', {class: 'cine-row', style: 'margin-bottom:12px;'}, characters.map(ch => {
+    const isActive = activeAvatarId ? ch.id === activeAvatarId : false;
+    return el('button', {
+      type: 'button',
+      class: 'cine-avatar-chip',
+      'aria-pressed': isActive ? 'true' : 'false',
+      'data-avatar-id': ch.id,
+      onClick: () => onSelectAvatar?.(ch.id)
+    }, [
       el('span', {text: ch.avatarIcon}),
       el('span', {text: mode === 'kid' ? ch.name : `${ch.name} (${ch.handle})`})
-    ])
-  ));
+    ]);
+  }));
   card.appendChild(list);
 
   if (mode === 'director') {
@@ -44,12 +51,19 @@ export function renderCastingStudio({characters, mode, onAddCharacter}) {
       class: 'cine-btn cine-btn--gold',
       text: '+ Agregar ficha @personaje',
       onClick: () => {
-        const name = nameIn.value.trim();
+        const name = sanitizePromptText(nameIn.value.trim());
         if (!name) return;
-        const slug = name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+        const slug = name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '') || 'heroe';
+        const existingIds = new Set(characters.map(c => c.id));
+        let candidateId = `ch-${slug}`;
+        let suffix = 2;
+        while (existingIds.has(candidateId)) {
+          candidateId = `ch-${slug}-${suffix}`;
+          suffix += 1;
+        }
         onAddCharacter?.({
-          id: `ch-${slug || Date.now()}`,
-          handle: `@${slug || 'heroe'}`,
+          id: candidateId,
+          handle: `@${slug}`,
           name,
           avatarIcon: chosenIcon,
           hairAndEyes: sanitizePromptText(hairIn.value.trim() || 'ojos luminosos expresivos'),

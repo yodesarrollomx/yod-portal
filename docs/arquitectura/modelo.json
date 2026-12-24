@@ -23561,6 +23561,26 @@
       ]
     },
     {
+      "repo": "yodesarrollomx/yod-portal",
+      "prefix": "tests/m6-09-adversarial-30-portal.test.mjs",
+      "components": [
+        "SYS-YOD-OS",
+        "SVC-AUTON-CLOUD",
+        "GAS-PORTERO",
+        "EXT-DRIVE"
+      ]
+    },
+    {
+      "repo": "yodesarrollomx/yod-portal",
+      "prefix": "tests/m6-09-adversarial-30-browser-e2e.test.mjs",
+      "components": [
+        "SYS-YOD-OS",
+        "SVC-AUTON-CLOUD",
+        "GAS-PORTERO",
+        "EXT-DRIVE"
+      ]
+    },
+    {
       "repo": "alexpueblag/yod-agent-cloud",
       "prefix": "cloud/estudio-bible.mjs",
       "components": [
@@ -23693,6 +23713,16 @@
     {
       "repo": "alexpueblag/yod-agent-cloud",
       "prefix": "tests/m6-07-r4-integration-and-stress.test.mjs",
+      "components": [
+        "SVC-AUTON-CLOUD",
+        "GAS-PORTERO",
+        "EXT-DRIVE",
+        "STORE-AUTON-ESTADO"
+      ]
+    },
+    {
+      "repo": "alexpueblag/yod-agent-cloud",
+      "prefix": "tests/m6-09-adversarial-30-cloud.test.mjs",
       "components": [
         "SVC-AUTON-CLOUD",
         "GAS-PORTERO",

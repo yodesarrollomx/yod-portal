@@ -1,5 +1,5 @@
 // M6-03 (R2 + Astra 6.3 Ultra) · Tablero Magnético virtualizado (100+ escenas, auto-scroll, botones 60px y Deshacer)
-import {el} from '../lib/estudio-client-core.mjs';
+import {el, sanitizeMediaUrl} from '../lib/estudio-client-core.mjs';
 
 export const BOARD_PAGE_SIZE = 20;
 
@@ -78,6 +78,7 @@ export function renderStoryboardBoard({
   page = 0,
   canUndo = false,
   conflictMessage,
+  apiBase = '',
   onSelectScene,
   onMoveScene,
   onUndoMove,
@@ -145,6 +146,9 @@ export function renderStoryboardBoard({
 
   paged.items.forEach(sc => {
     const realIndex = scenes.findIndex(item => item.id === sc.id);
+    const visIndex = visible.findIndex(item => item.id === sc.id);
+    const prevVisTarget = visIndex > 0 ? scenes.findIndex(item => item.id === visible[visIndex - 1].id) : -1;
+    const nextVisTarget = visIndex >= 0 && visIndex < visible.length - 1 ? scenes.findIndex(item => item.id === visible[visIndex + 1].id) : -1;
     const meta = STATUS_META[sc.status || 'libre'] || STATUS_META.libre;
     const owner = characters.find(c => c.id === sc.ownerAvatarId) || null;
     const takeCount = Array.isArray(sc.takes) ? sc.takes.length : 0;
@@ -167,8 +171,9 @@ export function renderStoryboardBoard({
     });
 
     const thumb = el('div', {class: 'cine-thumb', onClick: () => onSelectScene?.(sc.id)});
-    if (sc.thumbnailUrl) {
-      thumb.appendChild(el('img', {src: sc.thumbnailUrl, loading: 'lazy', alt: sc.title}));
+    const safeThumb = sc.thumbnailUrl ? sanitizeMediaUrl(sc.thumbnailUrl, {allowDataImage: true, apiBase}) : '';
+    if (safeThumb) {
+      thumb.appendChild(el('img', {src: safeThumb, loading: 'lazy', alt: sc.title}));
     } else {
       thumb.appendChild(el('span', {style: 'font-size:2rem;', text: `${sc.place?.icon || '🎬'} ${sc.emotion?.icon || ''}`}));
     }
@@ -182,9 +187,9 @@ export function renderStoryboardBoard({
     tile.appendChild(el('div', {class: 'cine-muted', text: `${sc.charNames?.join(' · ') || 'Sin personaje'} · 🎬 ${takeCount} ${takeCount === 1 ? 'toma' : 'tomas'}`}));
 
     tile.appendChild(el('div', {class: 'cine-row', style: 'justify-content:space-between;margin-top:auto;'}, [
-      el('button', {type: 'button', class: 'cine-btn cine-btn--ghost', 'aria-label': 'Mover antes', disabled: realIndex <= 0, text: '⬅️', onClick: () => onMoveScene?.(realIndex, Math.max(0, realIndex - 1))}),
+      el('button', {type: 'button', class: 'cine-btn cine-btn--ghost', 'aria-label': 'Mover antes', disabled: prevVisTarget < 0, text: '⬅️', onClick: () => { if (prevVisTarget >= 0) onMoveScene?.(realIndex, prevVisTarget); }}),
       el('button', {type: 'button', class: 'cine-btn', text: owner ? `${owner.avatarIcon} ${owner.name}` : '🙋 ¡Yo!', onClick: () => onClaimScene?.(sc.id, activeAvatar?.id || characters[0]?.id)}),
-      el('button', {type: 'button', class: 'cine-btn cine-btn--ghost', 'aria-label': 'Mover después', disabled: realIndex >= scenes.length - 1, text: '➡️', onClick: () => onMoveScene?.(realIndex, Math.min(scenes.length - 1, realIndex + 1))})
+      el('button', {type: 'button', class: 'cine-btn cine-btn--ghost', 'aria-label': 'Mover después', disabled: nextVisTarget < 0, text: '➡️', onClick: () => { if (nextVisTarget >= 0) onMoveScene?.(realIndex, nextVisTarget); }})
     ]));
 
     tile.appendChild(el('button', {

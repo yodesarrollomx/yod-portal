@@ -119,8 +119,19 @@ export function deleteSceneFromState(state, sceneId) {
         : []
     };
   }
-  if (state.selectedSceneId === sceneId) state.selectedSceneId = null;
-  if (state.playbackSceneId === sceneId) state.playbackSceneId = null;
+  if (Array.isArray(state.undoStack)) {
+    state.undoStack = state.undoStack.filter(entry => entry?.sceneId !== sceneId);
+  }
+  if (state.selectedSceneId === sceneId) {
+    state.selectedSceneId = state.scenes[0]?.id || null;
+  }
+  if (state.playbackSceneId === sceneId) {
+    state.playbackSceneId = state.selectedSceneId || null;
+  }
+  const maxPage = Math.max(0, Math.ceil(state.scenes.length / 20) - 1);
+  if (Number.isInteger(state.page) && state.page > maxPage) {
+    state.page = maxPage;
+  }
   state.revision += 1;
   // Importante R3-5: NO decrementar state.nextSceneSeq.
 }
@@ -297,63 +308,101 @@ export function attachDubbingTrackToState(state, sceneId, trackData = {}) {
   return {ok: true, track, scene: nextScenes[idx]};
 }
 
-function sanitizeSceneForStorage(scene) {
+function sanitizeSceneForStorage(scene, {compact = false} = {}) {
   return {
     ...scene,
     takes: Array.isArray(scene.takes)
-      ? scene.takes.map(tk => {
+      ? scene.takes.filter(tk => tk && typeof tk === 'object').map(tk => {
         const copy = {...tk};
         delete copy.localFile;
         delete copy.blob;
         // Las URLs blob: mueren al recargar; conservar mediaUrl, videoUrl, driveFileId y localVideoCacheKey.
         if (typeof copy.playbackUrl === 'string' && copy.playbackUrl.startsWith('blob:')) delete copy.playbackUrl;
         if (typeof copy.objectUrl === 'string' && copy.objectUrl.startsWith('blob:')) delete copy.objectUrl;
+        if (compact || (typeof copy.lastFrameMediaUrl === 'string' && copy.lastFrameMediaUrl)) {
+          delete copy.lastFrameDataUrl;
+        }
         return copy;
       })
       : [],
     dubbingTracks: Array.isArray(scene.dubbingTracks)
-      ? scene.dubbingTracks.map(tr => {
+      ? scene.dubbingTracks.filter(tr => tr && typeof tr === 'object').map(tr => {
         const copy = {...tr};
         delete copy.blob;
         if (typeof copy.audioUrl === 'string' && copy.audioUrl.startsWith('blob:')) delete copy.audioUrl;
+        if (compact || (typeof copy.mediaUrl === 'string' && copy.mediaUrl)) {
+          delete copy.audioDataUrl;
+        }
         return copy;
       })
       : []
   };
 }
 
+function buildSnapshotObject(state, {compact = false} = {}) {
+  const cleanScenes = (Array.isArray(state.scenes) ? state.scenes : [])
+    .filter(sc => sc && typeof sc === 'object' && typeof sc.id === 'string' && sc.id)
+    .map(sc => sanitizeSceneForStorage(sc, {compact}));
+  const cleanAudioDubs = Array.isArray(state.audio?.dubbingTracks)
+    ? state.audio.dubbingTracks.filter(tr => tr && typeof tr === 'object').map(tr => {
+      const copy = {...tr};
+      delete copy.blob;
+      // Evita duplicar audioDataUrl (hasta 3.5 MiB) cuando ya vive en la escena o en el servidor.
+      delete copy.audioDataUrl;
+      if (typeof copy.audioUrl === 'string' && copy.audioUrl.startsWith('blob:')) delete copy.audioUrl;
+      return copy;
+    })
+    : [];
+  return {
+    schema: 'yod-cine-client-state/v2',
+    revision: Number(state.revision) || 1,
+    nextSceneSeq: Number(state.nextSceneSeq) || 1,
+    selectedSceneId: state.selectedSceneId || null,
+    activeAvatarId: state.activeAvatarId || 'ch-leo',
+    filters: state.filters && typeof state.filters === 'object'
+      ? {
+        actId: state.filters.actId || 'all',
+        characterId: state.filters.characterId || 'all',
+        status: state.filters.status || 'all'
+      }
+      : {actId: 'all', characterId: 'all', status: 'all'},
+    characters: Array.isArray(state.characters) ? state.characters.filter(c => c && typeof c === 'object' && c.id && c.name) : [],
+    scenes: cleanScenes,
+    audio: {
+      musicTracks: Array.isArray(state.audio?.musicTracks) ? state.audio.musicTracks : [],
+      dubbingTracks: cleanAudioDubs,
+      sfxEvents: Array.isArray(state.audio?.sfxEvents) ? state.audio.sfxEvents : []
+    }
+  };
+}
+
+function stripDangerousKeys(obj) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return obj;
+  const out = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+    out[k] = v;
+  }
+  return out;
+}
+
 /**
- * R4 (M6-03 persistencia): Guarda y restaura el tablero completo al recargar la página.
+ * R4 + Ataque #12: Guarda y restaura el tablero completo al recargar la página.
+ * Ante QuotaExceededError reintenta con una copia compacta sin data URLs inline.
  * Por seguridad infantil, al recargar siempre inicia en mode: 'kid'.
  */
 export function saveEstudioStateSnapshot(state, storage = globalThis.localStorage) {
   try {
     if (!storage || typeof storage.setItem !== 'function') return false;
-    const cleanScenes = (state.scenes || []).map(sanitizeSceneForStorage);
-    const snapshot = {
-      schema: 'yod-cine-client-state/v2',
-      revision: Number(state.revision) || 1,
-      nextSceneSeq: Number(state.nextSceneSeq) || 1,
-      selectedSceneId: state.selectedSceneId || null,
-      activeAvatarId: state.activeAvatarId || 'ch-leo',
-      filters: state.filters || {actId: 'all', characterId: 'all', status: 'all'},
-      characters: Array.isArray(state.characters) ? state.characters : [],
-      scenes: cleanScenes,
-      audio: {
-        musicTracks: Array.isArray(state.audio?.musicTracks) ? state.audio.musicTracks : [],
-        dubbingTracks: Array.isArray(state.audio?.dubbingTracks)
-          ? state.audio.dubbingTracks.map(tr => {
-            const copy = {...tr};
-            delete copy.blob;
-            if (typeof copy.audioUrl === 'string' && copy.audioUrl.startsWith('blob:')) delete copy.audioUrl;
-            return copy;
-          })
-          : [],
-        sfxEvents: Array.isArray(state.audio?.sfxEvents) ? state.audio.sfxEvents : []
-      }
-    };
-    storage.setItem(ESTUDIO_STATE_STORAGE_KEY, JSON.stringify(snapshot));
-    return true;
+    const fullSnapshot = buildSnapshotObject(state, {compact: false});
+    try {
+      storage.setItem(ESTUDIO_STATE_STORAGE_KEY, JSON.stringify(fullSnapshot));
+      return true;
+    } catch {
+      const compactSnapshot = buildSnapshotObject(state, {compact: true});
+      storage.setItem(ESTUDIO_STATE_STORAGE_KEY, JSON.stringify(compactSnapshot));
+      return true;
+    }
   } catch {
     return false;
   }
@@ -364,20 +413,81 @@ export function loadEstudioStateSnapshot(storage = globalThis.localStorage) {
     if (!storage || typeof storage.getItem !== 'function') return null;
     const raw = storage.getItem(ESTUDIO_STATE_STORAGE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (!parsed || parsed.schema !== 'yod-cine-client-state/v2' || !Array.isArray(parsed.scenes)) return null;
+    const parsedRaw = JSON.parse(raw);
+    if (!parsedRaw || typeof parsedRaw !== 'object' || Array.isArray(parsedRaw)) return null;
+    const parsed = stripDangerousKeys(parsedRaw);
+    if (parsed.schema !== 'yod-cine-client-state/v2' || !Array.isArray(parsed.scenes)) return null;
+
+    const defaults = createInitialEstudioState();
+    const safeChars = Array.isArray(parsed.characters)
+      ? parsed.characters
+        .filter(c => c && typeof c === 'object' && typeof c.id === 'string' && c.id.trim() && typeof c.name === 'string' && c.name.trim())
+        .map(c => ({...stripDangerousKeys(c), avatarIcon: typeof c.avatarIcon === 'string' ? c.avatarIcon : '⭐'}))
+      : [];
+    const characters = safeChars.length ? safeChars : defaults.characters;
+
+    const safeScenes = parsed.scenes
+      .filter(s => s && typeof s === 'object' && typeof s.id === 'string' && s.id.trim())
+      .map((s, idx) => {
+        const clean = stripDangerousKeys(s);
+        const dur = Number.isFinite(Number(clean.durationSec)) && Number(clean.durationSec) >= 1 ? Number(clean.durationSec) : 10;
+        const trimIn = Number.isFinite(Number(clean.trim?.inSec)) ? Math.max(0, Number(clean.trim.inSec)) : 0;
+        const trimOut = Number.isFinite(Number(clean.trim?.outSec)) && Number(clean.trim.outSec) > trimIn
+          ? Math.min(dur, Number(clean.trim.outSec))
+          : dur;
+        return {
+          ...clean,
+          order: Number.isInteger(clean.order) && clean.order >= 1 ? clean.order : idx + 1,
+          title: typeof clean.title === 'string' && clean.title.trim() ? clean.title : `Escena ${idx + 1}`,
+          durationSec: dur,
+          trim: {inSec: trimIn, outSec: trimOut},
+          takes: Array.isArray(clean.takes) ? clean.takes.filter(t => t && typeof t === 'object' && t.id) : [],
+          pins: Array.isArray(clean.pins) ? clean.pins.filter(p => p && typeof p === 'object' && p.id) : [],
+          dubbingTracks: Array.isArray(clean.dubbingTracks) ? clean.dubbingTracks.filter(d => d && typeof d === 'object' && d.id) : [],
+          characterRefs: Array.isArray(clean.characterRefs) ? clean.characterRefs.filter(id => typeof id === 'string') : []
+        };
+      });
+
+    const rawFilters = parsed.filters && typeof parsed.filters === 'object' && !Array.isArray(parsed.filters) ? parsed.filters : {};
+    const safeFilters = {
+      actId: typeof rawFilters.actId === 'string' ? rawFilters.actId : 'all',
+      characterId: typeof rawFilters.characterId === 'string' ? rawFilters.characterId : 'all',
+      status: typeof rawFilters.status === 'string' ? rawFilters.status : 'all'
+    };
+
+    const rawAudio = parsed.audio && typeof parsed.audio === 'object' && !Array.isArray(parsed.audio) ? parsed.audio : {};
+    const safeAudio = {
+      musicTracks: Array.isArray(rawAudio.musicTracks) ? rawAudio.musicTracks.filter(x => x && typeof x === 'object') : [],
+      dubbingTracks: Array.isArray(rawAudio.dubbingTracks) ? rawAudio.dubbingTracks.filter(x => x && typeof x === 'object') : [],
+      sfxEvents: Array.isArray(rawAudio.sfxEvents) ? rawAudio.sfxEvents.filter(x => x && typeof x === 'object') : []
+    };
+
+    const maxSeq = safeScenes.reduce((m, s) => {
+      const match = /^sc-(\d+)$/.exec(s.id);
+      return match ? Math.max(m, Number(match[1])) : m;
+    }, 0);
+    const nextSceneSeq = Number.isInteger(parsed.nextSceneSeq) && parsed.nextSceneSeq > maxSeq
+      ? parsed.nextSceneSeq
+      : maxSeq + 1;
+    const activeAvatarId = characters.some(c => c.id === parsed.activeAvatarId)
+      ? parsed.activeAvatarId
+      : characters[0].id;
+    const selectedSceneId = safeScenes.some(s => s.id === parsed.selectedSceneId)
+      ? parsed.selectedSceneId
+      : (safeScenes[0]?.id || null);
+
     return createInitialEstudioState({
       mode: 'kid',
       parentalToken: null,
       parentalExpiresAt: 0,
       revision: Number.isInteger(parsed.revision) && parsed.revision >= 1 ? parsed.revision : 1,
-      nextSceneSeq: Number.isInteger(parsed.nextSceneSeq) && parsed.nextSceneSeq >= 1 ? parsed.nextSceneSeq : (parsed.scenes.length + 1),
-      selectedSceneId: parsed.selectedSceneId || null,
-      activeAvatarId: parsed.activeAvatarId || 'ch-leo',
-      filters: parsed.filters || {actId: 'all', characterId: 'all', status: 'all'},
-      characters: Array.isArray(parsed.characters) && parsed.characters.length ? parsed.characters : createInitialEstudioState().characters,
-      scenes: parsed.scenes,
-      audio: parsed.audio || {musicTracks: [], dubbingTracks: [], sfxEvents: []}
+      nextSceneSeq,
+      selectedSceneId,
+      activeAvatarId,
+      filters: safeFilters,
+      characters,
+      scenes: safeScenes,
+      audio: safeAudio
     });
   } catch {
     return null;

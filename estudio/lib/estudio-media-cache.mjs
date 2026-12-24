@@ -58,3 +58,20 @@ export async function loadClipObjectUrlFromCache(key) {
     }
   });
 }
+
+export async function deleteClipFromCache(key) {
+  if (!key) return false;
+  const db = await openCacheDb();
+  if (!db) return false;
+  return new Promise(resolve => {
+    try {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).delete(String(key));
+      tx.oncomplete = () => { db.close?.(); resolve(true); };
+      tx.onerror = () => { db.close?.(); resolve(false); };
+    } catch {
+      db.close?.();
+      resolve(false);
+    }
+  });
+}

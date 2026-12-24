@@ -109,7 +109,7 @@ export function renderTimecodePins({
         type: 'button',
         class: 'cine-pill',
         text: pin.kind === 'sticker'
-          ? `${pin.sticker} ${formatTimecodeMs(pin.timecodeMs)}`
+          ? (mode === 'kid' ? pin.sticker : `${pin.sticker} ${formatTimecodeMs(pin.timecodeMs)}`)
           : `${pin.status === 'resuelta' ? '✅' : '📍'} ${formatTimecodeMs(pin.timecodeMs)} · ${pin.note || ''}`,
         onClick: () => { if (mode === 'director') onTogglePinStatus?.(scene.id, pin.id); }
       })

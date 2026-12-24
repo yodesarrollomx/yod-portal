@@ -1,9 +1,24 @@
 // M6-04 (R3-3 y R3-6) · Estudio de Tomas: subida HTTP reanudable confirmada por Drive, ⭐ estrella y regeneración de último cuadro tras recorte
-import {compilePreviewPrompt, el} from '../lib/estudio-client-core.mjs';
+import {compilePreviewPrompt, el, sanitizeMediaUrl} from '../lib/estudio-client-core.mjs';
 
 const UPLOAD_PROGRESS_KEY = 'yod_cine_upload_progress_v1';
 const FINGERPRINT_CHUNK_BYTES = 2 * 1024 * 1024;
+const MAX_CLIENT_CLIP_BYTES = 150 * 1024 * 1024;
+const ALLOWED_CLIENT_VIDEO_MIMES = new Set(['video/mp4', 'video/webm', 'video/quicktime']);
+const ALLOWED_CLIENT_VIDEO_EXT_RE = /\.(mp4|webm|mov)$/i;
 const FP_SUFFIX_RE = /:fp=(?:sha256-tree:[a-f0-9]{64}|fnv-tree:[a-f0-9]{32}|sha256:[a-f0-9]+)$/i;
+
+export function validateClientClipFile(file) {
+  if (!file) return {ok: false, code: 'missing_file'};
+  const size = Number(file.size);
+  if (!Number.isFinite(size) || size <= 0) return {ok: false, code: 'empty_file'};
+  if (size > MAX_CLIENT_CLIP_BYTES) return {ok: false, code: 'file_too_large'};
+  const mime = String(file.type || '').split(';')[0].trim().toLowerCase();
+  const name = String(file.name || '').trim();
+  if (mime && !ALLOWED_CLIENT_VIDEO_MIMES.has(mime)) return {ok: false, code: 'unsupported_video_mime'};
+  if (!mime && !ALLOWED_CLIENT_VIDEO_EXT_RE.test(name)) return {ok: false, code: 'unsupported_video_mime'};
+  return {ok: true};
+}
 
 /**
  * R9 (M6-04): Vincula la huella de contenido directamente al idempotencyKey/uploadKey.
@@ -217,8 +232,12 @@ export function readChunkProgress(uploadKey, storage = globalThis.sessionStorage
 }
 
 export function computeFrameCaptureTime({durationSec = 10, trimOutSec = null} = {}) {
-  const dur = Math.max(0.2, Number(durationSec) || 1);
-  const limit = Number.isFinite(Number(trimOutSec)) && Number(trimOutSec) > 0 ? Math.min(dur, Number(trimOutSec)) : dur;
+  const rawDur = Number(durationSec);
+  const finiteDur = Number.isFinite(rawDur) && rawDur > 0 ? rawDur : null;
+  const rawTrim = Number(trimOutSec);
+  const finiteTrim = Number.isFinite(rawTrim) && rawTrim > 0 ? rawTrim : null;
+  const dur = Math.max(0.2, finiteDur ?? finiteTrim ?? 1);
+  const limit = finiteTrim !== null ? Math.min(dur, finiteTrim) : dur;
   return Math.max(0, Number((limit - 0.12).toFixed(3)));
 }
 
@@ -229,22 +248,25 @@ export function computeFrameCaptureTime({durationSec = 10, trimOutSec = null} = 
 export async function extractLastFramePngFromFile(file, {trimOutSec = null} = {}) {
   if (!file || typeof URL === 'undefined' || typeof document === 'undefined') return null;
   const blobUrl = URL.createObjectURL(file);
+  const video = document.createElement('video');
   try {
-    const video = document.createElement('video');
     video.muted = true;
     video.playsInline = true;
     video.preload = 'metadata';
     video.src = blobUrl;
 
     await new Promise((resolve, reject) => {
-      video.addEventListener('loadedmetadata', resolve, {once: true});
-      video.addEventListener('error', () => reject(new Error('video_load_error')), {once: true});
+      const timer = setTimeout(() => reject(new Error('video_metadata_timeout')), 4000);
+      video.addEventListener('loadedmetadata', () => { clearTimeout(timer); resolve(); }, {once: true});
+      video.addEventListener('error', () => { clearTimeout(timer); reject(new Error('video_load_error')); }, {once: true});
     });
+
+    if (!video.videoWidth || !video.videoHeight) return null;
 
     video.currentTime = computeFrameCaptureTime({durationSec: video.duration, trimOutSec});
     await new Promise(resolve => {
-      video.addEventListener('seeked', resolve, {once: true});
-      setTimeout(resolve, 1200);
+      const timer = setTimeout(resolve, 1200);
+      video.addEventListener('seeked', () => { clearTimeout(timer); resolve(); }, {once: true});
     });
 
     const canvas = document.createElement('canvas');
@@ -257,6 +279,10 @@ export async function extractLastFramePngFromFile(file, {trimOutSec = null} = {}
   } catch {
     return null;
   } finally {
+    video.pause?.();
+    if (typeof video.removeAttribute === 'function') video.removeAttribute('src');
+    else if ('src' in video) video.src = '';
+    video.load?.();
     URL.revokeObjectURL(blobUrl);
   }
 }
@@ -272,6 +298,8 @@ export async function uploadClipResumable({
   apiBase = '',
   authToken = '',
   uploadAttemptId = '',
+  forceNewSession = false,
+  _retriedExpired = false,
   fetchImpl = globalThis.fetch,
   storage = globalThis.sessionStorage,
   onProgress = null
@@ -347,7 +375,8 @@ export async function uploadClipResumable({
         fileName,
         mimeType,
         sizeBytes: fileSize,
-        idempotencyKey: uploadKey
+        idempotencyKey: uploadKey,
+        ...(forceNewSession ? {forceNewSession: true} : {})
       })
     });
   } catch {
@@ -405,6 +434,31 @@ export async function uploadClipResumable({
       ? (putResp?.status === 200 || putResp?.status === 201)
       : (putResp?.status === 308 || putResp?.status === 200 || putResp?.status === 201);
     if (!validDriveStatus) {
+      if ((putResp?.status === 404 || putResp?.status === 410) && !_retriedExpired) {
+        saveChunkProgress(baseKey, {
+          attemptKey: uploadKey,
+          contentFingerprint: currFp,
+          uploadedBytes: 0,
+          chunkIndex: -1,
+          completedChunks: [],
+          totalChunks,
+          status: 'in_progress',
+          complete: false
+        }, storage);
+        return uploadClipResumable({
+          file,
+          projectId,
+          sceneId,
+          apiBase,
+          authToken,
+          uploadAttemptId: uploadKey,
+          forceNewSession: true,
+          _retriedExpired: true,
+          fetchImpl,
+          storage,
+          onProgress
+        });
+      }
       saveChunkProgress(baseKey, {
         uploadId: descriptor.uploadId,
         attemptKey: uploadKey,
@@ -502,6 +556,8 @@ export async function regenerateTakeLastFrameAfterTrim({
 
   const lastFrameRef = `E${String(scene.order).padStart(3, '0')}-t${String(take.number || 1).padStart(2, '0')}-tr${trimRevision}.png`;
   let persisted = false;
+  let httpStatus = 0;
+  let revision = null;
   let lastFrameBytes = null;
   let lastFrameSha256 = null;
   let lastFrameMediaUrl = null;
@@ -520,10 +576,12 @@ export async function regenerateTakeLastFrameAfterTrim({
         trimRevision
       })
     });
+    httpStatus = resp?.status || 0;
     persisted = Boolean(resp?.ok);
     if (persisted && typeof resp.json === 'function') {
       try {
         const data = await resp.json();
+        revision = Number.isInteger(data?.revision) ? data.revision : null;
         lastFrameBytes = data?.take?.lastFrameBytes ?? null;
         lastFrameSha256 = data?.take?.lastFrameSha256 ?? null;
         lastFrameMediaUrl = data?.take?.lastFrameMediaUrl ?? null;
@@ -533,6 +591,8 @@ export async function regenerateTakeLastFrameAfterTrim({
   return {
     ok: true,
     persisted,
+    status: httpStatus,
+    revision,
     lastFrameDataUrl,
     lastFrameRef,
     lastFrameAtSec: effectiveOut,
@@ -579,93 +639,112 @@ export function renderTakeStudio({
   const takes = Array.isArray(scene.takes) ? scene.takes : [];
   const activeTake = takes.find(t => t.id === scene.activeTakeId) || null;
   const statusEl = el('div', {class: 'cine-muted', 'aria-live': 'polite'});
+  let uploading = false;
 
   card.appendChild(el('div', {class: 'cine-row', style: 'justify-content:space-between;margin-bottom:12px;'}, [
     el('h2', {style: 'margin:0;font-family:var(--font-display);', text: mode === 'kid' ? `🎥 Escena #${scene.order}: ${scene.title}` : `🎥 Estudio de Tomas · #${scene.order} (${takes.length} tomas)`}),
     el('span', {class: 'cine-badge', text: '🔒 Historial seguro'})
   ]));
 
+  let uploadBtn;
   const fileInput = el('input', {
     type: 'file',
     accept: 'video/mp4,video/webm,video/quicktime',
     hidden: true,
     onChange: async e => {
+      if (uploading) return;
       const file = e.target.files?.[0];
       if (!file) return;
-      const baseUploadKey = `${projectId || 'local'}:${scene.id}:${file.name}:${file.size}`;
-      const contentFingerprint = await computeFileContentFingerprint(file);
-      const {attemptKey, resuming} = resolveUploadAttemptKey({
-        baseKey: baseUploadKey,
-        takesCount: takes.length,
-        contentFingerprint
-      });
-      statusEl.textContent = formatTakeSyncStatus({
-        mode,
-        status: resuming ? 'resuming' : 'starting'
-      });
-
-      if (typeof beforeUpload === 'function') await beforeUpload();
-
-      const uploadRes = await uploadClipResumable({
-        file,
-        projectId,
-        sceneId: scene.id,
-        apiBase,
-        authToken,
-        uploadAttemptId: attemptKey,
-        onProgress: p => {
-          statusEl.textContent = formatTakeSyncStatus({
-            mode,
-            status: p.complete ? 'uploaded_to_drive' : (p.status === 'offline_pending_upload' ? 'offline_pending_upload' : 'progress'),
-            percent: p.percent
-          });
-        }
-      });
-
-      // R7 (M6-04): si estamos conectados y la subida quedó incompleta, NO registrar toma incompleta.
-      const isOnline = Boolean(apiBase && projectId && authToken);
-      if (isOnline && !uploadRes.complete) {
-        statusEl.textContent = formatTakeSyncStatus({mode, status: 'error'});
+      const validFile = validateClientClipFile(file);
+      if (!validFile.ok) {
+        statusEl.textContent = mode === 'kid'
+          ? 'Ese archivo no es un video válido.'
+          : `Archivo inválido (${validFile.code}). Usa .mp4, .webm o .mov entre 1 B y 150 MiB.`;
         fileInput.value = '';
         return;
       }
+      uploading = true;
+      if (uploadBtn) uploadBtn.disabled = true;
+      try {
+        const baseUploadKey = `${projectId || 'local'}:${scene.id}:${file.name}:${file.size}`;
+        const contentFingerprint = await computeFileContentFingerprint(file);
+        const {attemptKey, resuming} = resolveUploadAttemptKey({
+          baseKey: baseUploadKey,
+          takesCount: takes.length,
+          contentFingerprint
+        });
+        statusEl.textContent = formatTakeSyncStatus({
+          mode,
+          status: resuming ? 'resuming' : 'starting'
+        });
 
-      const lastFrameDataUrl = await extractLastFramePngFromFile(file, {trimOutSec: scene.trim?.outSec ?? null});
-      const playbackUrl = typeof URL?.createObjectURL === 'function' ? URL.createObjectURL(file) : null;
-      const trimRevision = Number.isInteger(scene.trimRevision) ? scene.trimRevision : 1;
-      onAppendTake?.(scene.id, {
-        fileName: file.name,
-        mimeType: file.type || 'video/mp4',
-        sizeBytes: file.size,
-        driveFileId: uploadRes.driveFileId || null,
-        storedFileName: uploadRes.storedFileName || null,
-        uploadState: uploadRes.complete ? 'uploaded_to_drive' : uploadRes.status,
-        uploadedBytes: uploadRes.uploadedBytes || 0,
-        playbackUrl,
-        lastFrameDataUrl,
-        lastFrameRef: lastFrameDataUrl ? `${scene.id}-t${String(takes.length + 1).padStart(2, '0')}-tr${trimRevision}.png` : null,
-        lastFrameAtSec: scene.trim?.outSec ?? scene.durationSec ?? 10,
-        lastFrameTrimRevision: trimRevision,
-        lastFrameStale: false,
-        sourceLabel: 'upload',
-        localFile: file
-      });
-      statusEl.textContent = formatTakeSyncStatus({
-        mode,
-        status: uploadRes.complete ? 'uploaded_to_drive' : (uploadRes.status === 'offline_pending_upload' ? 'offline_pending_upload' : 'error')
-      });
-      fileInput.value = '';
+        if (typeof beforeUpload === 'function') await beforeUpload();
+
+        const uploadRes = await uploadClipResumable({
+          file,
+          projectId,
+          sceneId: scene.id,
+          apiBase,
+          authToken,
+          uploadAttemptId: attemptKey,
+          onProgress: p => {
+            statusEl.textContent = formatTakeSyncStatus({
+              mode,
+              status: p.complete ? 'uploaded_to_drive' : (p.status === 'offline_pending_upload' ? 'offline_pending_upload' : 'progress'),
+              percent: p.percent
+            });
+          }
+        });
+
+        // R7 (M6-04): si estamos conectados y la subida quedó incompleta, NO registrar toma incompleta.
+        const isOnline = Boolean(apiBase && projectId && authToken);
+        if (isOnline && !uploadRes.complete) {
+          statusEl.textContent = formatTakeSyncStatus({mode, status: 'error'});
+          return;
+        }
+
+        const lastFrameDataUrl = await extractLastFramePngFromFile(file, {trimOutSec: scene.trim?.outSec ?? null});
+        const playbackUrl = typeof URL?.createObjectURL === 'function' ? URL.createObjectURL(file) : null;
+        const trimRevision = Number.isInteger(scene.trimRevision) ? scene.trimRevision : 1;
+        onAppendTake?.(scene.id, {
+          fileName: file.name,
+          mimeType: file.type || 'video/mp4',
+          sizeBytes: file.size,
+          driveFileId: uploadRes.driveFileId || null,
+          storedFileName: uploadRes.storedFileName || null,
+          uploadState: uploadRes.complete ? 'uploaded_to_drive' : uploadRes.status,
+          uploadedBytes: uploadRes.uploadedBytes || 0,
+          playbackUrl,
+          lastFrameDataUrl,
+          lastFrameRef: lastFrameDataUrl ? `${scene.id}-t${String(takes.length + 1).padStart(2, '0')}-tr${trimRevision}.png` : null,
+          lastFrameAtSec: scene.trim?.outSec ?? scene.durationSec ?? 10,
+          lastFrameTrimRevision: trimRevision,
+          lastFrameStale: false,
+          sourceLabel: 'upload',
+          localFile: file
+        });
+        statusEl.textContent = formatTakeSyncStatus({
+          mode,
+          status: uploadRes.complete ? 'uploaded_to_drive' : (uploadRes.status === 'offline_pending_upload' ? 'offline_pending_upload' : 'error')
+        });
+      } finally {
+        uploading = false;
+        if (uploadBtn) uploadBtn.disabled = false;
+        fileInput.value = '';
+      }
     }
   });
 
+  uploadBtn = el('button', {
+    type: 'button',
+    class: 'cine-btn cine-btn--ok',
+    style: 'min-height:60px;',
+    text: mode === 'kid' ? '📹 ¡Subir mi video!' : '📹 Subir nueva toma (.mp4/.webm)',
+    onClick: () => { if (!uploading) fileInput.click(); }
+  });
+
   const actionRow = el('div', {class: 'cine-row', style: 'margin-bottom:12px;'}, [
-    el('button', {
-      type: 'button',
-      class: 'cine-btn cine-btn--ok',
-      style: 'min-height:60px;',
-      text: mode === 'kid' ? '📹 ¡Subir mi video!' : '📹 Subir nueva toma (.mp4/.webm)',
-      onClick: () => fileInput.click()
-    }),
+    uploadBtn,
     fileInput,
     statusEl
   ]);
@@ -674,7 +753,7 @@ export function renderTakeStudio({
     actionRow.appendChild(el('button', {
       type: 'button',
       class: 'cine-btn cine-btn--gold',
-      text: '🔄 Actualizar último cuadro tras recorte',
+      text: mode === 'kid' ? '✨ Actualizar foto' : '🔄 Actualizar último cuadro tras recorte',
       onClick: () => onRegenerateFrame?.(scene.id, activeTake.id)
     }));
   }
@@ -712,14 +791,15 @@ export function renderTakeStudio({
         status: tk.uploadState === 'uploaded_to_drive' ? 'badge_uploaded' : 'badge_local'
       });
       const staleLabel = stale ? ` · ${formatTakeSyncStatus({mode, status: 'stale'})}` : '';
+      const safeFrameSrc = !stale ? sanitizeMediaUrl(tk.lastFrameDataUrl || tk.lastFrameMediaUrl || '', {allowDataImage: true, apiBase}) : '';
       return el('div', {class: `cine-scene-tile${isStar ? ' cine-scene-tile--selected' : ''}`}, [
         el('div', {class: 'cine-row', style: 'justify-content:space-between;'}, [
           el('strong', {text: `Toma ${tk.number}`}),
           el('span', {class: 'cine-pill', text: isStar ? '⭐ Favorita' : 'Guardada'})
         ]),
         el('div', {class: 'cine-muted', text: `${syncLabel}${staleLabel}`}),
-        tk.lastFrameDataUrl && !stale
-          ? el('img', {src: tk.lastFrameDataUrl, loading: 'lazy', class: 'cine-thumb-img', alt: `Cuadro final toma ${tk.number}`})
+        safeFrameSrc
+          ? el('img', {src: safeFrameSrc, loading: 'lazy', class: 'cine-thumb-img', alt: `Cuadro final toma ${tk.number}`})
           : el('div', {class: 'cine-thumb'}, [el('span', {text: stale ? '🔄' : '🎞️'})]),
         el('button', {
           type: 'button',
